@@ -3,6 +3,23 @@
 All notable changes to 0xTerm are documented here. Versions follow
 `major.minor.patch` and release tags use `v<version>`.
 
+## [1.0.4] - 2026-12-17 (pre-release — physical Windows 11 validation pending)
+
+Critical keyboard input hotfix.
+
+### Fixed
+
+- **False shortcut dispatch during normal typing / modifier presses:** v1.0.2-era preferences could contain modifier-only chords (`Alt+AltLeft`, `Ctrl+ControlLeft`, `Alt`, etc.) captured by the old shortcut recorder; v1.0.3 preserved them and global dispatch also processed modifier-only key events and did not require exact modifier agreement. Legacy bindings are now sanitized/migrated on load (invalid, modifier-only, unknown-action and duplicate chords removed; defaults restored when an entry held only invalid chords), modifier-only key events never resolve actions, and shortcut dispatch requires exact Ctrl/Alt/Shift booleans plus a non-modifier key with Ctrl or Alt.
+- Added `keyboard::KeyboardState` tracking physical modifier down/up, ModifiersChanged, and focus loss/gain in chronological order; stale event snapshots are rejected and logged, focus changes clear all modifiers immediately, and AltGr printable combos are never dispatched as shortcuts.
+- Terminal input (local and SSH) now uses the same tracked modifier state for text and key interpretation.
+- Shortcut capture ignores modifier-only keys, clears on Settings save/close, validates/normalizes chords, and terminal clicks surrender focused egui buttons so Space/Enter cannot activate a previously clicked UI button.
+- Added local shortcut diagnostics: `shortcut.dispatch` INFO (action id, key, Ctrl/Alt/Shift, repeat=false, sync state), `shortcut.blocked` / `binding.invalid` / `binding.duplicate` / `binding.migrated` WARN; ordinary terminal text is never logged.
+- Added unit and app-level regressions plus installed-GUI Win32 keyboard injection smoke (`scripts/smoke-windows-keyboard.ps1`) invoked by `smoke-windows-gui.ps1`.
+
+### Preserved
+
+- All v1.0.3 SSH workspace, snippets, keys, tunnels, logging/activity/diagnostics, themes/density/performance modes and v1.0.2 Windows startup hotfix behavior.
+
 ## [1.0.3] - 2026-12-17 (pre-release — physical Windows 11 validation pending)
 
 Advanced SSH workspace, native UX, logging and performance update.

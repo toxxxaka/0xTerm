@@ -261,22 +261,34 @@ impl Pane {
         }
     }
 
-    pub fn handle_input(&mut self, context: &egui::Context, mirror: bool) {
+    pub fn handle_input(
+        &mut self,
+        context: &egui::Context,
+        mirror: bool,
+        initial_keyboard: &crate::keyboard::KeyboardState,
+    ) {
         let events = context.input(|input| input.events.clone());
-        let current_modifiers = context.input(|input| input.modifiers);
+        let fallback_modifiers = context.input(|input| input.modifiers);
+        let mut keyboard = initial_keyboard.clone();
 
         for event in events {
             if self.pending.is_some() {
                 break;
             }
+            keyboard.observe(&event);
             match event {
                 egui::Event::Text(text) => {
-                    if current_modifiers.ctrl {
+                    let mods = if keyboard.is_synced() {
+                        keyboard.tracked()
+                    } else {
+                        fallback_modifiers
+                    };
+                    if mods.ctrl {
                         continue;
                     }
 
                     let mut payload = text_payload(&text);
-                    if current_modifiers.alt {
+                    if mods.alt {
                         payload.insert(0, 0x1b);
                     }
                     self.write_bytes(&payload);
@@ -288,7 +300,7 @@ impl Pane {
                     ..
                 } => {
                     let mode = self.backend.mode();
-                    let action = key_action(key, modifiers, mode);
+                    let action = key_action(key, keyboard.effective(modifiers), mode);
                     if mirror && !matches!(action, KeyAction::Bytes(_)) {
                         continue;
                     }
@@ -448,6 +460,14 @@ impl Pane {
         let target_size = vec2(columns as f32 * cell_width, rows as f32 * row_height);
         let (terminal_rect, response) =
             ui.allocate_exact_size(target_size, Sense::click_and_drag());
+        if response.clicked() || response.drag_started() {
+            // Clicking the terminal returns keyboard ownership to the shell;
+            // a previously focused egui button must not react to Space/Enter.
+            let focused = ui.ctx().memory(|m| m.focused());
+            if let Some(id) = focused {
+                ui.ctx().memory_mut(|m| m.surrender_focus(id));
+            }
+        }
         let local = !self.backend.mode().intersects(TermMode::MOUSE_MODE)
             || ui.input(|i| i.modifiers.shift);
         if local || response.context_menu_opened() {

@@ -5,6 +5,7 @@ mod blocks;
 mod colors;
 mod input;
 mod ipc;
+mod keyboard;
 mod logging;
 mod mouse;
 mod pane;

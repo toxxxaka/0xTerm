@@ -112,3 +112,8 @@ to stable/Latest only after that validation passes.
 ## v1.0.3 release plan
 
 `feat/v1.0.3` implements the advanced SSH workspace, snippets, keys, tunnels, logging/activity, diagnostics, themes and performance modes while preserving the v1.0.2 Windows startup hotfix. After local and CI validation (Windows package/GUI smoke included), the branch is integrated into `main`, tagged `v1.0.3`, and published as a **pre-release** (`draft: false`, `prerelease: true`, `make_latest: false`) until physical Windows 11 user acceptance passes. Title: `0xTerm v1.0.3 — Advanced SSH Workspace & Native Performance Update`.
+
+
+## v1.0.4 keyboard hotfix status
+
+`hotfix/v1.0.4` fixes the v1.0.3 keyboard regression through legacy shortcut preference sanitization, modifier-only key filtering, exact modifier matching, chronological `KeyboardState` modifier/focus tracking, terminal input consistency, capture/focus cleanup and shortcut diagnostics. CI and Windows installed-GUI keyboard smoke must pass before merge/tag; the release workflow publishes v1.0.4 as a pre-release (`draft: false`, `prerelease: true`, `make_latest: false`) pending physical Windows 11 acceptance. Title: `0xTerm v1.0.4 — Critical Keyboard Input Hotfix`.

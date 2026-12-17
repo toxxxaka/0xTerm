@@ -91,6 +91,11 @@ try {
     if ($shell.HasExited) { throw "Shell process $shellPid exited unexpectedly" }
     Write-Host "Interactive shell pane running: pane=$($running[0].Id) pid=$shellPid label=$($running[0].Label)"
 
+    # Real installed-GUI keyboard regression check (v1.0.4): ordinary typing and
+    # modifier taps must never trigger shortcuts; Alt+Left/Right must dispatch.
+    & (Join-Path $PSScriptRoot "smoke-windows-keyboard.ps1") -ProcessId $guiPid
+    if (-not $?) { throw "Installed GUI keyboard regression test failed" }
+
     if ($Version -ne "") {
         $out = Invoke-Cli -Path $Exe -Arguments @("--version")
         if ($out -notmatch "0xTerm $([regex]::Escape($Version))") {

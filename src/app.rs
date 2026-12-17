@@ -207,6 +207,7 @@ struct Extras {
     keys: ops::KeysUi,
     tunnels: ops::TunnelsUi,
     logs: ops::LogsUi,
+    keyboard: crate::keyboard::KeyboardState,
     layout: Option<Box<storage::LiveLayout>>,
 }
 struct Dialog {
@@ -269,6 +270,17 @@ impl TerminalApp {
             Ok(Some(prefs)) => extras.prefs = prefs,
             Err(e) => extras.notice = e.to_string(),
             _ => {}
+        }
+        let binding_fixes = extras.prefs.bindings.sanitize();
+        if binding_fixes > 0 {
+            let prefs = extras.prefs.clone();
+            let _ = crate::session::write(crate::session::PREFS, &prefs);
+            crate::logging::system(
+                "WARN",
+                "shortcuts",
+                "binding.migrated",
+                &format!("sanitized {binding_fixes} invalid/duplicate shortcut entries"),
+            );
         }
         if !extras.prefs.commands.is_empty() {
             match crate::snippets::migrate_legacy(&extras.prefs.commands) {
@@ -798,30 +810,76 @@ impl TerminalApp {
         }
         let modal = self.dialog.is_some() || self.tab().pane().pending.is_some();
         let enabled = !modal && !egui::Popup::is_any_open(&ctx);
+        let keyboard_before = self.extras.keyboard.clone();
         let mut action = None;
-        if enabled {
-            action = ctx.input(|i| {
-                i.events.iter().find_map(|e| match e {
-                    egui::Event::Key {
-                        key,
-                        physical_key,
-                        pressed: true,
-                        repeat: false,
-                        modifiers,
-                        ..
-                    } => self
-                        .extras
-                        .prefs
-                        .bindings
-                        .lookup(*key, *modifiers)
-                        .or_else(|| {
-                            physical_key
-                                .and_then(|k| self.extras.prefs.bindings.lookup(k, *modifiers))
-                        }),
-                    _ => None,
-                })
-            });
-        }
+        ctx.input(|i| {
+            for event in &i.events {
+                self.extras.keyboard.observe(event);
+                if !enabled || action.is_some() {
+                    continue;
+                }
+                let egui::Event::Key {
+                    key,
+                    physical_key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    continue;
+                };
+                // Observe every event first so modifier down/up, ModifiersChanged
+                // and focus resets stay in chronological order. Modifier-only
+                // key events never dispatch an action and legacy modifier-only
+                // bindings are sanitized on load.
+                let mut candidate = None;
+                if !crate::shortcuts::is_modifier_key(*key) {
+                    candidate = self.extras.prefs.bindings.lookup(*key, *modifiers);
+                }
+                if candidate.is_none() {
+                    if let Some(physical) = physical_key {
+                        if !crate::shortcuts::is_modifier_key(*physical) {
+                            candidate = self.extras.prefs.bindings.lookup(*physical, *modifiers);
+                        }
+                    }
+                }
+                if let Some(a) = candidate {
+                    let key_ok = !crate::shortcuts::is_modifier_key(*key);
+                    if self.extras.keyboard.allows_shortcut(*key, *modifiers, !key_ok) {
+                        crate::logging::system(
+                            "INFO",
+                            "shortcuts",
+                            "shortcut.dispatch",
+                            &format!(
+                                "action={a:?} key={} ctrl={} alt={} shift={} repeat=false synced={}",
+                                key.name(),
+                                modifiers.ctrl,
+                                modifiers.alt,
+                                modifiers.shift,
+                                self.extras.keyboard.is_synced()
+                            ),
+                        );
+                        action = Some(a);
+                    } else {
+                        crate::logging::system(
+                            "WARN",
+                            "shortcuts",
+                            "shortcut.blocked",
+                            &format!(
+                                "action={a:?} key={} event_ctrl={} event_alt={} event_shift={} tracked={:?} synced={}",
+                                key.name(),
+                                modifiers.ctrl,
+                                modifiers.alt,
+                                modifiers.shift,
+                                self.extras.keyboard.tracked(),
+                                self.extras.keyboard.is_synced()
+                            ),
+                        );
+                    }
+                }
+            }
+        });
         let searching = self.tab().pane().backend.search.open;
         if searching && matches!(action, Some(Paste | Copy)) {
             action = None;
@@ -860,8 +918,11 @@ impl TerminalApp {
             && action.is_none()
             && !egui::Popup::is_any_open(&ctx)
         {
-            self.tab().pane().handle_input(&ctx, false);
-            self.mirror(|p| p.handle_input(&ctx, true));
+            self.tab()
+                .pane()
+                .handle_input(&ctx, false, &keyboard_before);
+            let mirror_kb = keyboard_before.clone();
+            self.mirror(|p| p.handle_input(&ctx, true, &mirror_kb));
         }
         if let Some(a) = action {
             if let Err(e) = self.execute(a, &ctx) {
@@ -936,6 +997,196 @@ mod tests {
                 Modifiers::CTRL | Modifiers::SHIFT
             },
         }
+    }
+    #[test]
+    fn normal_typing_and_stale_modifiers_never_dispatch_actions() {
+        let ctx = egui::Context::default();
+        let p = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
+        let mut app = TerminalApp {
+            extras: Default::default(),
+            tabs: vec![Tab::new(p)],
+            current: 0,
+            serial: 1,
+            dialog: None,
+            prompt: String::new(),
+            reveal: false,
+            title: String::new(),
+        };
+        // Sync modifier state with an empty OS snapshot, then simulate extended
+        // ordinary typing (including Shift for uppercase and a Space/Enter).
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::ModifiersChanged(Modifiers::NONE)],
+        );
+        for ch in "The quick brown fox 0123456789 \n".chars() {
+            let key = match ch {
+                ' ' => Key::Space,
+                '\n' => Key::Enter,
+                c if c.is_ascii_alphanumeric() => {
+                    egui::Key::from_name(&c.to_ascii_uppercase().to_string()).unwrap()
+                }
+                _ => continue,
+            };
+            let m = if ch.is_ascii_uppercase() {
+                Modifiers::SHIFT
+            } else {
+                Modifiers::NONE
+            };
+            frame(
+                &ctx,
+                &mut app,
+                vec![
+                    Event::ModifiersChanged(m),
+                    Event::Key {
+                        key,
+                        physical_key: Some(key),
+                        pressed: true,
+                        repeat: false,
+                        modifiers: m,
+                    },
+                    Event::Key {
+                        key,
+                        physical_key: Some(key),
+                        pressed: false,
+                        repeat: false,
+                        modifiers: m,
+                    },
+                    Event::Text(ch.to_string()),
+                    Event::ModifiersChanged(Modifiers::NONE),
+                ],
+            );
+        }
+        assert!(app.dialog.is_none());
+        assert_eq!(app.tabs.len(), 1);
+        assert!(!app.extras.blocks);
+        assert!(app.extras.windows.is_empty());
+
+        // Stale event snapshot claiming Ctrl+Shift while tracker is at NONE
+        // would map to New/Palette etc, but must be blocked.
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                Event::ModifiersChanged(Modifiers::NONE),
+                Event::Key {
+                    key: Key::T,
+                    physical_key: Some(Key::T),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::CTRL | Modifiers::SHIFT,
+                },
+            ],
+        );
+        assert_eq!(app.tabs.len(), 1, "stale Ctrl+Shift+T must not open a tab");
+        assert!(app.dialog.is_none());
+        assert!(!app.extras.blocks);
+
+        // Modifier-only taps must never activate legacy modifier-only bindings.
+        for key in [Key::AltLeft, Key::ControlLeft, Key::ShiftLeft] {
+            frame(
+                &ctx,
+                &mut app,
+                vec![
+                    Event::ModifiersChanged(Modifiers::ALT | Modifiers::CTRL | Modifiers::SHIFT),
+                    Event::Key {
+                        key,
+                        physical_key: Some(key),
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::ALT | Modifiers::CTRL | Modifiers::SHIFT,
+                    },
+                    Event::ModifiersChanged(Modifiers::NONE),
+                    Event::Key {
+                        key,
+                        physical_key: Some(key),
+                        pressed: false,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert_eq!(app.tabs.len(), 1);
+        assert!(app.dialog.is_none());
+
+        // Real Alt+Left / Alt+Right switch tabs with wrapping.
+        app.execute(New, &ctx).unwrap();
+        assert_eq!(app.current, 1);
+        let alt_right = || {
+            vec![
+                Event::ModifiersChanged(Modifiers::ALT),
+                Event::Key {
+                    key: Key::AltLeft,
+                    physical_key: Some(Key::AltLeft),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::ALT,
+                },
+                Event::Key {
+                    key: Key::ArrowRight,
+                    physical_key: Some(Key::ArrowRight),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::ALT,
+                },
+                Event::Key {
+                    key: Key::ArrowRight,
+                    physical_key: Some(Key::ArrowRight),
+                    pressed: false,
+                    repeat: false,
+                    modifiers: Modifiers::ALT,
+                },
+                Event::Key {
+                    key: Key::AltLeft,
+                    physical_key: Some(Key::AltLeft),
+                    pressed: false,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                },
+                Event::ModifiersChanged(Modifiers::NONE),
+            ]
+        };
+        frame(&ctx, &mut app, alt_right());
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.current, 0, "Alt+Right should wrap to first tab");
+        frame(&ctx, &mut app, alt_right());
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.current, 1);
+        let alt_left = vec![
+            Event::ModifiersChanged(Modifiers::ALT),
+            Event::Key {
+                key: Key::AltLeft,
+                physical_key: Some(Key::AltLeft),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::ALT,
+            },
+            Event::Key {
+                key: Key::ArrowLeft,
+                physical_key: Some(Key::ArrowLeft),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::ALT,
+            },
+            Event::Key {
+                key: Key::ArrowLeft,
+                physical_key: Some(Key::ArrowLeft),
+                pressed: false,
+                repeat: false,
+                modifiers: Modifiers::ALT,
+            },
+            Event::Key {
+                key: Key::AltLeft,
+                physical_key: Some(Key::AltLeft),
+                pressed: false,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            },
+            Event::ModifiersChanged(Modifiers::NONE),
+        ];
+        frame(&ctx, &mut app, alt_left);
+        assert_eq!(app.current, 0);
     }
     #[test]
     fn management_shortcuts_are_modal() {

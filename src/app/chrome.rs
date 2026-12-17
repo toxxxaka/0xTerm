@@ -524,6 +524,10 @@ impl TerminalApp {
                 if ui.button("По умолчанию").clicked(){if d.index==2{pref.bindings=Default::default();self.extras.capture=None;d.error.clear();}else{pref.appearance=Default::default();pref.theme=Default::default();}}
             });
         });
+        let should_close = dialog.should_close();
+        if save || close || should_close {
+            self.extras.capture = None;
+        }
         if save {
             match self.save_prefs(self.extras.draft.clone()) {
                 Ok(()) => {
@@ -538,7 +542,7 @@ impl TerminalApp {
                 Err(e) => d.error = e.to_string(),
             }
         }
-        if !close && !dialog.should_close() {
+        if !close && !should_close {
             self.dialog = Some(d)
         }
         None
