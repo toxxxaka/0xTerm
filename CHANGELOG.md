@@ -82,7 +82,9 @@ and all non-Windows cross-targets still compile.
   did not pass.
 - **Published stable under revised authorization:** automated Windows
   packaging/dependency/import/smoke/security checks passed on
-  `windows-latest`, and v1.0.1 is published with physical Windows 11 desktop
+  `windows-latest`; release workflow run
+  [`50045180052`](https://github.com/toxxxaka/0xTerm/actions/runs/50045180052)
+  published `v1.0.1` with the Latest badge and physical Windows 11 desktop
   validation explicitly pending user acceptance.
 - **Not verified:** physical Windows 11 x64 desktop installation/offline/GPU/
   RDP/manual shell acceptance (the successful `windows-latest` job is Windows

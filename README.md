@@ -16,8 +16,8 @@ x86_64 while preserving Linux and existing macOS functionality.
 | [`0xTerm-v1.0.1-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.1/0xTerm-v1.0.1-windows-x64-portable.zip) | Portable folder; unpack and run `xterm.exe` |
 | `SHA256SUMS.txt`, `0xTerm-v1.0.1-sbom.cdx.json`, `0xTerm-v1.0.1-benchmark-report.md` | Checksums, CycloneDX SBOM and benchmark report (attached to the release) |
 
-> **Windows 11 desktop validation is pending user acceptance.** v1.0.1 is
-> authorized as a stable Windows-focused release after automated Windows
+> **v1.0.1 is published as a stable Windows-focused release; Windows 11
+> desktop validation is pending user acceptance.** Automated Windows
 > packaging/import/dependency inspection, installer/portable/daemon smoke
 > tests and security checks passed on GitHub `windows-latest` (Windows Server,
 > not a physical Windows 11 desktop). Please install and run the acceptance

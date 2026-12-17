@@ -111,3 +111,33 @@ desktop.** The successful Windows CI job validates packaging/smoke mechanics.
 Physical Windows 11 desktop validation remains pending and is explicitly
 disclosed in the release notes; the user authorized publication with that
 pending user acceptance test.
+
+## Published v1.0.1 release workflow results
+
+The `v1.0.1` tag (commit `989c6fa596aaaac5faa7ab7c972aca97531ddd91`)
+triggered the Release workflow run
+[`50045180052`](https://github.com/toxxxaka/0xTerm/actions/runs/50045180052):
+
+| Job | Result | Notes |
+| --- | --- | --- |
+| Validate tag and version | Passed | `v1.0.1` matches workspace version |
+| Windows x86_64 | Passed | Static-CRT release build, Inno Setup 6 installer + portable ZIP, PE/import/version/ZIP verification, installer/portable/daemon/IPC/upgrade/uninstall/PATH/context-menu smoke tests on `windows-latest` |
+| Publish stable release (Windows x64) | Passed | Generated benchmark report, SBOM, SHA256SUMS, attestation, published stable release, verified published installer download hash |
+| Linux amd64 / arm64 | Passed | Debian 11 containers; Linux artifacts uploaded to workflow, not attached to this Windows-focused release |
+| macOS universal | Cancelled | Preserved but non-blocking; no macOS runtime pass is claimed and no macOS artifact is attached |
+
+Published release: <https://github.com/toxxxaka/0xTerm/releases/tag/v1.0.1>
+(`draft: false`, `prerelease: false`, Latest badge). Public download and SHA-256
+verification performed from the published assets:
+
+- `0xTerm-v1.0.1-windows-x64-setup.exe` — 5,794,114 bytes, SHA-256
+  `3368151c6b2e17f6829ce493c90627b2cc29759c3c2b4d0385d9d79b119e6cf1`
+- `0xTerm-v1.0.1-windows-x64-portable.zip` — 6,564,508 bytes, SHA-256
+  `4c9ce4e71ba41f9b320a0c057bdeed70f0b35fe31d456283437016e14e879bc1`
+- `0xTerm-v1.0.1-sbom.cdx.json` — 152,012 bytes
+- `0xTerm-v1.0.1-benchmark-report.md` — 6,282 bytes
+- `SHA256SUMS.txt` — 401 bytes; `sha256sum -c SHA256SUMS.txt` passed for all
+  downloaded files.
+
+**Physical Windows 11 x64 desktop acceptance validation remains pending and
+will be performed by the user on their own Windows 11 computer.**

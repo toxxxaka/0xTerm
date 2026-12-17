@@ -88,8 +88,15 @@ artifacts are clearly marked in the release notes. See [signing.md](signing.md).
 
 ## Current v1.0.1 status
 
-`release/v1.0.1` is integrated into `main` and tagged `v1.0.1`; the tag-driven
-release workflow publishes the Windows x64 installer/portable ZIP with
-checksums, SBOM and benchmark report. Automated Windows packaging and smoke
-tests passed on `windows-latest`; physical Windows 11 desktop acceptance is
-pending user validation. See [verification.md](verification.md).
+`release/v1.0.1` is integrated into `main` and tagged `v1.0.1` (release commit
+`989c6fa596aaaac5faa7ab7c972aca97531ddd91`). Release workflow run
+[`50045180052`](https://github.com/toxxxaka/0xTerm/actions/runs/50045180052)
+passed validate, Windows x64 build/package/smoke, Linux amd64/arm64 and
+publish jobs; macOS was cancelled and non-blocking.
+
+Published stable release (Latest):
+<https://github.com/toxxxaka/0xTerm/releases/tag/v1.0.1>. Installer
+`0xTerm-v1.0.1-windows-x64-setup.exe` is 5,794,114 bytes with SHA-256
+`3368151c6b2e17f6829ce493c90627b2cc29759c3c2b4d0385d9d79b119e6cf1`.
+Physical Windows 11 desktop acceptance validation is pending user testing. See
+[verification.md](verification.md).
