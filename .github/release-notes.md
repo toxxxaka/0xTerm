@@ -71,18 +71,24 @@ honest verification status.
 
 ## Verified compatibility and status
 
-- **Linux x86_64 (this cycle, local):** formatting, Clippy, tests, baseline
-  and v1.0.1 benchmarks passed; see `docs/verification.md` and
-  `docs/performance.md`. Linux v1.0.1 package builds were **not** rerun
-  locally in this cycle.
-- **Windows 11 x64:** **pending mandatory clean offline validation.** Do not
-  publish this draft stable until installation, shells, Unicode/IME,
-  clipboard, shortcuts, resize, tabs/panes, restart, persistence, upgrade,
-  uninstall and GPU/RDP checks are recorded in `docs/verification.md`.
-  Windows packaging/CI workflow definitions exist but were not executed
-  locally; GitHub `windows-latest` is not a clean Windows 11 machine.
-- **macOS:** configured workflow; not executed in this cycle. Ad-hoc signed
-  only, not Developer ID/notarized.
+- **Linux x86_64:** local formatting, Clippy, tests, baseline and v1.0.1
+  benchmarks passed; CI run `50035889092` passed the Debian 11 Linux package
+  build/extract/CLI verification and generated SBOM/checksums. See
+  `docs/verification.md` and `docs/performance.md`.
+- **Windows 11 x64:** **pending mandatory clean offline validation.** CI run
+  `50035889092` on commit `08340c1` passed the Windows x64 package job on
+  `windows-latest`: static-CRT build/import inspection, installer + portable
+  ZIP, checksums/SBOM, portable `--version`, silent per-user install, Start
+  Menu shortcut, no unconsented PATH change, authenticated loopback daemon IPC,
+  upgrade/uninstall preserving config, and opt-in PATH + Explorer context
+  menu add/remove. `windows-latest` is Windows Server, **not** a clean Windows
+  11 machine; do not publish this draft stable until installation, shells,
+  Unicode/IME, clipboard, shortcuts, resize, tabs/panes, restart, persistence,
+  upgrade, uninstall and GPU/RDP checks are recorded on clean Windows 11 in
+  `docs/verification.md`.
+- **macOS:** configured workflow; the `macos-14` test matrix job was cancelled
+  in run `50035889092`, so macOS runtime is unverified in this cycle. Ad-hoc
+  signed only, not Developer ID/notarized.
 
 ## Measured benchmarks (Linux host only)
 

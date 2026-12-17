@@ -17,8 +17,11 @@ x86_64 while preserving Linux and existing macOS functionality.
 | `SHA256SUMS.txt`, `0xTerm-v1.0.1-sbom.cdx.json`, `0xTerm-v1.0.1-benchmark-report.md` | Checksums, CycloneDX SBOM and benchmark report (attached to the release) |
 
 > **Release gate status:** the mandatory clean Windows 11 offline validation
-> has **not** been completed for v1.0.1. Stable release publication is
-> blocked until that gate passes; treat any draft as unverified. See
+> has **not** been completed for v1.0.1. Windows packaging and the
+> installer/portable/daemon smoke job passed on GitHub `windows-latest`
+> (Windows Server, not clean Windows 11); a macOS runtime test job was
+> cancelled. Stable release publication is blocked until the clean Windows 11
+> gate passes; treat any draft as unverified. See
 > [docs/verification.md](docs/verification.md). The links above are the
 > intended release URLs and will only resolve after the validated stable
 > release is published.
@@ -75,7 +78,7 @@ uninstall, checksums and troubleshooting.
 
 | Platform | Packages |
 | --- | --- |
-| Linux x86_64 / ARM64 | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, `.AppImage`, portable `.tar.gz` (v1.0.1 release build not rerun locally; previous v1.0.0 artifacts are not attached) |
+| Linux x86_64 / ARM64 | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, `.AppImage`, portable `.tar.gz` (v1.0.1 build/verification passed in CI Debian 11 container; previous v1.0.0 artifacts are not attached) |
 | macOS 11+ | universal `.dmg` (arm64 + x86_64, ad-hoc signed only, not notarized) |
 
 See [docs/compatibility.md](docs/compatibility.md) for requirements and

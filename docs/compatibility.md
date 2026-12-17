@@ -4,7 +4,7 @@
 
 | Platform | Minimum version | Architectures | Distribution formats | Verification policy |
 | --- | --- | --- | --- | --- |
-| Windows | Windows 11 x86_64 (priority); Windows 10 22H2 build 19045 x64 | x86_64 (artifact label `x64`) | `0xTerm-v1.0.1-windows-x64-setup.exe`, `0xTerm-v1.0.1-windows-x64-portable.zip` | Requires clean Windows 11 manual gate; CI `windows-latest` (Server) is supplementary only |
+| Windows | Windows 11 x86_64 (priority); Windows 10 22H2 build 19045 x64 | x86_64 (artifact label `x64`) | `0xTerm-v1.0.1-windows-x64-setup.exe`, `0xTerm-v1.0.1-windows-x64-portable.zip` | Clean Windows 11 manual gate still required; CI `windows-latest` (Server) package/smoke job passed for `08340c1` (supplementary only) |
 | Linux | glibc 2.31+ (Debian 11, Ubuntu 20.04, Kali, Mint 20+, Fedora 33+, RHEL/Rocky/Alma 9+, openSUSE Leap 15.4+, Arch) | x86_64 (`amd64`), ARM64 (`arm64`) | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, `.AppImage`, `.tar.gz` | Debian 11 container build/extract/CLI checks in CI; v1.0.0 local rootfs run is historical, v1.0.1 Linux packaging not rerun locally |
 | macOS | macOS 11 Big Sur | universal (arm64 + x86_64) | `.dmg` app bundle | CI `macos-14` workflow configured; not executed locally |
 

@@ -96,6 +96,12 @@ packaging/signing. See [signing.md](signing.md).
 
 ## Current v1.0.1 status
 
-The release branch commits are prepared locally; the mandatory clean Windows
-11 validation gate is unmet. No stable release has been published and no
-`v1.0.1` tag/release is created until that gate passes.
+The release branch `release/v1.0.1` is pushed. CI run `50035889092` on commit
+`08340c1` passed the Linux package, Windows package/smoke, Ubuntu/Windows
+tests, version/lint and cross-target checks; the macOS test matrix job was
+cancelled. The mandatory clean Windows 11 validation gate is still unmet
+(`windows-latest` is Windows Server), so no stable release has been published
+and no `v1.0.1` tag/release is created until that gate passes. The requested
+publication URL `https://github.com/LowderPlay/cheburcheck/releases` also does
+not match the configured remote `git@github.com:toxxxaka/0xTerm.git`; access
+to/ownership of the requested repository must be resolved before publishing.

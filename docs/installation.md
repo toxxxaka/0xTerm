@@ -106,10 +106,10 @@ available.
 ## Linux
 
 Artifact names for v1.0.1 are `0xTerm-v1.0.1-linux-amd64.*` and
-`0xTerm-v1.0.1-linux-arm64.*`. Linux packages were not rebuilt locally in the
-v1.0.1 cycle; the release pipeline builds them in Debian 11 containers after
-the tag passes the release gate. Previous v1.0.0 artifacts must not be
-attached to v1.0.1.
+`0xTerm-v1.0.1-linux-arm64.*`. Linux packages were built and verified in the CI Debian 11 container
+for commit `08340c1`, but were not rebuilt locally in this cycle; the release
+pipeline builds them again after the tag passes the release gate. Previous
+v1.0.0 artifacts must not be attached to v1.0.1.
 
 ### Debian / Ubuntu / Kali / Linux Mint
 

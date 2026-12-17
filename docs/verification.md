@@ -26,7 +26,7 @@ Wine, PowerShell, Inno Setup, macOS or ARM64 runtime was available.
 | v1.0.1 benchmark (default and `XT_HISTORY=2000`) | Passed | Five/three runs; see [performance.md](performance.md) for measured numbers and hardware |
 | `src/session.rs` atomic replacement regression test | Passed | New test verifies replacement and no leftover temp files |
 | Daemon idle wake deadline test | Passed | New cross-platform scheduler test |
-| Linux v1.0.1 package rebuild (`deb/rpm/arch/AppImage/tar`) | Not run this cycle | Debian 11 rootfs tooling from the v1.0.0 session was not reused; no v1.0.0 artifact is attached to v1.0.1 |
+| Linux v1.0.1 package build | Passed in CI, not run locally this cycle | Debian 11 container CI job built/verified all five formats; local Debian 11 rootfs tooling was not reused and no v1.0.0 artifact is attached to v1.0.1 |
 | `scripts/check-version.sh v1.0.1` (local untagged check) | Passed | Verifies `Cargo.toml`, `Cargo.lock`, placeholders and lockfile versions |
 | SBOM generation (manual, `/tmp`) | Passed | CycloneDX 1.5 JSON with 356 components/357 dependency nodes for `1.0.1`; release artifact is generated in CI |
 | Windows packaging scripts (`package-windows.ps1`, `smoke-windows.ps1`, `verify-windows-artifacts.ps1`) | Not executed locally | Require Windows + Inno Setup 6.3+ + PowerShell; reviewed statically only in this Linux session |
@@ -72,12 +72,35 @@ stale binaries.
 - **Full verification**: interactive GUI, shells, clipboard, IME/DPI, GPU/RDP
   and persistence exercised on a clean desktop, recorded per release.
 
-## CI workflow status
+## GitHub Actions results actually observed
 
-Workflows are updated to add a Windows package job in `.github/workflows/ci.yml`
-(build, dependency inspection, artifact validation, checksums, SBOM, smoke)
-and to use `scripts/smoke-windows.ps1` in `.github/workflows/release.yml`.
-They have **not executed on GitHub** for this branch at the time of writing;
-no CI run URL or pass claim is recorded. GitHub-hosted `windows-latest` is
-Windows Server, not Windows 11, and does not satisfy the clean Windows 11
-gate.
+The `release/v1.0.1` branch was pushed and CI ran on GitHub for commit
+`08340c1` (run
+[`50035889092`](https://github.com/toxxxaka/0xTerm/actions/runs/50035889092),
+created 2026-12-17). Per-job check-run results recorded via the GitHub API:
+
+| Job | Result | Notes |
+| --- | --- | --- |
+| Version consistency | Passed | `scripts/check-version.sh` |
+| Format and Clippy | Passed | Ubuntu, `-D warnings` |
+| Test (ubuntu-22.04) | Passed | Workspace tests |
+| Test (windows-latest) | Passed | Workspace tests on Windows Server runner; not clean Windows 11 |
+| Test (macos-14) | **Cancelled** | macOS runtime tests did not run/pass; macOS remains unverified |
+| Check x86_64-pc-windows-msvc | Passed | Cross-target compile |
+| Check x86_64-apple-darwin / aarch64-apple-darwin | Passed | Cross-target compile only |
+| Check aarch64-unknown-linux-gnu | Passed | Cross-target compile only |
+| Linux packages (Debian 11 / glibc 2.31) | Passed | Built `.deb`, `.rpm`, Arch, AppImage, tar; extracted/checked CLI; generated SBOM/checksums; uploaded artifacts |
+| Windows x64 installer and portable package | **Passed** | Release build with static CRT, `package-windows.ps1`, PE/import/version/ZIP verifier, SBOM/checksums, and `smoke-windows.ps1` (portable ZIP/`--version`, silent per-user install, Start Menu shortcut, no unconsented PATH change, daemon loopback-token IPC, upgrade preserving config, uninstall preserving config, opt-in PATH + Explorer context-menu add/remove) passed on `windows-latest` |
+
+The overall workflow conclusion is **cancelled** because the macOS test matrix
+job was cancelled; no macOS runtime pass is claimed. Earlier run
+`50034865885` on commit `c710612` exposed a verifier bug: Inno Setup's
+installer stub is a PE32 executable, so the verifier now accepts the PE32
+installer stub while still requiring x86_64 PE32+ for `xterm.exe` and
+`xtermd.exe`; the rerun above passed. A later docs-only commit triggers its own
+CI run, not evaluated here.
+
+**Hosted `windows-latest` is Windows Server, not a clean Windows 11 desktop.**
+The successful Windows CI job validates packaging/smoke mechanics and is not
+a substitute for the mandatory clean Windows 11 offline/manual validation
+listed above. Stable publication remains blocked on that gate.

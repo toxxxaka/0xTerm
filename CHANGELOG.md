@@ -76,11 +76,15 @@ and all non-Windows cross-targets still compile.
 - Local Linux v1.0.1 validation: formatting, Clippy (Linux + Windows target),
   unit/integration tests, cross-target checks, and Linux baseline/candidate
   benchmarks passed; see `docs/verification.md`.
+- GitHub Actions run `50035889092` (commit `08340c1`): Linux package job,
+  Windows package/smoke job, Ubuntu/Windows tests, version/lint and
+  cross-target checks passed. macOS runtime test matrix job was cancelled and
+  did not pass.
 - **Not verified:** clean Windows 11 x64 installation/offline/GPU/RDP/manual
-  shell validation, Windows installer/portable build and smoke execution,
-  Windows/macOS runtime, Linux v1.0.1 package rebuild. The mandatory clean
-  Windows 11 gate is blocked by lack of a genuine Windows 11 environment.
-  Stable v1.0.1 is not published until that gate passes.
+  shell validation (the successful `windows-latest` job is Windows Server, not
+  clean Windows 11), macOS runtime. The mandatory clean Windows 11 gate is
+  blocked by lack of a genuine Windows 11 environment. Stable v1.0.1 is not
+  published until that gate passes.
 
 ## [1.0.0] - 2026-12-17
 
