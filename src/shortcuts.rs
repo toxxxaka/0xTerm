@@ -54,6 +54,27 @@ impl<'de> Deserialize<'de> for Bindings {
     }
 }
 
+/// Mouse/window systems report modifier keys themselves as Key events. They
+/// must never terminate shortcut capture; wait for the actual non-modifier key.
+fn is_modifier_key(key: Key) -> bool {
+    matches!(
+        key,
+        Key::AltLeft
+            | Key::AltRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::SuperLeft
+            | Key::SuperRight
+            | Key::CapsLock
+            | Key::NumLock
+            | Key::ScrollLock
+            | Key::Copy
+            | Key::Cut
+            | Key::Paste
+    )
+}
 fn chord(key: Key, m: Modifiers) -> String {
     let key = match key {
         Key::PageDown => "PgDn",
@@ -199,7 +220,7 @@ impl Bindings {
                 }
             }
         });
-        ui.small("Click Add and press a shortcut with Ctrl or Alt. Esc cancels capture. Multiple bindings per action are supported; conflicts are rejected.");
+        ui.small("Click a binding and press the full chord (for example Alt+Right or Ctrl+Alt+K); modifier keys alone are ignored until the final key is pressed. Esc cancels capture. Multiple bindings per action are supported; conflicts are rejected.");
         if let Some(a) = *capture {
             let event = ui.input(|i| {
                 i.events.iter().find_map(|e| match e {
@@ -209,7 +230,7 @@ impl Bindings {
                         pressed: true,
                         repeat: false,
                         ..
-                    } => Some((*key, *modifiers)),
+                    } if !is_modifier_key(*key) => Some((*key, *modifiers)),
                     _ => None,
                 })
             });
@@ -314,6 +335,46 @@ pub fn hint(ui: &Ui, a: Action) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn modifier_keys_never_complete_capture_and_defaults_are_unique() {
+        for key in [
+            Key::AltLeft,
+            Key::AltRight,
+            Key::ControlLeft,
+            Key::ControlRight,
+            Key::ShiftLeft,
+            Key::ShiftRight,
+            Key::SuperLeft,
+            Key::SuperRight,
+        ] {
+            assert!(is_modifier_key(key));
+        }
+        assert!(!is_modifier_key(Key::ArrowRight));
+        assert!(!is_modifier_key(Key::K));
+        let b = Bindings::default();
+        let mut seen = std::collections::HashSet::new();
+        for &(a, _, _, _) in COMMANDS {
+            for label in b.labels(a) {
+                assert!(
+                    seen.insert(label.clone()),
+                    "duplicate default binding {label} on {a:?}"
+                );
+            }
+        }
+        // Alt+Right / Ctrl+PageDown both resolve to Next; Alt+Left / Ctrl+PageUp to Prev.
+        assert_eq!(
+            b.lookup(Key::ArrowRight, Modifiers::ALT),
+            Some(Action::Next)
+        );
+        assert_eq!(b.lookup(Key::PageDown, Modifiers::CTRL), Some(Action::Next));
+        // Three-modifier chords round-trip.
+        let mut c = b;
+        c.add(Action::Keys, "Ctrl+Alt+Shift+K").unwrap();
+        assert_eq!(
+            c.lookup(Key::K, Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT),
+            Some(Action::Keys)
+        );
+    }
     #[test]
     fn rebind_roundtrip_and_alt_arrows() {
         let mut b = Bindings::default();
