@@ -3,7 +3,7 @@
 All notable changes to 0xTerm are documented here. Versions follow
 `major.minor.patch` and release tags use `v<version>`.
 
-## [1.0.1] - 2026-12-17 (unreleased — clean Windows 11 validation pending)
+## [1.0.1] - 2026-12-17 (released — physical Windows 11 validation pending)
 
 Windows 11 x86_64 native performance and reliability update. Linux and macOS
 functionality is preserved; Linux code paths were regression-tested locally
@@ -80,11 +80,14 @@ and all non-Windows cross-targets still compile.
   Windows package/smoke job, Ubuntu/Windows tests, version/lint and
   cross-target checks passed. macOS runtime test matrix job was cancelled and
   did not pass.
-- **Not verified:** clean Windows 11 x64 installation/offline/GPU/RDP/manual
-  shell validation (the successful `windows-latest` job is Windows Server, not
-  clean Windows 11), macOS runtime. The mandatory clean Windows 11 gate is
-  blocked by lack of a genuine Windows 11 environment. Stable v1.0.1 is not
-  published until that gate passes.
+- **Published stable under revised authorization:** automated Windows
+  packaging/dependency/import/smoke/security checks passed on
+  `windows-latest`, and v1.0.1 is published with physical Windows 11 desktop
+  validation explicitly pending user acceptance.
+- **Not verified:** physical Windows 11 x64 desktop installation/offline/GPU/
+  RDP/manual shell acceptance (the successful `windows-latest` job is Windows
+  Server, not physical Windows 11), macOS runtime (CI macOS test job was
+  cancelled and is non-blocking for this Windows-focused release).
 
 ## [1.0.0] - 2026-12-17
 

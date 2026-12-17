@@ -2,9 +2,12 @@
 
 This document records what was actually executed for 0xTerm v1.0.1 and what
 remains unverified. Unexecuted workflow definitions are not proof of platform
-success. **The mandatory clean Windows 11 validation gate is not satisfied in
-this cycle; therefore v1.0.1 must not be published as a stable GitHub
-release.**
+success. Under the revised release authorization, v1.0.1 may be published as
+a stable Windows-focused release after the available automated Windows
+compilation, packaging, dependency inspection, runtime/smoke and security
+checks pass. **Physical Windows 11 desktop acceptance validation is pending
+and will be performed by the user after installation; no physical Windows 11
+desktop result is claimed here.**
 
 ## Local verification actually performed (v1.0.1 branch)
 
@@ -29,17 +32,18 @@ Wine, PowerShell, Inno Setup, macOS or ARM64 runtime was available.
 | Linux v1.0.1 package build | Passed in CI, not run locally this cycle | Debian 11 container CI job built/verified all five formats; local Debian 11 rootfs tooling was not reused and no v1.0.0 artifact is attached to v1.0.1 |
 | `scripts/check-version.sh v1.0.1` (local untagged check) | Passed | Verifies `Cargo.toml`, `Cargo.lock`, placeholders and lockfile versions |
 | SBOM generation (manual, `/tmp`) | Passed | CycloneDX 1.5 JSON with 356 components/357 dependency nodes for `1.0.1`; release artifact is generated in CI |
-| Windows packaging scripts (`package-windows.ps1`, `smoke-windows.ps1`, `verify-windows-artifacts.ps1`) | Not executed locally | Require Windows + Inno Setup 6.3+ + PowerShell; reviewed statically only in this Linux session |
+| Windows packaging scripts (`package-windows.ps1`, `smoke-windows.ps1`, `verify-windows-artifacts.ps1`) | Not executed locally; **passed in CI** | Require Windows + Inno Setup 6.3+ + PowerShell; ran successfully in the `windows-latest` package job referenced below |
 | Windows installer/portable construction and smoke tests | **Not executed** | No Windows host/VM; workflow defines checks but has not run here |
-| Clean Windows 11 x64 validation | **Not performed** | Mandatory release gate; exact blocker: no genuine clean Windows 11 VM, Windows Sandbox or physical host is available in this Linux environment |
+| Physical Windows 11 x64 desktop validation | **Pending user acceptance** | Not available in the Linux build environment; user authorized stable publication with this explicitly disclosed and will run the acceptance checklist personally |
 | macOS app/DMG construction/runtime | Not run this cycle | Requires macOS; workflow configured |
 | Interactive GUI end-to-end (Windows 11 or Linux desktop) | **Not verified** | No interactive Windows 11 session; no GUI end-to-end claim |
 
-## Mandatory clean Windows 11 gate (unmet)
+## Physical Windows 11 acceptance validation (pending — user will perform)
 
-A stable v1.0.1 release requires validation on a clean Windows 11 x86_64
-machine with no developer tools or dependencies installed, offline after
-downloading the artifacts:
+The user will perform this acceptance validation on a physical Windows 11
+x86_64 machine with no developer tools or dependencies installed, offline
+after downloading the artifacts. Results are pending and must be reported
+truthfully:
 
 1. Verify SHA-256 of the unsigned setup/portable artifacts; inspect SmartScreen
    behavior and document it truthfully.
@@ -56,9 +60,11 @@ downloading the artifacts:
 5. Record exact Windows build, hardware, installer size/SHA-256, screenshots or
    logs and results here before publishing.
 
-Until this completes, the repository preserves the v1.0.1 work on branch
-`release/v1.0.1` and does **not** create/publish a stable release or attach
-stale binaries.
+The user explicitly authorized v1.0.1 stable publication with physical
+Windows 11 desktop validation performed personally after download. Automated
+Windows checks passed on `windows-latest` (Windows Server) and are disclosed
+as such; physical Windows 11 results remain pending. No stale v1.0.0 binaries
+are attached.
 
 ## Package verification levels
 
@@ -100,7 +106,8 @@ installer stub while still requiring x86_64 PE32+ for `xterm.exe` and
 `xtermd.exe`; the rerun above passed. A later docs-only commit triggers its own
 CI run, not evaluated here.
 
-**Hosted `windows-latest` is Windows Server, not a clean Windows 11 desktop.**
-The successful Windows CI job validates packaging/smoke mechanics and is not
-a substitute for the mandatory clean Windows 11 offline/manual validation
-listed above. Stable publication remains blocked on that gate.
+**Hosted `windows-latest` is Windows Server, not a physical Windows 11
+desktop.** The successful Windows CI job validates packaging/smoke mechanics.
+Physical Windows 11 desktop validation remains pending and is explicitly
+disclosed in the release notes; the user authorized publication with that
+pending user acceptance test.

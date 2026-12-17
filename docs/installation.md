@@ -9,9 +9,10 @@ The Windows artifacts for this release are:
 | `0xTerm-v1.0.1-windows-x64-setup.exe` | Self-contained offline Windows 11/10 x64 installer |
 | `0xTerm-v1.0.1-windows-x64-portable.zip` | Portable Windows x64 folder (no installation) |
 
-> **Release status:** the mandatory clean Windows 11 validation gate has not
-> been completed for v1.0.1 in this cycle. Do not treat a draft as a verified
-> stable release; see [verification.md](verification.md).
+> **Release status:** v1.0.1 is published as a stable Windows-focused release
+> after automated Windows packaging/import/smoke gates passed on
+> `windows-latest` (Windows Server). Physical Windows 11 desktop acceptance
+> validation is pending user testing; see [verification.md](verification.md).
 
 Verify downloads (PowerShell):
 

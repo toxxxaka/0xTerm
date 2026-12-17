@@ -211,9 +211,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  publish-draft:
-    name: Checksums, SBOM, attestation and draft release
-    needs: [validate, linux, windows, macos]
+  publish:
+    name: Publish stable release (Windows x64)
+    needs: [validate, windows]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -223,39 +223,53 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.100.1 --profile minimal
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - name: Download validated Windows artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          name: windows-x64
           path: dist
-          merge-multiple: true
-      - name: Generate SBOM and SHA-256 checksums
+      - name: Generate benchmark report, SBOM and SHA-256 checksums
         env:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           cp docs/performance.md "dist/0xTerm-v${VERSION}-benchmark-report.md"
           python3 scripts/generate-sbom.py --root . --output "dist/0xTerm-v${VERSION}-sbom.cdx.json"
           (cd dist && find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.txt)
+          (cd dist && sha256sum -c SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: dist/*
-      - name: Create or update draft GitHub release
+      - name: Publish stable GitHub release with Latest badge
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.validate.outputs.version }}
           TAG: ${{ github.ref_name }}
         run: |
           sed -e "s/@VERSION@/${VERSION}/g" .github/release-notes.md > /tmp/release-notes.md
+          title="0xTerm v${VERSION} — Windows 11 Native Performance Update"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            draft=$(gh release view "$TAG" --json isDraft -q .isDraft)
-            if [ "$draft" != "true" ]; then
-              echo "Release $TAG is already published; refusing to overwrite artifacts" >&2
-              exit 1
-            fi
-            gh release upload "$TAG" dist/* --clobber
-          else
-            title="0xTerm v${VERSION} — Windows 11 Native Performance Update"
-            gh release create "$TAG" --draft --verify-tag --title "$title" --notes-file /tmp/release-notes.md
-            gh release upload "$TAG" dist/* --clobber
+            echo "Release $TAG already exists; refusing to overwrite its assets" >&2
+            exit 1
           fi
-          echo "Draft release $TAG prepared. Review checksums, installers and verification notes before publishing."
+          gh release create "$TAG" --verify-tag --title "$title" --notes-file /tmp/release-notes.md --latest dist/*
+          release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq .id)
+          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
+            -F draft=false -F prerelease=false -F make_latest=true >/dev/null
+          gh release view "$TAG" --json url,tagName,name,isDraft,isPrerelease,assets
+      - name: Verify published installer download and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p /tmp/published-check
+          gh release download "$TAG" --dir /tmp/published-check --pattern "0xTerm-v${VERSION}-windows-x64-setup.exe" --pattern "SHA256SUMS.txt"
+          checksum_line=$(grep "0xTerm-v${VERSION}-windows-x64-setup.exe" /tmp/published-check/SHA256SUMS.txt)
+          echo "$checksum_line"
+          (cd /tmp/published-check && sha256sum "0xTerm-v${VERSION}-windows-x64-setup.exe")
+          expected=$(printf '%s\n' "$checksum_line" | awk '{print $1}')
+          actual=$(sha256sum "/tmp/published-check/0xTerm-v${VERSION}-windows-x64-setup.exe" | awk '{print $1}')
+          test "$expected" = "$actual"
+          echo "Published installer checksum verified: $actual"

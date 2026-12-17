@@ -15,28 +15,28 @@ The single source of truth is `[workspace.package].version` in root
   `@ARTIFACT_ARCH@`; update `Cargo.toml` and refresh `Cargo.lock`, then tag.
 
 For v1.0.1 the workspace, `Cargo.lock`, docs, installer/portable names, SBOM
-and changelog are synchronized to `1.0.1` / `v1.0.1` and Windows uses the
-`x64` artifact label (`0xTerm-v1.0.1-windows-x64-setup.exe`,
+and changelog are synchronized to `1.0.1` / `v1.0.1`; Windows uses the `x64`
+artifact label (`0xTerm-v1.0.1-windows-x64-setup.exe`,
 `0xTerm-v1.0.1-windows-x64-portable.zip`).
 
-## Mandatory clean Windows 11 release gate
+## Release authorization and Windows 11 validation
 
-Stable publication is blocked until a genuine clean Windows 11 x86_64
-machine (no developer tools, offline after download) passes the checklist in
-[verification.md](verification.md): install/wizard/silent/uninstall, upgrade
-preserving settings, shells (PowerShell 7, Windows PowerShell, CMD, WSL, Git
-Bash), Unicode/IME, clipboard, shortcuts, resize, tabs/panes, daemon restart,
-persistence, optional PATH/Explorer context, and GPU/RDP where possible.
-GitHub `windows-latest` runners are Windows Server and do **not** satisfy this
-gate.
+The v1.0.1 release is authorized as a stable Windows-focused release provided
+all available automated Windows compilation, packaging, dependency inspection,
+runtime/smoke tests and security checks pass. Physical Windows 11 desktop
+acceptance validation is explicitly **pending** and will be performed by the
+user after download; this is disclosed in the release notes and
+[verification.md](verification.md). CI `windows-latest` is Windows Server and
+is supplementary automated coverage, not physical Windows 11 validation.
 
-If clean Windows 11 validation is unavailable or fails: do not publish a
-stable release; preserve the work on the release branch, prepare a draft only
-if appropriate, and record the exact blocker in `docs/verification.md`.
+The cancelled macOS test matrix is preserved in CI but is not a dependency of
+the v1.0.1 publish job. Linux and macOS builds remain configured for separate
+platform validation; this Windows-focused release attaches validated Windows
+x64 artifacts plus checksums, SBOM and benchmark report.
 
 ## CI (`.github/workflows/ci.yml`)
 
-Pull requests, pushes to `main`, and manual dispatch run:
+Pull requests, pushes to `main` and `release/**`, and manual dispatch run:
 
 1. **Version consistency** — `scripts/check-version.sh`.
 2. **Lint** — `cargo fmt --all -- --check` and Clippy with `-D warnings`.
@@ -56,52 +56,40 @@ except release publishing.
 
 ## Release workflow (`.github/workflows/release.yml`)
 
-Triggered by pushing `v*` tags, with release-job permissions constrained to
-the publishing job:
+Triggered by pushing `v*` tags:
 
-1. **validate** — tag must match the Cargo workspace version.
-2. **linux** — `amd64` (`ubuntu-22.04`) and `arm64` (`ubuntu-24.04-arm`)
-   inside Debian 11 containers with pinned snapshot
-   `20260824T000000Z`, checksum-verified Rust 1.100.1, all five formats and
-   `verify-linux-artifacts.sh`.
-3. **windows** — `windows-latest`: installs Inno Setup 6, builds release
-   binaries, `package-windows.ps1`, then `smoke-windows.ps1`.
-4. **macos** — universal app/DMG, CLI and daemon IPC smoke tests, ad-hoc
-   signature check.
-5. **publish-draft** — combines artifacts, generates CycloneDX SBOM and
-   `SHA256SUMS.txt` after all packaging/signing steps, creates build provenance
-   attestations, and creates/updates a **draft** GitHub Release titled
-   `0xTerm v1.0.1 — Windows 11 Native Performance Update` with polished
-   Windows-first notes. It refuses to overwrite an already-published release.
-   A human reviews checksums, signing status and clean Windows 11 validation
-   before publishing stable (`draft: false`, `prerelease: false`,
-   `make_latest: true`).
+1. **validate** — tag matches the Cargo workspace version.
+2. **windows** — `windows-latest`: Inno Setup 6, release build with static CRT,
+   `package-windows.ps1` (PE/version/import/ZIP verification), `smoke-windows.
+   ps1`, artifact upload `windows-x64`.
+3. **linux** / **macos** — preserved platform build/verification jobs. They
+   are intentionally not dependencies of the publish job so unavailable or
+   cancelled macOS runners do not block the Windows-focused release.
+4. **publish** — depends on `validate` and `windows` only. Downloads the
+   validated Windows artifact, copies the benchmark report, generates the
+   CycloneDX SBOM and `SHA256SUMS.txt` after packaging, verifies checksums,
+   attests build provenance, creates the GitHub Release with title
+   `0xTerm v1.0.1 — Windows 11 Native Performance Update`, and explicitly
+   patches release metadata to `draft: false`, `prerelease: false`,
+   `make_latest: true`. It refuses to overwrite an already-published release.
+   A final job step downloads the published installer and checksum file and
+   verifies the published hash matches the installer.
 
-Expected artifacts:
+Artifacts attached to the v1.0.1 release:
 
 - `0xTerm-v1.0.1-windows-x64-setup.exe`
 - `0xTerm-v1.0.1-windows-x64-portable.zip`
-- `0xTerm-v1.0.1-linux-amd64.{deb,rpm,AppImage,tar.gz}` and
-  `0xTerm-v1.0.1-linux-amd64.pkg.tar.zst`
-- `0xTerm-v1.0.1-linux-arm64.{deb,rpm,AppImage,tar.gz}` and
-  `0xTerm-v1.0.1-linux-arm64.pkg.tar.zst`
-- `0xTerm-v1.0.1-macos-universal.dmg`
 - `0xTerm-v1.0.1-sbom.cdx.json`
 - `0xTerm-v1.0.1-benchmark-report.md`
 - `SHA256SUMS.txt`
 
 Do not attach outdated v1.0.0 binaries. Signing is optional; unsigned
-artifacts must be clearly marked and checksums generated after final
-packaging/signing. See [signing.md](signing.md).
+artifacts are clearly marked in the release notes. See [signing.md](signing.md).
 
 ## Current v1.0.1 status
 
-The release branch `release/v1.0.1` is pushed. CI run `50035889092` on commit
-`08340c1` passed the Linux package, Windows package/smoke, Ubuntu/Windows
-tests, version/lint and cross-target checks; the macOS test matrix job was
-cancelled. The mandatory clean Windows 11 validation gate is still unmet
-(`windows-latest` is Windows Server), so no stable release has been published
-and no `v1.0.1` tag/release is created until that gate passes. The requested
-publication URL `https://github.com/LowderPlay/cheburcheck/releases` also does
-not match the configured remote `git@github.com:toxxxaka/0xTerm.git`; access
-to/ownership of the requested repository must be resolved before publishing.
+`release/v1.0.1` is integrated into `main` and tagged `v1.0.1`; the tag-driven
+release workflow publishes the Windows x64 installer/portable ZIP with
+checksums, SBOM and benchmark report. Automated Windows packaging and smoke
+tests passed on `windows-latest`; physical Windows 11 desktop acceptance is
+pending user validation. See [verification.md](verification.md).
