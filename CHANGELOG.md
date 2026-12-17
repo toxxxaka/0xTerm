@@ -27,6 +27,7 @@ Advanced SSH workspace, native UX, logging and performance update.
 
 ### Fixed / hardened
 
+- Shortcut capture now ignores modifier-only key events (`AltLeft/Right`, `ControlLeft/Right`, `ShiftLeft/Right`, `SuperLeft/Right`, locks and virtual copy/cut/paste keys), so pressing Alt or Ctrl no longer completes a chord halfway; full combos such as Alt+Right, Ctrl+Alt+Shift+K, Alt+Left and Ctrl+PageUp/Down resolve and round-trip correctly. Default bindings are verified unique.
 - Preserved v1.0.2 Windows startup hotfix (DPAPI-safe style audit lock read+write fix, startup diagnostics, wgpu graphics fallback).
 - SSH argument construction validates ProxyJump, env var names, startup paths/commands, bind addresses and forwards; no shell evaluation for local SSH args.
 - Tunnels validate bind/destination and reject local port conflicts before spawning.

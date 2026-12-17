@@ -37,7 +37,7 @@
 
 ### Keyboard navigation
 - **Alt+Left / Alt+Right** previous/next tab by default, wrapping first↔last, with **Ctrl+PageUp / Ctrl+PageDown** preserved as secondary bindings.
-- Searchable shortcut editor with multiple bindings per action, conflict detection, per-binding remove, per-action reset, restore defaults, JSON import/export; existing custom bindings preserved via backward-compatible deserialization. App shortcuts are intercepted before shell forwarding.
+- Searchable shortcut editor with multiple bindings per action, conflict detection, per-binding remove, per-action reset, restore defaults, JSON import/export; existing custom bindings preserved via backward-compatible deserialization. Modifier-only key events (Alt/Ctrl/Shift/Super presses) are ignored during capture so the full chord such as Alt+Right or Ctrl+Alt+Shift+K is recorded. App shortcuts are intercepted before shell forwarding.
 
 ### Native Windows 11 UX, themes and performance modes
 - Sidebar sections for SSH Hosts, Snippets, SSH Keys, Port Forwarding, Background Tasks, Workspaces, Logs & Diagnostics, Settings.
