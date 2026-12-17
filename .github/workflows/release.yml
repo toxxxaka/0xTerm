@@ -270,7 +270,8 @@ jobs:
             if [[ "$body" != *"Known critical startup issue"* ]]; then
               warning='> **Known critical startup issue in v1.0.1:** On physical Windows 11, `xterm.exe` exits with `Error: app creation error: Access is denied. (os error 5)`. The audit-lock file was opened append-only on Windows and `LockFileEx` rejected it during the first shell spawn. Fixed in v1.0.2 (`0xTerm-v1.0.2-windows-x64-setup.exe`). Do not use v1.0.1 on Windows.'
               new_body=$(printf '%s\n\n%s\n' "$warning" "$body")
-              gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/tags/v1.0.1" -f body="$new_body" >/dev/null
+              release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v1.0.1" --jq .id)
+              gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${release_id}" -f body="$new_body" >/dev/null
               echo "Added known-issue warning to v1.0.1 release notes."
             else
               echo "v1.0.1 already contains the known-issue warning."
