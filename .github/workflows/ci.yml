@@ -96,7 +96,18 @@ jobs:
           $toml = Get-Content Cargo.toml -Raw
           $match = [regex]::Match($toml, '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"')
           $version = $match.Groups[1].Value
-          ./scripts/smoke-windows.ps1 -Version $version
+          try {
+            ./scripts/smoke-windows.ps1 -Version $version
+          } catch {
+            $message = $_.Exception.Message
+            Write-Host "::error title=Windows smoke failure::$message"
+            $log = Join-Path $env:LOCALAPPDATA "0xTerm\logs\startup.log"
+            if (Test-Path $log) {
+              $tail = (Get-Content $log -Tail 40) -join " | "
+              Write-Host "::error title=Startup diagnostics::$tail"
+            }
+            throw
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-package-smoke
