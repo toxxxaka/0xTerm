@@ -1,0 +1,4 @@
+# Link the MSVC C runtime statically so the Windows release binaries and
+# installer are self-contained offline and do not require the VC++ redistributable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

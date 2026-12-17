@@ -9,7 +9,7 @@ use alacritty_terminal::{
     Term,
 };
 use anyhow::{ensure, Context, Result};
-use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty};
+use portable_pty::{native_pty_system, CommandBuilder, MasterPty};
 use std::{
     collections::{BTreeMap, VecDeque},
     io::{self, Read, Write},
@@ -162,8 +162,115 @@ impl Journal {
         Ok(())
     }
 }
+#[cfg(windows)]
+struct JobHandle(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+// The raw kernel handle is owned exclusively by this wrapper and is valid for
+// the lifetime of the job object.
+unsafe impl Send for JobHandle {}
+#[cfg(windows)]
+unsafe impl Sync for JobHandle {}
+
+#[cfg(windows)]
+impl JobHandle {
+    /// Put the spawned ConPTY process (and every descendant it creates) in a
+    /// kill-on-close Job Object. This replaces spawning `taskkill.exe` when a
+    /// pane or task is stopped.
+    fn assign(pid: u32) -> Option<Self> {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+        };
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let configured = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &limits as *const _ as *const _,
+                std::mem::size_of_val(&limits) as u32,
+            ) != 0;
+            let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+            let assigned =
+                configured && !process.is_null() && AssignProcessToJobObject(job, process) != 0;
+            if !process.is_null() {
+                CloseHandle(process);
+            }
+            if !assigned {
+                CloseHandle(job);
+                return None;
+            }
+            Some(Self(job))
+        }
+    }
+
+    fn terminate(&self) {
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        unsafe {
+            TerminateJobObject(self.0, 1);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for JobHandle {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn terminate_process(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    // Fallback only when the process could not be placed in our Job Object
+    // (for example a restricted parent job). Prefer job termination otherwise.
+    let _ = std::process::Command::new("taskkill.exe")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(0x0800_0000)
+        .status();
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    unsafe {
+        let process = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if !process.is_null() {
+            TerminateProcess(process, 1);
+            CloseHandle(process);
+        }
+    }
+}
+
+fn finish_log(log: &Journal, status: String) {
+    let mut h = log.inner.lock().unwrap();
+    if h.info.exit.is_none() {
+        h.finished = Some(Instant::now());
+        h.info.pid = None;
+        h.info.exit = Some(status.clone());
+        h.push(Output::Exit(status));
+        log.ready.notify_all();
+    }
+}
+
 struct Process {
-    child: Mutex<Option<Box<dyn Child + Send + Sync>>>,
+    pid: Arc<Mutex<Option<u32>>>,
+    stop_status: Arc<Mutex<Option<String>>>,
+    #[cfg(windows)]
+    job: Option<JobHandle>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Writer,
     size: Arc<Mutex<TerminalSize>>,
@@ -174,14 +281,17 @@ impl Process {
         let pair = native_pty_system().openpty(size.pty()?)?;
         let mut reader = pair.master.try_clone_reader()?;
         let writer = Arc::new(Mutex::new(pair.master.take_writer()?));
-        let child = pair
+        let mut child = pair
             .slave
             .spawn_command(cmd)
             .context("Failed to start PTY process")?;
         drop(pair.slave);
+        let pid = child.process_id();
+        #[cfg(windows)]
+        let job = pid.and_then(JobHandle::assign);
         let info = Info {
             id,
-            pid: child.process_id(),
+            pid,
             size,
             label,
             exit: None,
@@ -214,14 +324,21 @@ impl Process {
             ready: Condvar::new(),
             progress: Condvar::new(),
         });
+        let pid_slot = Arc::new(Mutex::new(pid));
+        let stop_status = Arc::new(Mutex::new(None));
+        let wait_stop_status = stop_status.clone();
         let process = Arc::new(Self {
-            child: Mutex::new(Some(child)),
+            pid: pid_slot.clone(),
+            stop_status,
+            #[cfg(windows)]
+            job,
             master: Mutex::new(pair.master),
             writer,
             size: dimensions,
             log: log.clone(),
         });
         let weak = Arc::downgrade(&process);
+        let wait_log = log.clone();
         thread::Builder::new()
             .name(format!("pty-{id}"))
             .spawn(move || {
@@ -243,45 +360,44 @@ impl Process {
                     drop(h);
                     log.ready.notify_all();
                 }
-                while let Some(p) = weak.upgrade() {
-                    let mut guard = p.child.lock().unwrap();
-                    let Some(child) = guard.as_mut() else { return };
-                    let result = child.try_wait();
-                    if let Ok(None) = result {
-                        drop(guard);
-                        drop(p);
-                        thread::sleep(Duration::from_millis(30));
-                        continue;
-                    }
-                    let status = match result {
-                        Ok(Some(s)) => s.to_string(),
-                        Err(e) => e.to_string(),
-                        _ => unreachable!(),
-                    };
-                    guard.take();
-                    drop(guard);
-                    p.finish(status);
-                    break;
-                }
+                // The reader thread owns the child and blocks in wait() after
+                // the output stream closes, so there is no exit polling loop.
+                let natural = match child.wait() {
+                    Ok(status) => status.to_string(),
+                    Err(e) => e.to_string(),
+                };
+                let status = wait_stop_status.lock().unwrap().take().unwrap_or(natural);
+                *pid_slot.lock().unwrap() = None;
+                finish_log(&wait_log, status);
             })?;
         Ok(process)
     }
     fn finish(&self, status: String) {
-        let mut h = self.log.inner.lock().unwrap();
-        if h.info.exit.is_none() {
-            h.finished = Some(Instant::now());
-            h.info.pid = None;
-            h.info.exit = Some(status.clone());
-            h.push(Output::Exit(status));
-            self.log.ready.notify_all();
+        finish_log(&self.log, status);
+    }
+    fn stop(&self, status: &str) {
+        let pid = self.pid.lock().unwrap().take();
+        if let Some(pid) = pid {
+            *self.stop_status.lock().unwrap() = Some(status.to_string());
+            #[cfg(unix)]
+            if let Some(group) = rustix::process::Pid::from_raw(pid as i32) {
+                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::TERM);
+                thread::sleep(Duration::from_millis(80));
+                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+            }
+            #[cfg(windows)]
+            {
+                if let Some(job) = &self.job {
+                    job.terminate();
+                } else {
+                    terminate_process(pid);
+                }
+            }
         }
+        self.finish(status.into());
     }
     fn terminate(&self) {
-        if let Some(mut child) = self.child.lock().unwrap().take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        self.finish("Closed".into());
+        self.stop("Closed");
     }
     fn info(&self) -> Info {
         self.log.inner.lock().unwrap().info.clone()
@@ -351,32 +467,7 @@ impl Task {
     }
     fn stop(&self) {
         // Stop the whole foreground pipeline, not only the shell process.
-        let mut guard = self.process.child.lock().unwrap();
-        if let Some(mut child) = guard.take() {
-            #[cfg(unix)]
-            if let Some(group) = child
-                .process_id()
-                .and_then(|n| rustix::process::Pid::from_raw(n as i32))
-            {
-                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::TERM);
-                thread::sleep(Duration::from_millis(80));
-                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-            }
-            #[cfg(windows)]
-            if let Some(pid) = child.process_id() {
-                use std::os::windows::process::CommandExt;
-                let _ = std::process::Command::new("taskkill.exe")
-                    .args(["/PID", &pid.to_string(), "/T", "/F"])
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .creation_flags(0x0800_0000)
-                    .status();
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-            self.process.finish("Остановлена".into());
-        }
+        self.process.stop("Остановлена");
     }
 }
 pub struct Server {
@@ -549,33 +640,64 @@ pub fn run() -> Result<()> {
         security: xterm_core::security::Engine::new(xterm_core::security::root()?),
         ..Default::default()
     };
+    // Block in a dedicated accept thread and wake the scheduler only for real
+    // connections or the next due schedule/task check. This removes the idle
+    // accept-loop polling that previously woke the daemon 20 times per second.
+    let (incoming_tx, incoming_rx) = std::sync::mpsc::channel();
+    thread::Builder::new()
+        .name("xtermd-accept".into())
+        .spawn(move || loop {
+            match listener.accept() {
+                Ok(stream) => {
+                    if incoming_tx.send(Ok(stream)).is_err() {
+                        break;
+                    }
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::Interrupted
+                            | io::ErrorKind::ConnectionAborted
+                            | io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::PermissionDenied
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::InvalidData
+                    ) =>
+                {
+                    // Reject malformed or unauthenticated local probes without
+                    // stopping the daemon.
+                    continue;
+                }
+                Err(e) => {
+                    let _ = incoming_tx.send(Err(e));
+                    break;
+                }
+            }
+        })?;
     loop {
         server.tick();
-        match listener.accept() {
-            Ok(stream) => {
+        let next = server.next_wake();
+        let incoming: Result<Option<Stream>, io::Error> = match next {
+            Some(wait) => match incoming_rx.recv_timeout(wait) {
+                Ok(Ok(stream)) => Ok(Some(stream)),
+                Ok(Err(e)) => Err(e),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(None),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            },
+            None => match incoming_rx.recv() {
+                Ok(Ok(stream)) => Ok(Some(stream)),
+                Ok(Err(e)) => Err(e),
+                Err(_) => break,
+            },
+        };
+        match incoming {
+            Ok(Some(stream)) => {
                 if server.handle(stream).unwrap_or(false) {
                     break;
                 }
             }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                let pause = if server.timed() { 20 } else { 50 };
-                thread::sleep(Duration::from_millis(pause));
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::ConnectionAborted
-                        | io::ErrorKind::ConnectionReset
-                        | io::ErrorKind::PermissionDenied
-                        | io::ErrorKind::TimedOut
-                        | io::ErrorKind::InvalidData
-                ) =>
-            {
-                // Reject malformed or unauthenticated local probes without
-                // stopping the daemon.
-                continue;
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Ok(None) => {}
             Err(e) => return Err(e.into()),
         }
     }

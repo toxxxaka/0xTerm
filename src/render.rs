@@ -1,6 +1,6 @@
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
-use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, Ui};
+use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Ui};
 
 use crate::colors::{self, BACKGROUND, CURSOR};
 use crate::terminal::TerminalBackend;
@@ -37,6 +37,39 @@ enum UnderlineKind {
     Dashed,
 }
 
+#[derive(Clone, PartialEq)]
+struct FrameKey {
+    content_revision: u64,
+    view_revision: u64,
+    columns: usize,
+    rows: usize,
+    cell_width: u32,
+    row_height: u32,
+    font_size: u32,
+    origin: (u32, u32),
+    scheme: colors::Scheme,
+    pixels_per_point: u32,
+    search_open: bool,
+}
+
+/// Retained rendering buffers for one terminal view.
+///
+/// The styled-cell rows and the emitted egui shapes are reused across frames.
+/// When only the chrome (mouse hover, focus, dialogs) changes, the cached
+/// frame is replayed without locking the terminal or re-laying out text.
+#[derive(Default)]
+pub struct RenderCache {
+    rows: Vec<Vec<StyledCell>>,
+    shapes: Vec<Shape>,
+    key: Option<FrameKey>,
+}
+
+impl RenderCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
 pub struct TerminalView {
     pub columns: usize,
     pub rows: usize,
@@ -46,14 +79,15 @@ pub struct TerminalView {
     pub origin: Pos2,
 }
 
-/// Draw the terminal grid into the current UI area.
-pub fn draw_terminal(
+/// Draw the terminal grid, reusing buffers and a retained frame when the
+/// terminal content, geometry and palette have not changed.
+pub fn draw_terminal_cached(
     ui: &mut Ui,
     backend: &TerminalBackend,
     view: &TerminalView,
     scheme: colors::Scheme,
+    cache: &mut RenderCache,
 ) {
-    let bg = scheme.palette().0;
     let TerminalView {
         columns,
         rows,
@@ -62,12 +96,41 @@ pub fn draw_terminal(
         font_size,
         origin,
     } = *view;
-    let font_id = FontId::monospace(font_size);
     let painter = ui.painter().with_clip_rect(ui.max_rect());
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let key = FrameKey {
+        content_revision: backend.revision.load(std::sync::atomic::Ordering::Acquire),
+        view_revision: backend.view_revision(),
+        columns,
+        rows,
+        cell_width: cell_width.to_bits(),
+        row_height: row_height.to_bits(),
+        font_size: font_size.to_bits(),
+        origin: (origin.x.to_bits(), origin.y.to_bits()),
+        scheme,
+        pixels_per_point: pixels_per_point.to_bits(),
+        search_open: backend.search.open,
+    };
+    if cache.key.as_ref() == Some(&key) {
+        painter.extend(cache.shapes.iter().cloned());
+        return;
+    }
 
-    let (grid, cursor) = backend.with_term(|term| {
+    let mut grid = std::mem::take(&mut cache.rows);
+    let mut shapes = std::mem::take(&mut cache.shapes);
+    shapes.clear();
+    if grid.len() < rows {
+        grid.resize_with(rows, Vec::new);
+    }
+    for row in &mut grid {
+        row.clear();
+    }
+
+    let bg = scheme.palette().0;
+    let font_id = FontId::monospace(font_size);
+
+    let cursor = backend.with_term(|term| {
         let content = term.renderable_content();
-        let mut grid = vec![Vec::<StyledCell>::new(); rows];
 
         for indexed in content.display_iter {
             let row = indexed.point.line.0 + content.display_offset as i32;
@@ -149,25 +212,21 @@ pub fn draw_terminal(
             });
         }
 
-        let cursor = alacritty_terminal::term::point_to_viewport(
-            content.display_offset,
-            content.cursor.point,
-        )
-        .filter(|point| {
-            point.line < rows
-                && content
-                    .mode
-                    .contains(alacritty_terminal::term::TermMode::SHOW_CURSOR)
-        })
-        .map(|point| (point, content.cursor.shape));
-        (grid, cursor)
+        alacritty_terminal::term::point_to_viewport(content.display_offset, content.cursor.point)
+            .filter(|point| {
+                point.line < rows
+                    && content
+                        .mode
+                        .contains(alacritty_terminal::term::TermMode::SHOW_CURSOR)
+            })
+            .map(|point| (point, content.cursor.shape))
     });
 
     let terminal_rect = Rect::from_min_size(
         origin,
         vec2(columns as f32 * cell_width, rows as f32 * row_height),
     );
-    painter.rect_filled(terminal_rect, 0.0, bg);
+    shapes.push(Shape::rect_filled(terminal_rect, 0.0, bg));
 
     // Draw cell backgrounds first so text is never covered by a later cell.
     for (row_index, row) in grid.iter().enumerate() {
@@ -177,7 +236,7 @@ pub fn draw_terminal(
             }
 
             let rect = cell_rect(origin, row_index, column_index, cell_width, row_height);
-            painter.rect_filled(rect, 0.0, cell.background);
+            shapes.push(Shape::rect_filled(rect, 0.0, cell.background));
         }
     }
 
@@ -195,6 +254,7 @@ pub fn draw_terminal(
         for (column_index, cell) in row.iter().enumerate() {
             if cell.wide_spacer {
                 draw_run(
+                    &mut shapes,
                     &painter,
                     origin,
                     &run,
@@ -206,7 +266,7 @@ pub fn draw_terminal(
                     run_foreground,
                 );
                 draw_underline(
-                    &painter,
+                    &mut shapes,
                     origin,
                     run_underline,
                     run_start,
@@ -226,6 +286,7 @@ pub fn draw_terminal(
             let underline = underline_kind(cell.flags);
             if foreground != run_foreground || underline != run_underline {
                 draw_run(
+                    &mut shapes,
                     &painter,
                     origin,
                     &run,
@@ -237,7 +298,7 @@ pub fn draw_terminal(
                     run_foreground,
                 );
                 draw_underline(
-                    &painter,
+                    &mut shapes,
                     origin,
                     run_underline,
                     run_start,
@@ -259,6 +320,7 @@ pub fn draw_terminal(
         }
 
         draw_run(
+            &mut shapes,
             &painter,
             origin,
             &run,
@@ -270,7 +332,7 @@ pub fn draw_terminal(
             run_foreground,
         );
         draw_underline(
-            &painter,
+            &mut shapes,
             origin,
             run_underline,
             run_start,
@@ -287,17 +349,17 @@ pub fn draw_terminal(
             if cell.flags.contains(Flags::STRIKEOUT) {
                 let rect = cell_rect(origin, row_index, column_index, cell_width, row_height);
                 let y = rect.center().y;
-                painter.line_segment(
+                shapes.push(Shape::line_segment(
                     [pos2(rect.left(), y), pos2(rect.right(), y)],
                     Stroke::new(1.0, cell.foreground),
-                );
+                ));
             }
         }
     }
 
     if let Some((point, shape)) = cursor {
         draw_cursor(
-            &painter,
+            &mut shapes,
             origin,
             shape,
             point.line,
@@ -306,10 +368,16 @@ pub fn draw_terminal(
             row_height,
         );
     }
+
+    cache.rows = grid;
+    cache.shapes = shapes;
+    cache.key = Some(key);
+    painter.extend(cache.shapes.iter().cloned());
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_run(
+    shapes: &mut Vec<Shape>,
     painter: &Painter,
     origin: Pos2,
     text: &str,
@@ -328,18 +396,15 @@ fn draw_run(
         origin.x + column as f32 * cell_width,
         origin.y + row as f32 * row_height + row_height * 0.5,
     );
-    painter.text(
-        position,
-        Align2::LEFT_CENTER,
-        text,
-        font_id.clone(),
-        foreground,
-    );
+    let galley = painter
+        .fonts_mut(|fonts| fonts.layout_no_wrap(text.to_string(), font_id.clone(), foreground));
+    let rect = Align2::LEFT_CENTER.anchor_size(position, galley.size());
+    shapes.push(Shape::galley(rect.min, galley, foreground));
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_underline(
-    painter: &Painter,
+    shapes: &mut Vec<Shape>,
     origin: Pos2,
     kind: Option<UnderlineKind>,
     start_column: usize,
@@ -358,37 +423,46 @@ fn draw_underline(
 
     match kind {
         UnderlineKind::Double => {
-            painter.line_segment([pos2(x_start, y), pos2(x_end, y)], Stroke::new(1.0, CURSOR));
-            painter.line_segment(
+            shapes.push(Shape::line_segment(
+                [pos2(x_start, y), pos2(x_end, y)],
+                Stroke::new(1.0, CURSOR),
+            ));
+            shapes.push(Shape::line_segment(
                 [pos2(x_start, y + 2.0), pos2(x_end, y + 2.0)],
                 Stroke::new(1.0, CURSOR),
-            );
+            ));
         }
         UnderlineKind::Curled => {
-            painter.line_segment([pos2(x_start, y), pos2(x_end, y)], Stroke::new(1.0, CURSOR));
+            shapes.push(Shape::line_segment(
+                [pos2(x_start, y), pos2(x_end, y)],
+                Stroke::new(1.0, CURSOR),
+            ));
         }
         UnderlineKind::Dotted => {
             let mut x = x_start;
             while x < x_end {
-                painter.line_segment(
+                shapes.push(Shape::line_segment(
                     [pos2(x, y), pos2((x + 1.0).min(x_end), y)],
                     Stroke::new(1.0, CURSOR),
-                );
+                ));
                 x += 3.0;
             }
         }
         UnderlineKind::Dashed => {
             let mut x = x_start;
             while x < x_end {
-                painter.line_segment(
+                shapes.push(Shape::line_segment(
                     [pos2(x, y), pos2((x + 4.0).min(x_end), y)],
                     Stroke::new(1.0, CURSOR),
-                );
+                ));
                 x += 6.0;
             }
         }
         UnderlineKind::Solid => {
-            painter.line_segment([pos2(x_start, y), pos2(x_end, y)], Stroke::new(1.0, CURSOR));
+            shapes.push(Shape::line_segment(
+                [pos2(x_start, y), pos2(x_end, y)],
+                Stroke::new(1.0, CURSOR),
+            ));
         }
     }
 }
@@ -410,7 +484,7 @@ fn underline_kind(flags: Flags) -> Option<UnderlineKind> {
 }
 
 fn draw_cursor(
-    painter: &Painter,
+    shapes: &mut Vec<Shape>,
     origin: Pos2,
     shape: CursorShape,
     row: usize,
@@ -427,26 +501,26 @@ fn draw_cursor(
 
     match shape {
         CursorShape::Block => {
-            painter.rect_filled(rect, 0.0, cursor_fill);
+            shapes.push(Shape::rect_filled(rect, 0.0, cursor_fill));
         }
         CursorShape::HollowBlock => {
-            painter.rect_stroke(
+            shapes.push(Shape::rect_stroke(
                 rect,
                 0.0,
                 Stroke::new(1.5, CURSOR),
                 egui::StrokeKind::Inside,
-            );
+            ));
         }
         CursorShape::Beam => {
             let beam = Rect::from_min_size(rect.min, vec2(2.0, rect.height()));
-            painter.rect_filled(beam, 0.0, cursor_fill);
+            shapes.push(Shape::rect_filled(beam, 0.0, cursor_fill));
         }
         CursorShape::Underline => {
             let underline = Rect::from_min_size(
                 pos2(rect.left(), rect.bottom() - 2.0),
                 vec2(rect.width(), 2.0),
             );
-            painter.rect_filled(underline, 0.0, cursor_fill);
+            shapes.push(Shape::rect_filled(underline, 0.0, cursor_fill));
         }
         CursorShape::Hidden => {}
     }

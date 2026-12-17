@@ -10,7 +10,7 @@ use egui::{vec2, FontId, Sense, Ui};
 
 use crate::colors;
 use crate::input::{key_action, text_payload, KeyAction};
-use crate::render::{draw_terminal, TerminalView};
+use crate::render::{draw_terminal_cached, RenderCache, TerminalView};
 use crate::terminal::{TerminalBackend, TerminalSize};
 
 const INITIAL_COLUMNS: usize = 80;
@@ -39,6 +39,7 @@ pub struct Pane {
     pub pending: Option<String>,
     pub process_status: Option<String>,
     pub io_error: Option<String>,
+    render_cache: std::cell::RefCell<RenderCache>,
 }
 
 impl Pane {
@@ -189,6 +190,7 @@ impl Pane {
             pending: None,
             process_status: None,
             io_error: None,
+            render_cache: std::cell::RefCell::new(RenderCache::new()),
         }
     }
 
@@ -207,7 +209,7 @@ impl Pane {
                 ui.fonts_mut(|f| (f.glyph_width(&font, 'M'), f.row_height(&font)));
             ui.painter()
                 .rect_filled(ui.max_rect(), 0., self.scheme.palette().0);
-            draw_terminal(
+            draw_terminal_cached(
                 ui,
                 &self.backend,
                 &TerminalView {
@@ -219,6 +221,7 @@ impl Pane {
                     origin: ui.max_rect().min,
                 },
                 self.scheme,
+                &mut self.render_cache.borrow_mut(),
             );
             ui.input(|i| i.viewport().close_requested())
         })
@@ -427,6 +430,12 @@ impl Pane {
                 self.io_error = Some(error.to_string());
             }
         }
-        draw_terminal(ui, &self.backend, &view, self.scheme);
+        draw_terminal_cached(
+            ui,
+            &self.backend,
+            &view,
+            self.scheme,
+            &mut self.render_cache.borrow_mut(),
+        );
     }
 }

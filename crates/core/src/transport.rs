@@ -19,7 +19,6 @@ mod imp {
     impl Listener {
         pub fn bind(path: &Path) -> io::Result<Self> {
             let listener = UnixListener::bind(path)?;
-            listener.set_nonblocking(true)?;
             Ok(Self(listener))
         }
         pub fn accept(&self) -> io::Result<Stream> {
@@ -79,7 +78,7 @@ mod imp {
     }
 
     fn unhex(text: &str) -> Option<Vec<u8>> {
-        if text.len() % 2 != 0 || text.len() > 256 {
+        if !text.len().is_multiple_of(2) || text.len() > 256 {
             return None;
         }
         let digit = |b: u8| -> Option<u8> {
@@ -92,7 +91,7 @@ mod imp {
         };
         let bytes = text.as_bytes();
         let mut out = Vec::with_capacity(bytes.len() / 2);
-        for pair in bytes.chunks_exact(2) {
+        for pair in bytes.as_chunks::<2>().0 {
             out.push((digit(pair[0])? << 4) | digit(pair[1])?);
         }
         Some(out)
@@ -103,16 +102,14 @@ mod imp {
             let mut token = [0u8; 32];
             getrandom::fill(&mut token).map_err(io::Error::other)?;
             let listener = TcpListener::bind(("127.0.0.1", 0))?;
-            listener.set_nonblocking(true)?;
             let port = listener.local_addr()?.port();
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
             }
             let temp = path.with_extension(format!("tmp{}", std::process::id()));
             fs::write(&temp, format!("v1\n{port}\n{}\n", hex(&token)))?;
-            if path.exists() {
-                let _ = fs::remove_file(path);
-            }
+            // `rename` replaces an existing destination atomically on Windows.
+            // Removing it first would leave a window without an endpoint file.
             fs::rename(&temp, path)?;
             Ok(Self {
                 listener,

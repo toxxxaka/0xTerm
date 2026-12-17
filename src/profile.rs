@@ -80,6 +80,8 @@ pub enum Profile {
     Fish,
     PowerShell,
     WindowsPowerShell,
+    Cmd,
+    Wsl,
     Sh,
     Ssh {
         id: u64,
@@ -91,16 +93,30 @@ pub enum Profile {
     },
 }
 impl Profile {
-    pub fn choices() -> [(Self, &'static str); 7] {
-        [
-            (Self::Default, "Системная оболочка"),
-            (Self::Bash, "Bash"),
-            (Self::Zsh, "Zsh · macOS"),
-            (Self::Fish, "Fish"),
-            (Self::PowerShell, "PowerShell 7"),
-            (Self::WindowsPowerShell, "Windows PowerShell"),
-            (Self::Sh, "sh"),
-        ]
+    pub fn choices() -> Vec<(Self, &'static str)> {
+        if cfg!(windows) {
+            vec![
+                (Self::Default, "Системная оболочка"),
+                (Self::PowerShell, "PowerShell 7"),
+                (Self::WindowsPowerShell, "Windows PowerShell"),
+                (Self::Cmd, "CMD"),
+                (Self::Wsl, "WSL"),
+                (Self::Bash, "Bash / Git Bash"),
+                (Self::Fish, "Fish"),
+                (Self::Zsh, "Zsh"),
+                (Self::Sh, "sh"),
+            ]
+        } else {
+            vec![
+                (Self::Default, "Системная оболочка"),
+                (Self::Bash, "Bash"),
+                (Self::Zsh, "Zsh · macOS"),
+                (Self::Fish, "Fish"),
+                (Self::PowerShell, "PowerShell 7"),
+                (Self::WindowsPowerShell, "Windows PowerShell"),
+                (Self::Sh, "sh"),
+            ]
+        }
     }
     pub fn split_profile(&self) -> Self {
         match self {
@@ -156,11 +172,21 @@ impl Profile {
                 ensure!(!restoring || c.reconnect, "Автоподключение SSH выключено");
                 return Ok((c.arguments(*mode)?, c.summary(*mode)));
             }
-            Self::Bash => "bash",
+            Self::Bash => {
+                #[cfg(windows)]
+                {
+                    if let Some(path) = windows_bash() {
+                        return Ok((vec![path], String::new()));
+                    }
+                }
+                "bash"
+            }
             Self::Zsh => "zsh",
             Self::Fish => "fish",
             Self::PowerShell => "pwsh",
             Self::WindowsPowerShell => "powershell",
+            Self::Cmd => "cmd.exe",
+            Self::Wsl => "wsl.exe",
             Self::Sh if cfg!(unix) => "/bin/sh",
             Self::Sh => "sh",
             Self::Container { engine, id } => {
@@ -204,6 +230,60 @@ impl Profile {
     }
 }
 
+/// Resolve Git Bash for Windows without modifying PATH or installing anything.
+/// Prefers `bash.exe` already on PATH, then the standard Git for Windows
+/// installation directories.
+#[cfg(windows)]
+fn windows_bash() -> Option<OsString> {
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            for name in ["bash.exe", "bash"] {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate.into_os_string());
+                }
+            }
+        }
+    }
+    let mut candidates = Vec::new();
+    if let Some(profile) = std::env::var_os("ProgramFiles") {
+        candidates.push(
+            PathBuf::from(&profile)
+                .join("Git")
+                .join("bin")
+                .join("bash.exe"),
+        );
+        candidates.push(
+            PathBuf::from(&profile)
+                .join("Git")
+                .join("usr")
+                .join("bin")
+                .join("bash.exe"),
+        );
+    }
+    if let Some(profile) = std::env::var_os("ProgramFiles(x86)") {
+        candidates.push(
+            PathBuf::from(&profile)
+                .join("Git")
+                .join("bin")
+                .join("bash.exe"),
+        );
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(
+            PathBuf::from(&local)
+                .join("Programs")
+                .join("Git")
+                .join("bin")
+                .join("bash.exe"),
+        );
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .map(PathBuf::into_os_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +300,13 @@ mod tests {
             vec![OsString::from("pwsh")]
         );
         assert!(serde_json::from_str::<Profile>(r#""/tmp/unknown""#).is_err());
+        assert_eq!(
+            Profile::Cmd.launch(1, Path::new("/"), false).unwrap().0,
+            vec![OsString::from("cmd.exe")]
+        );
+        assert_eq!(
+            Profile::Wsl.launch(1, Path::new("/"), false).unwrap().0,
+            vec![OsString::from("wsl.exe")]
+        );
     }
 }

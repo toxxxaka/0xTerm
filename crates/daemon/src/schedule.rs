@@ -127,9 +127,21 @@ impl Server {
         );
         Ok(())
     }
-    pub(super) fn timed(&self) -> bool {
-        self.tasks.values().any(|t| !t.reported)
-            || self.schedules.values().any(|e| e.paused.is_none())
+    /// How long the daemon may sleep before the next useful tick. `None`
+    /// means no task or schedule needs attention until a client connects.
+    pub(super) fn next_wake(&self) -> Option<Duration> {
+        if self.tasks.values().any(|t| !t.reported)
+            || self.schedules.values().any(|e| e.running.is_some())
+        {
+            return Some(Duration::from_millis(25));
+        }
+        let now = Instant::now();
+        self.schedules
+            .values()
+            .filter(|e| e.paused.is_none())
+            .map(|e| e.due.saturating_duration_since(now))
+            .min()
+            .map(|wait| wait.min(Duration::from_secs(3600)))
     }
     fn notify(&mut self, msg: String, desktop: bool) {
         if self.notices.len() >= 64 {
@@ -258,5 +270,29 @@ mod tests {
         s.tick();
         assert_eq!(s.tasks.len(), 3);
         s.tasks.values().last().unwrap().stop();
+    }
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use super::*;
+    #[test]
+    fn idle_daemon_has_no_poll_deadline() {
+        let mut s = Server::default();
+        assert!(s.next_wake().is_none());
+        let spec = ScheduleSpec {
+            task: TaskSpec {
+                name: "future".into(),
+                command: "echo ok".into(),
+                cwd: std::env::temp_dir(),
+            },
+            delay: 60,
+            interval: None,
+            desktop: false,
+        };
+        s.schedule(spec, CommandBuilder::new("sh")).unwrap();
+        let wait = s.next_wake().expect("schedule needs a wake deadline");
+        assert!(wait <= Duration::from_secs(60));
+        assert!(wait > Duration::from_secs(0));
     }
 }

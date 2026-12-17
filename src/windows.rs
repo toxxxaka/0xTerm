@@ -1,0 +1,76 @@
+//! Native Windows shell and DWM integration for the graphical client.
+//!
+//! The terminal surface itself is rendered by `eframe`/`egui` (OpenGL), which
+//! avoids a second rendering stack. This module only applies native window
+//! chrome and shell identity that the cross-platform toolkit does not expose:
+//! DWM dark title bar, Windows 11 rounded corners, and a stable AppUserModelID
+//! so Start Menu/taskbar grouping and notifications identify 0xTerm.
+
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+
+const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+const DWMWA_USE_IMMERSIVE_DARK_MODE_PRE_20H1: u32 = 19;
+const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+const DWMWCP_ROUND: i32 = 2;
+const APP_USER_MODEL_ID: &str = "toxxxaka.0xTerm";
+
+fn wide_null(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Group all 0xTerm windows under one stable taskbar/Start identity. This is
+/// purely a per-process shell hint; it does not modify registry defaults.
+pub fn set_app_user_model_id() {
+    let id = wide_null(APP_USER_MODEL_ID);
+    // Ignore failures: the window still works with default shell grouping.
+    unsafe {
+        SetCurrentProcessExplicitAppUserModelID(id.as_ptr());
+    }
+}
+
+/// Apply dark DWM chrome matching the application's dark UI and rounded
+/// corners on Windows 11. Older Windows builds reject unsupported attributes;
+/// those calls are best-effort and never affect rendering.
+pub fn apply_window_style(hwnd: HWND) {
+    if hwnd.is_null() {
+        return;
+    }
+    let dark: i32 = 1;
+    let size = std::mem::size_of::<i32>() as u32;
+    unsafe {
+        let result = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark as *const _ as *const _,
+            size,
+        );
+        if result < 0 {
+            // Windows 10 1809-1909 used attribute 19 before the stable value.
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE_PRE_20H1,
+                &dark as *const _ as *const _,
+                size,
+            );
+        }
+        let corner: i32 = DWMWCP_ROUND;
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const _ as *const _,
+            size,
+        );
+    }
+}
+
+pub fn apply_to_creation_context(cc: &eframe::CreationContext<'_>) {
+    let Ok(handle) = cc.window_handle() else {
+        return;
+    };
+    if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+        apply_window_style(handle.hwnd.get() as HWND);
+    }
+}

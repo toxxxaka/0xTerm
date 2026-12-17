@@ -7,7 +7,7 @@ mod input;
 mod ipc;
 mod mouse;
 mod pane;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod perf;
 mod profile;
 mod project;
@@ -19,18 +19,21 @@ mod shells;
 mod shortcuts;
 mod ssh;
 mod terminal;
+#[cfg(target_os = "windows")]
+mod windows;
 mod workspace;
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use app::TerminalApp;
 use xterm_core::{Endpoint, Request};
 
 fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
-    let option = args.first().and_then(|s| s.to_str());
+    let option = args.first().and_then(|s| s.to_str()).map(str::to_owned);
+    let option = option.as_deref();
     if matches!(
         option,
-        Some("--help" | "-h" | "--version" | "-V" | "--list" | "--stop-daemon")
+        Some("--help" | "-h" | "--version" | "-V" | "--list" | "--stop-daemon" | "--cwd")
     ) {
         xterm_core::platform::attach_parent_console();
     }
@@ -39,7 +42,7 @@ fn main() -> Result<()> {
     }
     if option == Some("--help") || option == Some("-h") {
         println!(
-            "0xTerm {}\n\nUsage:\n  xterm [-- COMMAND ...]     Start or attach to the workspace (optionally run COMMAND)\n  xterm --project PATH       Open a project directory or xterm.json manifest\n  xterm --attach             Attach only to an existing daemon session\n  xterm --list               List panels, tasks and schedules\n  xterm --daemon             Run the PTY daemon in the foreground\n  xterm --stop-daemon        Stop all panels/tasks and stop the daemon\n  xterm --help | --version   Show this help or the version\n\nClosing the window detaches the UI; background sessions keep running.",
+            "0xTerm {}\n\nUsage:\n  xterm [-- COMMAND ...]     Start or attach to the workspace (optionally run COMMAND)\n  xterm --project PATH       Open a project directory or xterm.json manifest\n  xterm --cwd PATH           Start a new pane in the given directory\n  xterm --attach             Attach only to an existing daemon session\n  xterm --list               List panels, tasks and schedules\n  xterm --daemon             Run the PTY daemon in the foreground\n  xterm --stop-daemon        Stop all panels/tasks and stop the daemon\n  xterm --help | --version   Show this help or the version\n\nClosing the window detaches the UI; background sessions keep running.",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(());
@@ -100,6 +103,17 @@ fn main() -> Result<()> {
         _ => {}
     }
     let attach = option == Some("--attach");
+    let cwd = if option == Some("--cwd") {
+        ensure!(args.len() == 2, "Укажите каталог для новой панели");
+        Some(std::path::PathBuf::from(&args[1]))
+    } else {
+        None
+    };
+    if let Some(dir) = &cwd {
+        std::env::set_current_dir(dir)
+            .with_context(|| format!("Не удалось открыть каталог {}", dir.display()))?;
+        args.clear();
+    }
     let project = if option == Some("--project") {
         ensure!(
             args.len() == 2,
@@ -115,6 +129,8 @@ fn main() -> Result<()> {
     if project.is_some() {
         args.clear();
     }
+    #[cfg(target_os = "windows")]
+    windows::set_app_user_model_id();
     let _lease = ipc::start(&endpoint, attach)?;
     if attach {
         ensure!(

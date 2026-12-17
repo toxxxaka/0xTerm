@@ -34,6 +34,7 @@ pub struct TerminalBackend {
     pub blocks: Arc<Mutex<crate::blocks::History>>,
     pub search: crate::search::Search,
     pub revision: Arc<std::sync::atomic::AtomicU64>,
+    view_revision: Arc<std::sync::atomic::AtomicU64>,
     term: Arc<Mutex<Term<EventProxy>>>,
     stream: Option<Stream>,
     pub handle: Option<u64>,
@@ -175,6 +176,7 @@ impl TerminalBackend {
                 blocks: Default::default(),
                 search: Default::default(),
                 revision: Default::default(),
+                view_revision: Default::default(),
                 term,
                 stream: None,
                 handle: None,
@@ -227,16 +229,30 @@ impl TerminalBackend {
         Ok(())
     }
 
+    pub fn view_revision(&self) -> u64 {
+        self.view_revision
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Invalidate cached rendered frames without pretending new PTY output
+    /// arrived (search, scroll and selection updates change only the view).
+    pub fn touch_view(&self) {
+        self.view_revision
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+
     pub fn scroll(&self, lines: i32) {
         if let Ok(mut term) = self.term.lock() {
             term.scroll_display(Scroll::Delta(lines));
         }
+        self.touch_view();
     }
 
     pub fn scroll_to_bottom(&self) {
         if let Ok(mut term) = self.term.lock() {
             term.scroll_display(Scroll::Bottom);
         }
+        self.touch_view();
     }
 
     pub fn select(
@@ -256,6 +272,7 @@ impl TerminalBackend {
                 selection.update(point, side);
             }
         });
+        self.touch_view();
     }
 
     pub fn with_term<R>(&self, callback: impl FnOnce(&mut Term<EventProxy>) -> R) -> R {

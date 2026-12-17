@@ -199,6 +199,8 @@ pub struct TerminalApp {
 impl TerminalApp {
     pub fn new(cc: &eframe::CreationContext<'_>, args: Vec<OsString>) -> Result<Self> {
         let ctx = &cc.egui_ctx;
+        #[cfg(target_os = "windows")]
+        crate::windows::apply_to_creation_context(cc);
         configure_style(ctx);
         let result = crate::prompt::load();
         let prompt = result.as_ref().cloned().unwrap_or_default();

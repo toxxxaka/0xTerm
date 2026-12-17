@@ -147,8 +147,16 @@ pub fn write(name: &str, value: &impl Serialize) -> Result<()> {
     atomic(&path, &serde_json::to_vec_pretty(value)?)
 }
 pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    fs::create_dir_all(path.parent().unwrap())?;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    let parent = path.parent().context("У файла нет каталога")?;
+    fs::create_dir_all(parent)?;
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("state");
+    let temp = parent.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        SERIAL.fetch_add(1, Ordering::Relaxed)
+    ));
     let mut opts = fs::OpenOptions::new();
     #[cfg(unix)]
     {
@@ -160,17 +168,21 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
-        #[cfg(windows)]
-        if path.exists() {
-            // std::fs::rename cannot replace an existing destination on Windows.
-            fs::remove_file(path)?;
+        // On both Unix and Windows `rename` atomically replaces an existing
+        // destination file. Never remove the destination first: a crash or
+        // power loss between remove and rename would lose the user's config.
+        fs::rename(&temp, path)?;
+        #[cfg(unix)]
+        if let Ok(dir) = fs::File::open(parent) {
+            // Persist the directory entry where the filesystem supports it.
+            let _ = dir.sync_all();
         }
-        fs::rename(&temp, path)
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(temp);
     }
-    Ok(result?)
+    result
 }
 
 pub fn valid_name(name: &str) -> bool {
@@ -178,4 +190,33 @@ pub fn valid_name(name: &str) -> bool {
         && name.trim() == name
         && name.chars().count() <= 40
         && !name.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atomic_write_replaces_existing_without_partial_state() {
+        let dir = std::env::temp_dir().join(format!(
+            "xterm-session-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("preferences.json");
+        atomic(&path, br#"{"old":true}"#).unwrap();
+        atomic(&path, br#"{"new":true}"#).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), br#"{"new":true}"#);
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "temporary files left behind");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -72,6 +72,9 @@ impl Search {
                 (self.current as isize + step).rem_euclid(self.matches.len() as isize) as usize;
             backend.with_term(|t| t.scroll_to_point(*self.matches[self.current].start()));
         }
+        if refresh || step != 0 {
+            backend.touch_view();
+        }
     }
     pub fn bar(&mut self, ui: &mut egui::Ui, backend: &TerminalBackend, enabled: bool) {
         use egui::Key;
