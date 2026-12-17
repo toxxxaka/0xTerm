@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>tech.0x870x4k3r.xterm</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-xTerm-Non-Commercial-1.0</project_license>
+  <name>0xTerm</name>
+  <summary>A fast, modern terminal emulator with a detachable PTY daemon</summary>
+  <description>
+    <p>
+      0xTerm is a GPU-accelerated terminal emulator written in Rust. A local
+      daemon owns PTY sessions, background tasks, schedules and SSH tunnels so
+      they keep running after the graphical window closes.
+    </p>
+    <p>
+      Features include command blocks, search, project manifests, named
+      workspaces, command palette, shell integration for Bash, Zsh, Fish and
+      PowerShell, and container or SSH profiles.
+    </p>
+  </description>
+  <launchable type="desktop-id">0xterm.desktop</launchable>
+  <provides>
+    <binary>xterm</binary>
+    <binary>xtermd</binary>
+  </provides>
+  <url type="homepage">https://github.com/toxxxaka/0xTerm</url>
+  <url type="bugtracker">https://github.com/toxxxaka/0xTerm/issues</url>
+  <categories>
+    <category>System</category>
+    <category>TerminalEmulator</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=0xTerm
+GenericName=Terminal Emulator
+Comment=A fast, modern terminal emulator with a detachable PTY daemon
+Exec=xterm
+Icon=0xterm
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;shell;console;pty;ssh;
+StartupNotify=true
+StartupWMClass=0xTerm

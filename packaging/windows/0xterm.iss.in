@@ -1,0 +1,138 @@
+; Inno Setup 6 installer script for 0xTerm.
+; Values in @...@ are replaced by scripts/package-windows.ps1.
+
+#define MyAppName "0xTerm"
+#define MyAppVersion "@VERSION@"
+#define MyAppPublisher "toxxxaka (AK)"
+#define MyAppURL "https://github.com/toxxxaka/0xTerm"
+#define MyAppExeName "xterm.exe"
+
+[Setup]
+AppId={{8E6F2A8C-6C7A-4E6B-97F7-2B5C5C6D9F10}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}/issues
+AppUpdatesURL={#MyAppURL}/releases
+VersionInfoVersion=@VERSION_NUMERIC@
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription=0xTerm Terminal Emulator Setup
+VersionInfoProductName={#MyAppName}
+VersionInfoProductVersion={#MyAppVersion}
+DefaultDirName={autopf}\0xTerm
+DefaultGroupName=0xTerm
+DisableProgramGroupPage=yes
+DisableWelcomePage=no
+MinVersion=10.0
+PrivilegesRequired=lowest
+UsePreviousAppDir=yes
+UsePreviousGroup=yes
+UsePreviousTasks=yes
+LicenseFile=@LICENSE_FILE@
+OutputDir=@OUTPUT_DIR@
+OutputBaseFilename=0xTerm-v@VERSION@-windows-@ARCH@-setup
+SetupIconFile=@ICON_FILE@
+UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayName=0xTerm
+Compression=lzma2/ultra64
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+CloseApplications=yes
+RestartApplications=no
+SetupLogging=yes
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "addtopath"; Description: "Add 0xTerm to the current user's PATH (optional)"; GroupDescription: "Command line integration:"; Flags: unchecked
+
+[Files]
+Source: "@STAGE_DIR@\xterm.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "@STAGE_DIR@\xtermd.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "@STAGE_DIR@\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "@STAGE_DIR@\README.md"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\0xTerm"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Comment: "0xTerm Terminal Emulator"
+Name: "{autodesktop}\0xTerm"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Comment: "0xTerm Terminal Emulator"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch 0xTerm"; Flags: nowait postinstall skipifsilent
+
+[Code]
+const
+  EnvironmentKey = 'Environment';
+
+function PathContains(const Path, Dir: string): Boolean;
+begin
+  Result := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Path) + ';') > 0;
+end;
+
+procedure AddToUserPath(const Dir: string);
+var
+  Path: string;
+begin
+  if not RegQueryStringValue(HKCU, EnvironmentKey, 'Path', Path) then
+    Path := '';
+  if not PathContains(Path, Dir) then
+  begin
+    if (Path <> '') and (Path[Length(Path)] <> ';') then
+      Path := Path + ';';
+    Path := Path + Dir;
+    RegWriteExpandStringValue(HKCU, EnvironmentKey, 'Path', Path);
+  end;
+end;
+
+procedure RemoveFromUserPath(const Dir: string);
+var
+  Path, Entry, Updated: string;
+  P: Integer;
+  Needle: string;
+begin
+  if not RegQueryStringValue(HKCU, EnvironmentKey, 'Path', Path) then
+    Exit;
+  Needle := Lowercase(Dir);
+  Updated := '';
+  while Path <> '' do
+  begin
+    P := Pos(';', Path);
+    if P = 0 then
+    begin
+      Entry := Path;
+      Path := '';
+    end
+    else
+    begin
+      Entry := Copy(Path, 1, P - 1);
+      Delete(Path, 1, P);
+    end;
+    if (Entry <> '') and (Lowercase(Trim(Entry)) <> Needle) then
+    begin
+      if Updated <> '' then
+        Updated := Updated + ';';
+      Updated := Updated + Entry;
+    end;
+  end;
+  if Updated <> '' then
+    RegWriteExpandStringValue(HKCU, EnvironmentKey, 'Path', Updated)
+  else
+    RegDeleteValue(HKCU, EnvironmentKey, 'Path');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('addtopath') then
+    AddToUserPath(ExpandConstant('{app}'));
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    RemoveFromUserPath(ExpandConstant('{app}'));
+end;
