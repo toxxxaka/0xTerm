@@ -3,6 +3,7 @@ use alacritty_terminal::index::{Column, Point, Side};
 use alacritty_terminal::selection::SelectionType;
 use alacritty_terminal::term::TermMode;
 use egui::{Event, Modifiers, PointerButton, Response};
+use std::time::Duration;
 
 #[derive(Default)]
 pub struct Mouse {
@@ -158,13 +159,88 @@ impl Mouse {
                 backend.scroll(lines);
             }
         }
+        // Drag-selection auto-scroll: holding the primary button near/above the
+        // top edge or near/below the bottom edge continuously scrolls scrollback
+        // and extends the selection to the revealed edge row.
+        let (pointer, primary_down) = response.ctx.input(|i| {
+            (
+                i.pointer.interact_pos().or_else(|| i.pointer.latest_pos()),
+                i.pointer.primary_down(),
+            )
+        });
+        if self.selecting && !primary_down {
+            self.selecting = false;
+        }
+        if self.selecting && primary_down {
+            if let Some(pos) = pointer {
+                let top = view.origin.y;
+                let bottom = top + view.rows as f32 * view.row_height;
+                let threshold = (view.row_height * 1.5).max(18.0);
+                let lines = edge_scroll_lines(pos.y, view.origin.y, view.rows, view.row_height);
+                let edge_row = if pos.y < top + threshold {
+                    Some(0usize)
+                } else if pos.y > bottom - threshold {
+                    Some(view.rows.saturating_sub(1))
+                } else {
+                    None
+                };
+                if lines != 0 {
+                    backend.scroll(lines);
+                }
+                if let Some(row) = edge_row {
+                    let x = ((pos.x - view.origin.x) / view.cell_width)
+                        .clamp(0., view.columns as f32 - 0.001);
+                    let cell = Point::new(row, Column(x as usize));
+                    let side = if x.fract() < 0.5 {
+                        Side::Left
+                    } else {
+                        Side::Right
+                    };
+                    backend.select(cell, side, None);
+                    response
+                        .ctx
+                        .request_repaint_after(Duration::from_millis(30));
+                }
+            }
+        }
         Ok(())
+    }
+}
+
+/// Pure helper used by tests and mouse auto-scroll: positive = scroll toward
+/// older scrollback (top edge), negative = toward live output (bottom edge).
+pub(crate) fn edge_scroll_lines(
+    pointer_y: f32,
+    origin_y: f32,
+    rows: usize,
+    row_height: f32,
+) -> i32 {
+    let top = origin_y;
+    let bottom = top + rows as f32 * row_height;
+    let threshold = (row_height * 1.5).max(18.0);
+    if pointer_y < top + threshold {
+        let depth = ((top + threshold - pointer_y) / threshold).clamp(0.25, 2.0);
+        (depth * 3.0).ceil().max(1.0) as i32
+    } else if pointer_y > bottom - threshold {
+        let depth = ((pointer_y - (bottom - threshold)) / threshold).clamp(0.25, 2.0);
+        -((depth * 3.0).ceil().max(1.0) as i32)
+    } else {
+        0
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn edge_scroll_direction_and_thresholds() {
+        // 24-row view starting at y=100 with 18px rows => top zone <127, bottom zone >532.5
+        assert_eq!(super::edge_scroll_lines(126., 100., 24, 18.), 1);
+        assert!(super::edge_scroll_lines(90., 100., 24, 18.) > 1);
+        assert_eq!(super::edge_scroll_lines(200., 100., 24, 18.), 0);
+        assert!(super::edge_scroll_lines(520., 100., 24, 18.) < -1);
+        assert_eq!(super::edge_scroll_lines(600., 100., 24, 18.), -6);
+    }
     #[test]
     fn mouse_coordinates_and_release() {
         let p = Point::new(4, Column(7));

@@ -3,6 +3,16 @@
 All notable changes to 0xTerm are documented here. Versions follow
 `major.minor.patch` and release tags use `v<version>`.
 
+## [1.0.5] - 2026-12-17 (pre-release — physical Windows 11 validation pending)
+
+Terminal mouse selection auto-scroll update; includes v1.0.4 keyboard hotfix.
+
+### Added / Fixed
+
+- **Terminal drag-selection edge auto-scroll (`src/mouse.rs`):** dragging with primary button into top/bottom 1.5-row edge zones continuously scrolls scrollback toward older/live content and extends selection to the revealed edge row; speed scales with distance, request_repaint_after(30 ms) keeps it smooth, release stops immediately. Works in local and SSH panes; Shift/mouse-reporting behavior preserved.
+- Preserves v1.0.4 key fixes (legacy binding sanitization, modifier-only event rejection, exact modifier matching, chronological modifier/focus tracker, AltGr suppression, terminal input consistency, capture/focus cleanup, shortcut diagnostics and installed GUI keyboard smoke test).
+- Preserves v1.0.3 workspace and v1.0.2 startup hotfix features.
+
 ## [1.0.4] - 2026-12-17 (pre-release — physical Windows 11 validation pending)
 
 Critical keyboard input hotfix.

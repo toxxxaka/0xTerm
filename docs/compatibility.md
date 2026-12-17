@@ -4,8 +4,8 @@
 
 | Platform | Minimum version | Architectures | Distribution formats | Verification policy |
 | --- | --- | --- | --- | --- |
-| Windows | Windows 11 x86_64 (priority); Windows 10 22H2 build 19045 x64 | x86_64 (artifact label `x64`) | `0xTerm-v1.0.4-windows-x64-setup.exe`, `0xTerm-v1.0.4-windows-x64-portable.zip` | CI `windows-latest` (Server) package/smoke job passed; physical Windows 11 desktop acceptance validation is pending user testing |
-| Linux | glibc 2.31+ (Debian 11, Ubuntu 20.04, Kali, Mint 20+, Fedora 33+, RHEL/Rocky/Alma 9+, openSUSE Leap 15.4+, Arch) | x86_64 (`amd64`), ARM64 (`arm64`) | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, `.AppImage`, `.tar.gz` | Debian 11 container build/extract/CLI checks in CI; v1.0.0 local rootfs run is historical, v1.0.4 Linux packaging not rerun locally |
+| Windows | Windows 11 x86_64 (priority); Windows 10 22H2 build 19045 x64 | x86_64 (artifact label `x64`) | `0xTerm-v1.0.5-windows-x64-setup.exe`, `0xTerm-v1.0.5-windows-x64-portable.zip` | CI `windows-latest` (Server) package/smoke job passed; physical Windows 11 desktop acceptance validation is pending user testing |
+| Linux | glibc 2.31+ (Debian 11, Ubuntu 20.04, Kali, Mint 20+, Fedora 33+, RHEL/Rocky/Alma 9+, openSUSE Leap 15.4+, Arch) | x86_64 (`amd64`), ARM64 (`arm64`) | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, `.AppImage`, `.tar.gz` | Debian 11 container build/extract/CLI checks in CI; v1.0.0 local rootfs run is historical, v1.0.5 Linux packaging not rerun locally |
 | macOS | macOS 11 Big Sur | universal (arm64 + x86_64) | `.dmg` app bundle | CI `macos-14` workflow configured; not executed locally |
 
 Windows x64 binaries and installer are **unsigned**; macOS is ad-hoc signed
@@ -18,7 +18,7 @@ prebuilt binaries target glibc 2.31.
 
 | Feature | Requirement |
 | --- | --- |
-| Windows runtime prerequisites | **None beyond Windows 11/10 x64.** Primary executable is `0xTerm.exe` (`0xterm` CLI resolves to it); legacy `xterm.exe` and `xtermd.exe` remain installed. v1.0.4 fixes the v1.0.1 audit-lock startup crash (`os error 5`). Release binaries use the static MSVC CRT (`+crt-static`); no VC++ Redistributable, WebView2, .NET, Rust, Python or Node.js is required. Installer is self-contained/offline. |
+| Windows runtime prerequisites | **None beyond Windows 11/10 x64.** Primary executable is `0xTerm.exe` (`0xterm` CLI resolves to it); legacy `xterm.exe` and `xtermd.exe` remain installed. v1.0.5 fixes the v1.0.1 audit-lock startup crash (`os error 5`). Release binaries use the static MSVC CRT (`+crt-static`); no VC++ Redistributable, WebView2, .NET, Rust, Python or Node.js is required. Installer is self-contained/offline. |
 | Graphical client | OpenGL-capable desktop session (X11/Wayland on Linux; native Windows/macOS windowing). 0xTerm has no AVX requirement and builds for baseline x86_64. |
 | Windows integration | Primary `0xTerm.exe` plus legacy `xterm.exe` alias; startup diagnostics in `%LOCALAPPDATA%\0xTerm\logs\startup.log`; DWM dark title bar and Windows 11 rounded corners; AppUserModelID `toxxxaka.0xTerm`; Start Menu/Search via shortcut; optional desktop/PATH/Explorer context menu (all optional tasks unchecked by default). No default-terminal registry changes. |
 | Default shell | Windows: `pwsh.exe` (PowerShell 7) if on `PATH`, else Windows PowerShell (`powershell.exe`), else `cmd.exe`. Linux/macOS: `$SHELL`, fallback `/bin/sh`. Shells are never auto-installed or auto-elevated. |
