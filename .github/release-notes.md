@@ -102,8 +102,9 @@ pane is alive.
   VC++/UCRT imports; installer/portable build; installer lifecycle, upgrade
   preserving config, uninstall, PATH/context-menu opt-in; daemon IPC; and the
   new real GUI startup smoke test (installed `0xTerm.exe` launched, Win32
-  window created, process remained running, interactive shell pane running).
-  Exact CI run URL is recorded in `docs/verification.md` in the tagged commit.
+  window created, process remained running, interactive shell pane running;
+  the runner has only OpenGL 1.1 so this also exercised the wgpu fallback).
+  CI run [`50052758421`](https://github.com/toxxxaka/0xTerm/actions/runs/50052758421) passed the Windows packaging/smoke job, including the real `0xTerm.exe` GUI startup test via OpenGL-to-wgpu fallback; the overall CI run is marked cancelled solely because the unsupported `macos-14` runner matrix job was cancelled. `docs/verification.md` records the details.
 - **Pending physical Windows 11 desktop validation (user):** wizard/SmartScreen,
   real desktop launch/visual rendering, PowerShell 7 / Windows PowerShell /
   CMD / WSL / Git Bash / user shells, Unicode/IME, clipboard, resize/DPI,

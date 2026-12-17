@@ -9,6 +9,32 @@ checks pass. **Physical Windows 11 desktop acceptance validation is pending
 and will be performed by the user after installation; no physical Windows 11
 desktop result is claimed here.**
 
+## v1.0.2 critical Windows startup hotfix
+
+Root cause confirmed: on physical Windows 11, `TerminalApp::new` creates the
+initial shell pane via daemon `Request::Spawn`, which calls
+`security::Engine::check` -> `record`; `audit.lock` was opened with
+`.append(true)` only (`FILE_APPEND_DATA`), and Rust `File::lock()`
+(`LockFileEx`) rejected that handle with `ERROR_ACCESS_DENIED` (5). The daemon
+returned the raw error string and eframe reported
+`app creation error: Access is denied. (os error 5)`. CLI smoke tests missed
+it because `--list`/`--stop-daemon` never call `security.check`.
+
+Implemented fix and validation:
+
+| Check | Result | Notes |
+| --- | --- | --- |
+| Audit lock fix (`crates/core/src/security.rs`) | Implemented | Windows opens `audit.lock` read+write; audit log read+append; lock remains exclusive |
+| Local Linux `cargo fmt`, Clippy (Linux and Windows target), workspace tests | Passed | Includes new `audit_record_creates_locked_log_in_user_directory` and `format_io_error` tests |
+| Windows unit tests (CI `Test (windows-latest)`) | Passed | Executes the audit-lock regression test on Windows |
+| Real GUI startup smoke (`scripts/smoke-windows-gui.ps1`) | Passed in CI | Installed `0xTerm.exe` launched, Win32 window created, process remained alive, interactive shell pane verified through authenticated daemon IPC |
+| CI run [`50052758421`](https://github.com/toxxxaka/0xTerm/actions/runs/50052758421) (commit `536df9c`) | Windows package/smoke job passed; Linux package passed; Windows/Ubuntu tests, lint, cross-checks passed | Overall run status shows cancelled only because GitHub reports the unsupported `macos-14-arm64-us-default` runner configuration; macOS job is preserved but non-blocking. CI artifact count 2 confirms Windows and Linux package uploads. |
+| OpenGL fallback | Exercised on windows-latest | Runner exposes only OpenGL 1.1 (`egui_glow requires opengl 2.0+`); first attempt logged and retried with wgpu, GUI window created and smoke passed. Main Windows 11 desktop with OpenGL 2.0+ continues to use glow. |
+| Startup diagnostics | Verified in CI failure path | `%LOCALAPPDATA%\0xTerm\logs\startup.log` captured stage/operation/error (`graphics.glow: egui_glow: OpenGL: egui_glow requires opengl 2.0+.`) without tokens/credentials/terminal contents; later successful run created GUI |
+| Stable English OS error formatting | Implemented/tested | `FormatMessageW` US English + `(os error N)` avoids garbled Russian/CP866/CP1251 PowerShell output |
+| Executable naming | Implemented in packaging/installer | `0xTerm.exe` primary + byte-identical legacy `xterm.exe` + `xtermd.exe`; `0xterm` resolves case-insensitively on PATH; Start Menu/Explorer use `0xTerm.exe`; upgrade AppId unchanged |
+| Physical Windows 11 desktop validation | **Pending user confirmation** | v1.0.2 is published as a pre-release (not stable/Latest) until the user confirms the installer launches on their physical Windows 11 computer |
+
 ## Local verification actually performed (v1.0.1 branch)
 
 Environment: Linux x86_64 host, Kali kernel 7.1.5, Intel Core i7-3630QM,

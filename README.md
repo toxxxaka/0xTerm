@@ -5,25 +5,29 @@ PTY daemon owns shells, background tasks, schedules and SSH tunnels so they
 keep running after the graphical window closes. The client is built with
 `eframe`/`egui`; terminal emulation uses `alacritty_terminal`.
 
-**v1.0.1 — Windows 11 Native Performance Update** prioritizes Windows 11
-x86_64 while preserving Linux and existing macOS functionality.
+**v1.0.2 — Critical Windows Startup Hotfix** fixes the v1.0.1 Windows startup
+failure while preserving the v1.0.1 Windows performance work, security controls,
+Linux compatibility and existing user settings.
+
+> **v1.0.1 known critical issue:** Do not use `v1.0.1` on Windows. On physical
+> Windows 11 it exits with `Error: app creation error: Access is denied. (os
+> error 5)` before opening a window. Use v1.0.2 instead.
 
 ## Download for Windows 11 (x64)
 
 | File | Description |
 | --- | --- |
-| [`0xTerm-v1.0.1-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.1/0xTerm-v1.0.1-windows-x64-setup.exe) | Self-contained offline per-user installer (no admin required) |
-| [`0xTerm-v1.0.1-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.1/0xTerm-v1.0.1-windows-x64-portable.zip) | Portable folder; unpack and run `xterm.exe` |
-| `SHA256SUMS.txt`, `0xTerm-v1.0.1-sbom.cdx.json`, `0xTerm-v1.0.1-benchmark-report.md` | Checksums, CycloneDX SBOM and benchmark report (attached to the release) |
+| [`0xTerm-v1.0.2-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.2/0xTerm-v1.0.2-windows-x64-setup.exe) | Self-contained offline per-user installer (no admin required) |
+| [`0xTerm-v1.0.2-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.2/0xTerm-v1.0.2-windows-x64-portable.zip) | Portable folder; unpack and run `0xTerm.exe` (legacy `xterm.exe` also included) |
+| `SHA256SUMS.txt`, `0xTerm-v1.0.2-sbom.cdx.json`, `0xTerm-v1.0.2-benchmark-report.md` | Checksums, CycloneDX SBOM and benchmark report (attached to the release) |
 
-> **v1.0.1 is published as a stable Windows-focused release; Windows 11
-> desktop validation is pending user acceptance.** Automated Windows
-> packaging/import/dependency inspection, installer/portable/daemon smoke
-> tests and security checks passed on GitHub `windows-latest` (Windows Server,
-> not a physical Windows 11 desktop). Please install and run the acceptance
-> checklist; report issues at the repository. Neither CI nor this document
-> claims a physical Windows 11 desktop pass. See
-> [docs/verification.md](docs/verification.md).
+> **v1.0.2 is a downloadable pre-release pending physical Windows 11
+> validation by the user.** It is not marked stable/Latest until that check
+> is confirmed. Automated Windows packaging/import/dependency inspection,
+> installer/portable/daemon smoke tests, security tests and a real GUI startup
+> test (installed `0xTerm.exe` window creation + live interactive shell pane)
+> passed on GitHub `windows-latest` (Windows Server, not physical Windows 11).
+> See [docs/verification.md](docs/verification.md).
 
 **Simple end-user installation:**
 
@@ -34,13 +38,17 @@ x86_64 while preserving Linux and existing macOS functionality.
    `%LOCALAPPDATA%\Programs\0xTerm` without administrator rights and is
    self-contained/offline (no Rust, Git, VS/SDK, Python, Node, .NET,
    WebView2 or VC++ Redistributable required; MSVC CRT is linked statically).
-3. Launch **0xTerm** from Start Menu/Windows Search. Desktop shortcut, PATH
-   and Explorer "Open in 0xTerm" context-menu tasks are optional and
-   unchecked by default. No default-terminal registry change, shell
-   auto-install or auto-elevation is performed.
+3. Upgrade over v1.0.1 (run `xterm --stop-daemon` first if a daemon is
+   running); `%APPDATA%\0xTerm` settings are preserved. Launch **0xTerm** from
+   Start Menu/Windows Search or run `%LOCALAPPDATA%\Programs\0xTerm\0xTerm.exe`.
+   The primary executable is `0xTerm.exe`; legacy `xterm.exe` and daemon
+   `xtermd.exe` are included, and `0xterm` resolves case-insensitively when
+   the optional PATH task is enabled. Optional desktop/PATH/Explorer tasks
+   are unchecked by default; no default-terminal registry change, shell
+   auto-install or auto-elevation occurs.
 4. PowerShell 7 is preferred if installed, then Windows PowerShell, then CMD.
    WSL and Git Bash profiles use their existing executables.
-5. Before upgrading, run `xterm --stop-daemon` or close sessions so Windows can
+5. Before upgrading, run `xterm --stop-daemon` (or `0xterm --stop-daemon`) or close sessions so Windows can
    replace the executables. Configuration in `%APPDATA%\0xTerm` survives
    upgrades and uninstall.
 
@@ -77,7 +85,7 @@ uninstall, checksums and troubleshooting.
 
 | Platform | Packages |
 | --- | --- |
-| Linux x86_64 / ARM64 | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, `.AppImage`, portable `.tar.gz` (v1.0.1 build/verification passed in CI Debian 11 container; previous v1.0.0 artifacts are not attached) |
+| Linux x86_64 / ARM64 | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, `.AppImage`, portable `.tar.gz` (CI build/verification preserved; Linux/macOS artifacts are not attached to this Windows-focused hotfix release) |
 | macOS 11+ | universal `.dmg` (arm64 + x86_64, ad-hoc signed only, not notarized) |
 
 See [docs/compatibility.md](docs/compatibility.md) for requirements and
@@ -146,7 +154,7 @@ directory. Configuration writes are atomic temp-file replacements.
 ## Measured performance (Linux only in this cycle)
 
 The benchmark report in [docs/performance.md](docs/performance.md) contains
-v1.0.0 baseline and v1.0.1 medians on an Intel Core i7-3630QM Linux host:
+v1.0.0 baseline and v1.0.2 medians on an Intel Core i7-3630QM Linux host:
 steady cached 120×40 frame construction+tessellation for empty / 33-char /
 108-char rows improved from 55.4 / 125.7 / 266.9 µs to **12.2 / 53.0 /
 110.9 µs**; forced rebuild (streaming path) measured 61.7 / 131.7 / 252.4 µs.
@@ -170,7 +178,7 @@ cargo fmt --all -- --check
 Windows packaging (on Windows):
 
 ```powershell
-pwsh scripts/package-windows.ps1 -Version 1.0.1 -Arch x86_64 -BinDir target\release -OutDir dist
+pwsh scripts/package-windows.ps1 -Version 1.0.2 -Arch x86_64 -BinDir target\release -OutDir dist
 ```
 
 See [docs/building.md](docs/building.md) for full details, static CRT
@@ -183,7 +191,7 @@ Do not commit generated binaries to the repository.
   install, silent modes, upgrade/uninstall, config paths, troubleshooting.
 - [docs/compatibility.md](docs/compatibility.md) — supported OS versions,
   shells, runtime requirements and limitations.
-- [docs/performance.md](docs/performance.md) — v1.0.1 benchmark report,
+- [docs/performance.md](docs/performance.md) — v1.0.2 benchmark report,
   baseline comparison and hardware.
 - [docs/building.md](docs/building.md) — developer build and packaging.
 - [docs/release.md](docs/release.md) — versioning, CI/release gates.

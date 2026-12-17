@@ -3,6 +3,55 @@
 All notable changes to 0xTerm are documented here. Versions follow
 `major.minor.patch` and release tags use `v<version>`.
 
+## [1.0.2] - 2026-12-17 (pre-release — physical Windows 11 validation pending)
+
+Critical Windows startup hotfix.
+
+### Fixed
+
+- **Windows GUI startup Access Denied (os error 5):** `security::Engine::record`
+  opened `audit.lock` with `.append(true)` only on Windows
+  (`FILE_APPEND_DATA`), so `LockFileEx` rejected the handle with
+  `ERROR_ACCESS_DENIED` during the first shell spawn and eframe reported
+  `app creation error: Access is denied. (os error 5)`. Windows now opens the
+  lock read+write and the audit log read+append; lock semantics, paths and
+  ACLs are unchanged. Linux/macOS behavior is preserved.
+- Windows OS errors are formatted with `FormatMessageW` in US English plus
+  `(os error N)`, preventing garbled Cyrillic/Russian messages in redirected
+  PowerShell output; diagnostics log UTF-8 entries.
+- Startup diagnostics now record stage/subsystem/operation/raw OS code in
+  `%LOCALAPPDATA%\0xTerm\logs\startup.log` (UTF-8, rotated at 512 KiB; no
+  tokens, credentials, environment dumps or terminal content).
+- Recoverable shell/process/IPC failures open the GUI with an offline pane and
+  visible notice instead of aborting app creation; layout publish failure no
+  longer aborts startup. Windows Job Object failures are logged and fall back
+  to direct termination.
+- Graphics fallback: eframe now includes the wgpu renderer. If OpenGL/Glutin
+  initialization fails (for example a VM/Remote Desktop or headless renderer
+  with only OpenGL 1.1), the client logs the failure and retries with wgpu
+  (preferring hardware, then software CPU adapter) instead of exiting.
+- Executable naming: installer/portable now ship primary `0xTerm.exe` plus
+  byte-identical legacy `xterm.exe` and `xtermd.exe`; `0xterm` CLI resolves
+  case-insensitively to `0xTerm.exe` on PATH. Start Menu/Explorer entries and
+  installer upgrade identity preserve settings.
+
+### Added
+
+- `audit_record_creates_locked_log_in_user_directory` regression test covers
+  the exact Windows lock path.
+- `scripts/smoke-windows-gui.ps1` launches installed `0xTerm.exe`, verifies a
+  real Win32 window is created, confirms the process remains running, and
+  verifies via authenticated daemon IPC that an interactive shell pane is
+  alive. Called by Windows CI and release smoke tests.
+- `scripts/verify-windows-artifacts.ps1` validates `0xTerm.exe`, legacy
+  `xterm.exe` byte equality, imports and version metadata.
+
+### Release status
+
+- v1.0.2 is published as a pre-release (not stable/Latest) until physical
+  Windows 11 user validation passes. v1.0.1 release notes carry a prominent
+  known-issue warning. No Windows performance claim is made.
+
 ## [1.0.1] - 2026-12-17 (released — physical Windows 11 validation pending)
 
 Windows 11 x86_64 native performance and reliability update. Linux and macOS

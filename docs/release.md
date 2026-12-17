@@ -75,28 +75,29 @@ Triggered by pushing `v*` tags:
    A final job step downloads the published installer and checksum file and
    verifies the published hash matches the installer.
 
-Artifacts attached to the v1.0.1 release:
+Artifacts attached to the v1.0.2 hotfix release:
 
-- `0xTerm-v1.0.1-windows-x64-setup.exe`
-- `0xTerm-v1.0.1-windows-x64-portable.zip`
-- `0xTerm-v1.0.1-sbom.cdx.json`
-- `0xTerm-v1.0.1-benchmark-report.md`
+- `0xTerm-v1.0.2-windows-x64-setup.exe`
+- `0xTerm-v1.0.2-windows-x64-portable.zip`
+- `0xTerm-v1.0.2-sbom.cdx.json`
+- `0xTerm-v1.0.2-benchmark-report.md`
 - `SHA256SUMS.txt`
 
 Do not attach outdated v1.0.0 binaries. Signing is optional; unsigned
 artifacts are clearly marked in the release notes. See [signing.md](signing.md).
 
-## Current v1.0.1 status
+## Current v1.0.2 hotfix status
 
-`release/v1.0.1` is integrated into `main` and tagged `v1.0.1` (release commit
-`989c6fa596aaaac5faa7ab7c972aca97531ddd91`). Release workflow run
-[`50045180052`](https://github.com/toxxxaka/0xTerm/actions/runs/50045180052)
-passed validate, Windows x64 build/package/smoke, Linux amd64/arm64 and
-publish jobs; macOS was cancelled and non-blocking.
-
-Published stable release (Latest):
-<https://github.com/toxxxaka/0xTerm/releases/tag/v1.0.1>. Installer
-`0xTerm-v1.0.1-windows-x64-setup.exe` is 5,794,114 bytes with SHA-256
-`3368151c6b2e17f6829ce493c90627b2cc29759c3c2b4d0385d9d79b119e6cf1`.
-Physical Windows 11 desktop acceptance validation is pending user testing. See
+Hotfix branch `hotfix/v1.0.2` contains the audit-lock startup fix, diagnostics,
+stable OS error encoding, graceful OpenGL-to-wgpu fallback, `0xTerm.exe`/legacy
+`xterm.exe` naming and real GUI startup smoke coverage. CI run
+[`50052758421`](https://github.com/toxxxaka/0xTerm/actions/runs/50052758421)
+passed the Windows package/smoke job (including the real GUI startup test via
+wgpu fallback after the runner reported OpenGL 1.1) and Linux package job;
+the overall run is marked cancelled only because the unsupported `macos-14`
+runner configuration was cancelled. It is merged to `main` and tagged
+`v1.0.2`; the release workflow publishes **v1.0.2** as a downloadable pre-release
+(`draft: false`, `prerelease: true`, `make_latest: false`) pending physical
+Windows 11 user validation. The v1.0.1 release notes are updated by the
+workflow with a prominent known-issue warning pointing to v1.0.2. See
 [verification.md](verification.md).
