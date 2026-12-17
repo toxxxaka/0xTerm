@@ -2,78 +2,65 @@
 
 ## Supported platforms
 
-| Platform | Minimum supported version | Architectures | Distribution formats | Verification configured in CI |
+| Platform | Minimum version | Architectures | Distribution formats | Verification policy |
 | --- | --- | --- | --- | --- |
-| Linux | glibc 2.31+: Debian 11, Ubuntu 20.04, Kali 2021.1+, Linux Mint 20+, Fedora 33+, RHEL/Rocky/Alma 9+, openSUSE Leap 15.4+/Tumbleweed, Arch/Manjaro rolling | x86_64 (`amd64`), ARM64 (`arm64`) | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, `.AppImage`, portable `.tar.gz` | Debian 11 container (configured): validate desktop entry, build all five formats, extract packages, verify checksums/metadata, run bundled CLI. Locally, all five amd64 formats were built and verified in a Debian 11 rootfs; ARM64 and GitHub Actions are not yet executed |
-| Windows | Windows 10 22H2 (build 19045) and Windows 11 | x86_64 | Inno Setup `.exe`, portable `.zip` | `windows-latest`: build, portable ZIP check, silent per-user install, installed CLI check, daemon IPC smoke, upgrade/config preservation, PATH opt-in/uninstall, Start Menu shortcut |
-| macOS | macOS 11 Big Sur | Universal (arm64 + x86_64) | `.dmg` app bundle | `macos-14`: universal binaries, DMG mount, CLI checks, daemon IPC smoke, ad-hoc signature verification |
+| Windows | Windows 11 x86_64 (priority); Windows 10 22H2 build 19045 x64 | x86_64 (artifact label `x64`) | `0xTerm-v1.0.1-windows-x64-setup.exe`, `0xTerm-v1.0.1-windows-x64-portable.zip` | Requires clean Windows 11 manual gate; CI `windows-latest` (Server) is supplementary only |
+| Linux | glibc 2.31+ (Debian 11, Ubuntu 20.04, Kali, Mint 20+, Fedora 33+, RHEL/Rocky/Alma 9+, openSUSE Leap 15.4+, Arch) | x86_64 (`amd64`), ARM64 (`arm64`) | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, `.AppImage`, `.tar.gz` | Debian 11 container build/extract/CLI checks in CI; v1.0.0 local rootfs run is historical, v1.0.1 Linux packaging not rerun locally |
+| macOS | macOS 11 Big Sur | universal (arm64 + x86_64) | `.dmg` app bundle | CI `macos-14` workflow configured; not executed locally |
 
-The CI checks in the last column are defined in `.github/workflows/` and are
-not a claim that they have already run in this checkout; actual results are
-tracked in [verification.md](verification.md). Debian 11 and Ubuntu 20.04 are
-end-of-life upstream; they are listed because the prebuilt binaries target
-glibc 2.31, not because they receive security updates.
-
-Linux packages are built inside Debian 11 (bullseye) containers so the produced
-binaries target glibc 2.31 or newer for both x86_64 and ARM64. RHEL/Rocky/Alma
-8 (glibc 2.28) is **not** supported by the prebuilt packages; build from source
-there if needed.
+Windows x64 binaries and installer are **unsigned**; macOS is ad-hoc signed
+only; see [signing.md](signing.md). Linux packages built for glibc 2.31 do
+not support RHEL/Rocky/Alma 8 (glibc 2.28) without rebuilding from source.
+Debian 11 and Ubuntu 20.04 are EOL upstream; the baseline is listed because
+prebuilt binaries target glibc 2.31.
 
 ## Runtime requirements by feature
 
 | Feature | Requirement |
 | --- | --- |
-| Graphical client | OpenGL-capable desktop session (X11 or Wayland on Linux; native windowing on Windows/macOS). Linux packages do not bundle a GPU driver or compositor. |
-| Default shell | Linux/macOS: `$SHELL` (fallback `/bin/sh`). Windows: `pwsh.exe` if on `PATH`, else Windows PowerShell (`powershell.exe`), else `cmd.exe`. |
-| Background tasks / scheduler | Linux/macOS: `/bin/sh -c`. Windows: PowerShell (`pwsh.exe` or `powershell.exe`) invoked with `-NoLogo -NoProfile -Command`. |
-| Shell profiles | The selected shell must be installed and available on `PATH` (`bash`, `zsh`, `fish`, `sh`, `pwsh`, `powershell`). Bash command-block integration requires Bash 4.4+ (`PS0`, `EPOCHREALTIME`); macOS system `/bin/bash` 3.2 does not provide command blocks (use Zsh integration or install a newer Bash). |
-| SSH profiles and tunnels | OpenSSH client (`ssh`) on `PATH`. `ssh -F none` is used, so `~/.ssh/config` aliases are intentionally ignored. Passwords/keys are never stored by 0xTerm. |
-| Container profiles | Podman or Docker with a pre-existing local Linux image containing `/bin/sh`, `sleep`, `cat` and `readlink`. No image is pulled automatically; container profiles are currently not supported on Windows hosts. |
-| Desktop notifications | Linux: `notify-send` plus a running notification service. macOS: `osascript`. Windows: not implemented; task completion is reported in the in-app notification list. |
-| Current working directory tracking | Linux: `/proc/<pid>/cwd` for local panes. Other platforms and exited shells: startup directory is restored instead. |
-| AppImage | FUSE 2 (`libfuse2`/`fuse2`) or the `--appimage-extract-and-run` fallback. |
+| Windows runtime prerequisites | **None beyond Windows 11/10 x64.** Release binaries use the static MSVC CRT (`+crt-static`); no VC++ Redistributable, WebView2, .NET, Rust, Python or Node.js is required. Installer is self-contained/offline. |
+| Graphical client | OpenGL-capable desktop session (X11/Wayland on Linux; native Windows/macOS windowing). 0xTerm has no AVX requirement and builds for baseline x86_64. |
+| Windows integration | DWM dark title bar and Windows 11 rounded corners; AppUserModelID `toxxxaka.0xTerm`; Start Menu/Search via shortcut; optional desktop/PATH/Explorer context menu (all optional tasks unchecked by default). No default-terminal registry changes. |
+| Default shell | Windows: `pwsh.exe` (PowerShell 7) if on `PATH`, else Windows PowerShell (`powershell.exe`), else `cmd.exe`. Linux/macOS: `$SHELL`, fallback `/bin/sh`. Shells are never auto-installed or auto-elevated. |
+| Background tasks / scheduler | Linux/macOS: `/bin/sh -c`. Windows: PowerShell (`pwsh.exe` or `powershell.exe`) with `-NoLogo -NoProfile -Command`. Windows tasks are terminated via a Job Object rather than a `taskkill.exe` helper (fallback only if job assignment fails). |
+| Shell profiles | Selected shell must already exist (`bash`, `zsh`, `fish`, `sh`, `pwsh`, `powershell`; on Windows additionally `cmd.exe`, `wsl.exe`, and Git Bash resolved from `PATH` or standard Git for Windows directories). Shells are never installed automatically. Bash command blocks require Bash 4.4+ (`PS0`, `EPOCHREALTIME`). Shell integration is injected only into newly started interactive shells without explicit arguments. |
+| SSH profiles/tunnels | OpenSSH client (`ssh`) on `PATH`; `ssh -F none` is used so `~/.ssh/config` is intentionally ignored. Passwords/keys are never stored. |
+| Container profiles | Podman or Docker with a pre-existing local Linux image containing `/bin/sh`, `sleep`, `cat`, `readlink`. No image is pulled automatically; container profiles are not supported on Windows hosts. |
+| Desktop notifications | Linux: `notify-send`; macOS: `osascript`. Windows: native toast notifications are **not implemented**; completion appears in the in-app notification list. |
+| Working-directory tracking | Linux: `/proc/<pid>/cwd` for local panes. Other platforms and exited shells restore the startup directory. Windows panes can be opened in a selected folder with `xterm --cwd PATH`. |
 
-## Known limitations
+## Known limitations and risks
 
-- **Signing**: Windows executables are not Authenticode signed. The macOS app
-  is ad-hoc signed only and not notarized. See [signing.md](signing.md).
-- **No automatic updater**: 0xTerm does not download or install updates.
-  Updates are installed manually from a reviewed release.
-- **Classic X11 `xterm` package**: 0xTerm installs `/usr/bin/xterm` and
-  therefore conflicts with the classic `xterm` package on Linux; deb, RPM and
-  Arch metadata declare this conflict. They cannot be installed side by side.
-- **Windows ARM64** packages are not currently shipped. Windows x86_64
-  binaries are provided only. The installer targets x64 Windows 10/11.
-- **Linux desktop support**: X11 and Wayland are compiled in; the actual
-  session behavior depends on the compositor and graphics driver. Headless
-  servers without X11/Wayland can use `xtermd` only via the CLI/IPC tools, not
-  the GUI client.
-- **Arm64 Linux**: release CI is configured to build on GitHub's hosted
-  `ubuntu-24.04-arm` runner inside a Debian 11 container. If a repository
-  plan does not provide ARM64 hosted runners, that matrix entry must be
-  replaced or run on a self-hosted ARM64 runner.
-- **Windows live upgrade**: Windows locks running executables. Close 0xTerm
-  sessions or run `xterm --stop-daemon` before upgrading so the installer can
-  replace `xterm.exe`/`xtermd.exe`. User configuration in `%APPDATA%\0xTerm`
-  is preserved.
-- **Windows user PATH updates**: the optional PATH task writes the user PATH
-  registry value. Already-open terminals may need to be restarted before
-  `xterm` is found on `PATH`.
-- **Notifications and tray**: no system tray icon is implemented. Closing the
-  window detaches the UI; the daemon continues running.
-- **Clipboard security**: OSC 52 clipboard reads/writes are always ignored.
-  Pasting is sanitized and may require confirmation.
-- **Shell integration**: Bash/Zsh/Fish/PowerShell integration is only injected
-  into newly started interactive shells without explicit arguments. User
-  startup files are not modified. Some prompt-customizing configurations can
-  override integration hooks.
+- **Windows validation**: clean Windows 11 offline/manual validation was not
+  available in the v1.0.1 session; Windows artifacts/installer and GUI/ConPTY/
+  GPU/RDP behavior are unverified locally until that gate runs.
+- **Signing**: Windows binaries/installer are unsigned (SmartScreen warning
+  expected; verify SHA-256). macOS is ad-hoc signed only and not notarized.
+- **No automatic updater**: updates are manual from a reviewed release. No
+  telemetry, ads, accounts or update beacon exist.
+- **GPU/Remote Desktop/VM/device loss**: rendering uses `eframe`/`egui` glow
+  (OpenGL). No custom Direct3D/DXGI device-loss recovery is implemented or
+  claimed; if the OpenGL context is lost, behavior depends on `winit`/driver
+  and remains unverified for RDP/VM/device-removal scenarios. No AVX
+  requirement is introduced.
+- **Classic X11 `xterm` package**: Linux packages install `/usr/bin/xterm`
+  and conflict with classic `xterm`; deb/RPM/Arch declare the conflict.
+- **Windows ARM64** is not shipped; only x64 artifacts are built.
+- **Windows live upgrade**: executables are locked while running. Close
+  sessions or run `xterm --stop-daemon` before upgrading. `%APPDATA%\0xTerm`
+  configuration is preserved across upgrade/uninstall.
+- **Windows PATH/context menu**: optional installer tasks write only
+  `HKCU`; already-open Explorer/terminals may need restart. Uninstall removes
+  entries the installer added.
+- **No tray icon**: closing the window detaches the UI; the daemon continues.
+- **Clipboard security**: OSC 52 reads/writes are always ignored; paste is
+  sanitized and may require confirmation.
+- **Session restoration**: snapshots restore layout/profiles/cwd, not
+  processes or memory; tasks/schedules are daemon-memory only.
+- **Shell integration**: does not edit user startup files; some prompt
+  customizations can override hooks.
 - **Container isolation**: container profiles are the only isolation boundary;
-  all other panes run with the current user's privileges.
-- **Session restoration**: snapshots restore layout, profiles and working
-  directories, but not arbitrary processes or in-memory state. Schedules and
-  background tasks live in daemon memory and do not survive daemon stop.
-- **Prebuilt glibc baseline**: Linux binaries require glibc 2.31+. Older
-  distributions must build from source against their own libc.
-- **CI not yet exercised in this checkout**: the workflows are committed and
-  ready to run on GitHub, but this local validation session did not execute
-  GitHub-hosted Windows/macOS jobs. See [verification.md](verification.md).
+  other panes run with the current user's privileges. Elevated sessions are
+  never auto-created; users must explicitly start an elevated shell.
+- **Notifications/tray/RDP**: see above; unverified or incomplete features are
+  not claimed as working.

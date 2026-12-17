@@ -1,82 +1,83 @@
 # Verification status
 
-This document distinguishes between compilation, package construction,
-installation, runtime startup and full GUI verification. It records what was
-actually executed and where. Do not treat unexecuted workflow definitions as
-proof that a platform works.
+This document records what was actually executed for 0xTerm v1.0.1 and what
+remains unverified. Unexecuted workflow definitions are not proof of platform
+success. **The mandatory clean Windows 11 validation gate is not satisfied in
+this cycle; therefore v1.0.1 must not be published as a stable GitHub
+release.**
 
-## Local verification performed in this checkout
+## Local verification actually performed (v1.0.1 branch)
 
-Environment:
-
-- Linux x86_64 host (glibc 2.44), Rust 1.100.1 installed through `rustup` and
-  selected by `rust-toolchain.toml`.
-- Because Docker and `rpmbuild` were not available on the host, the glibc
-  baseline build was performed in an x86_64 Debian 11 (`bullseye`, glibc
-  2.31) root filesystem extracted from the official `debian:bullseye` image
-  and executed with `proot`. Packages inside that rootfs were installed from
-  the pinned Debian snapshot `20260824T000000Z`. This is a local user-space
-  build, not a GitHub Actions run, VM or container-runtime isolation test.
+Environment: Linux x86_64 host, Kali kernel 7.1.5, Intel Core i7-3630QM,
+15 GiB RAM, Rust 1.100.1 pinned by `rust-toolchain.toml`. No local Windows,
+Wine, PowerShell, Inno Setup, macOS or ARM64 runtime was available.
 
 | Check | Result | Notes |
 | --- | --- | --- |
 | `cargo fmt --all -- --check` | Passed | Workspace formatted |
-| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Passed | No warnings |
-| `cargo test --workspace --locked -- --test-threads=1` | Passed | 36 `xterm` tests passed (1 ignored Linux perf probe), 3 `xterm-core` tests, 2 `xterm-daemon` tests, 2 Linux daemon lifecycle tests |
-| `cargo check --workspace --all-targets --locked --target x86_64-pc-windows-msvc` | Passed | Compilation only; `build.rs` Windows resource generation is not exercised by a Linux host (`#[cfg(windows)]` is false), so `winresource`/icon/manifest embedding remains unverified |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Passed | Linux target |
+| `cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings` | Passed | Cross-target lint; Windows-only `windows-sys` code compiled by rustc, not linked or run |
+| `cargo test --workspace --locked -- --test-threads=1` | Passed | 37 `xterm` tests passed (1 ignored Linux/manual perf probe), 3 `xterm-core` tests, 3 `xterm-daemon` unit tests, 2 Linux daemon lifecycle integration tests |
+| `cargo check --workspace --all-targets --locked --target x86_64-pc-windows-msvc` | Passed | Compilation only; Windows resource embedding, linking, static CRT import chain, ConPTY, Job Objects, DWM and IPC runtime behavior unverified locally |
 | `cargo check --workspace --all-targets --locked --target x86_64-apple-darwin` | Passed | Compilation only |
 | `cargo check --workspace --all-targets --locked --target aarch64-apple-darwin` | Passed | Compilation only |
-| `cargo check --workspace --all-targets --locked --target aarch64-unknown-linux-gnu` | Passed | Compilation only; no aarch64 linker or runner was used |
-| Debian 11 rootfs release build (`x86_64`) | Passed | `cargo build --workspace --release --locked` built with glibc 2.31; `objdump -T` shows the highest required symbol version is `GLIBC_2.30`, within the declared glibc 2.31 baseline (the earlier host build required `GLIBC_2.43` and was not used for distribution) |
-| `desktop-file-validate packaging/linux/0xterm.desktop` | Passed | No warnings, on host and in Debian 11 rootfs |
-| AppStream/metadata XML parse | Passed | `tech.0x870x4k3r.xterm.metainfo.xml`, `Info.plist.in` and `xterm.manifest.in` are well-formed XML; AppStream-specific validation and macOS `plutil` were not available locally |
-| `.deb` construction and verification | Passed | Built in Debian 11 rootfs with `scripts/build_deb.py`; `ar` members, control metadata, md5sums and extracted `xterm`/`xtermd --help` verified; `dpkg -i` reported `install ok installed` with `Version: 1.0.0`, `Depends: libc6 (>= 2.31), libgcc-s1`, `Conflicts: xterm`; installed binaries printed `0xTerm 1.0.0` and `xtermd 1.0.0`; `dpkg -r` removed package files |
-| RPM construction and verification | Passed | Built in Debian 11 rootfs with `rpmbuild`; `rpm -qp` showed `NAME=0xterm VERSION=1.0.0 ARCH=x86_64 LICENSE=LicenseRef-xTerm-Non-Commercial-1.0`, `Requires: libc.so.6()(64bit)`, `libgcc_s.so.1()(64bit)`, no `.build-id` files; `rpm2cpio` extraction and `xterm`/`xtermd --help` passed. Not installed in an RPM-based distribution |
-| Arch `.pkg.tar.zst` construction and verification | Passed | Built in Debian 11 rootfs with `scripts/build_arch_pkg.py`; `.PKGINFO`/`.MTREE` present with `pkgname = 0xterm`, `pkgver = 1.0.0-1`, `arch = x86_64`; extraction and `xterm --help` passed. Not installed with `pacman` |
-| AppImage construction and verification | Passed | Built in Debian 11 rootfs with pinned `appimagetool` 1.9.1 and pinned type2 runtime release `20251108` (both SHA-256 verified); `APPIMAGE_EXTRACT_AND_RUN=1 ... --help` passed. FUSE mount path not exercised |
-| Portable `.tar.gz` construction and verification | Passed | Extracted and both `xterm --help` and `xtermd --help` passed |
-| `scripts/verify-linux-artifacts.sh` (all five Linux formats) | Passed | Extracted/checked `.deb`, `.rpm`, Arch package, AppImage and tarball and ran bundled CLIs |
-| SHA-256 checksum generation | Passed | Generated `SHA256SUMS.txt` with the same command used in workflows and verified all five artifacts with `sha256sum -c` |
-| SBOM generation | Passed | `scripts/generate-sbom.py` produced CycloneDX 1.5 JSON with 356 components and 357 dependency nodes |
-| `scripts/check-version.sh` | Passed | Accepts untagged `1.0.0` and tag `v1.0.0`, rejects `v1.0.1`; checks `Cargo.lock` and packaging placeholders |
-| Icon assets | Passed | Generated PNG (16–1024), SVG, ICO (7 PNG entries) and ICNS; validated file signatures/structure |
-| Windows installer/portable ZIP construction and smoke tests | Not run locally | Requires Windows and Inno Setup 6.3+; workflow defines portable ZIP, silent per-user install, Start Menu, PATH opt-in, daemon IPC, upgrade/uninstall checks |
-| macOS app/DMG construction and smoke tests | Not run locally | Requires macOS `hdiutil`/`lipo`/`codesign`; workflow defines universal architecture, DMG mount, CLI, ad-hoc signature and daemon IPC checks |
-| ARM64 Linux package construction/runtime | Not run locally | Cross-compilation check only; release workflow is configured to build ARM64 packages on `ubuntu-24.04-arm` inside Debian 11 |
-| Interactive GUI end-to-end | Not verified headlessly | No interactive display session was used; unit/integration tests exercise PTY/daemon/terminal logic in-process |
+| `cargo check --workspace --all-targets --locked --target aarch64-unknown-linux-gnu` | Passed | Compilation only |
+| Baseline v1.0.0 worktree (`ab1c930`) benchmark | Passed | Built and ran release perf probe in isolated worktree; worktree removed afterwards |
+| v1.0.1 benchmark (default and `XT_HISTORY=2000`) | Passed | Five/three runs; see [performance.md](performance.md) for measured numbers and hardware |
+| `src/session.rs` atomic replacement regression test | Passed | New test verifies replacement and no leftover temp files |
+| Daemon idle wake deadline test | Passed | New cross-platform scheduler test |
+| Linux v1.0.1 package rebuild (`deb/rpm/arch/AppImage/tar`) | Not run this cycle | Debian 11 rootfs tooling from the v1.0.0 session was not reused; no v1.0.0 artifact is attached to v1.0.1 |
+| `scripts/check-version.sh v1.0.1` (local untagged check) | Passed | Verifies `Cargo.toml`, `Cargo.lock`, placeholders and lockfile versions |
+| SBOM generation (manual, `/tmp`) | Passed | CycloneDX 1.5 JSON with 356 components/357 dependency nodes for `1.0.1`; release artifact is generated in CI |
+| Windows packaging scripts (`package-windows.ps1`, `smoke-windows.ps1`, `verify-windows-artifacts.ps1`) | Not executed locally | Require Windows + Inno Setup 6.3+ + PowerShell; reviewed statically only in this Linux session |
+| Windows installer/portable construction and smoke tests | **Not executed** | No Windows host/VM; workflow defines checks but has not run here |
+| Clean Windows 11 x64 validation | **Not performed** | Mandatory release gate; exact blocker: no genuine clean Windows 11 VM, Windows Sandbox or physical host is available in this Linux environment |
+| macOS app/DMG construction/runtime | Not run this cycle | Requires macOS; workflow configured |
+| Interactive GUI end-to-end (Windows 11 or Linux desktop) | **Not verified** | No interactive Windows 11 session; no GUI end-to-end claim |
 
-## GitHub Actions workflows
+## Mandatory clean Windows 11 gate (unmet)
 
-Workflows are defined in `.github/workflows/ci.yml` and
-`.github/workflows/release.yml` and are configured for pull requests, pushes
-to `main`, manual dispatch and `v*` tag releases. In this local session they
-have **not executed on GitHub**. In particular, `ubuntu-24.04-arm` runner
-availability, container action setup, Inno Setup installation and macOS
-signing/DMG checks in the configured workflows remain unverified until the
-first CI run. Update this document with actual run URLs/results before
-publishing a draft release.
+A stable v1.0.1 release requires validation on a clean Windows 11 x86_64
+machine with no developer tools or dependencies installed, offline after
+downloading the artifacts:
 
-## Local preparation history
+1. Verify SHA-256 of the unsigned setup/portable artifacts; inspect SmartScreen
+   behavior and document it truthfully.
+2. Install silently and via the wizard; check Start Menu/Search, optional
+   desktop shortcut, opt-in PATH and Explorer context menu, config paths, and
+   that no default-terminal registry hack or unconsented PATH change occurs.
+3. Launch PowerShell 7 (if installed), Windows PowerShell, CMD, WSL, Git Bash
+   and user shells; verify shell integration, Unicode/IME input, clipboard
+   copy/paste confirmation and OSC 52 refusal, resize, tabs/splits/panes,
+   detach/reattach, daemon restart, persistence, upgrade preserving settings,
+   and uninstall cleanup.
+4. Exercise GPU rendering, fallback/device-loss behavior if possible, Remote
+   Desktop, high-DPI/multi-monitor and a VM if available.
+5. Record exact Windows build, hardware, installer size/SHA-256, screenshots or
+   logs and results here before publishing.
 
-An earlier host-only release build on this machine linked against host glibc
-2.44 (requiring `GLIBC_2.43`) and was used only for early packaging script
-debugging. The verified artifacts described above were rebuilt in the Debian 11
-rootfs and link no symbols newer than `GLIBC_2.30`.
+Until this completes, the repository preserves the v1.0.1 work on branch
+`release/v1.0.1` and does **not** create/publish a stable release or attach
+stale binaries.
 
-## What each verification level means
+## Package verification levels
 
 - **Compilation**: `cargo check` / `cargo build` succeeds; no runtime claim.
-- **Tests**: Rust unit/integration tests pass on the target runner (Linux
-  daemon lifecycle tests are Linux-only; Windows/macOS tests cover
-  platform-independent logic).
-- **Package construction**: archive structure, checksums and metadata
-  validated.
-- **Installation**: platform package manager or installer executes
-  install/remove (verified for `.deb` via `dpkg` in the Debian 11 rootfs;
-  Windows installer installation is defined in the release workflow but has
-  not run yet).
-- **Runtime startup**: packaged binary starts and prints `--help`/`--version`;
-  in CI the daemon/client core tests also run.
-- **Full verification**: interactive GUI, shell integration, SSH, containers,
-  notifications, clipboard, IME/DPI and GPU rendering exercised on real
-  desktops. This remains manual and must be recorded per release.
+- **Tests**: unit/integration logic passes on the runner; Windows/macOS CI
+  runners are CI coverage, not the clean Windows 11 gate.
+- **Package construction**: archive structure, metadata and checksums
+  validated by scripts/CI when executed.
+- **Installation/runtime**: installer lifecycle and GUI must be executed on a
+  real Windows machine; compilation alone is not proof.
+- **Full verification**: interactive GUI, shells, clipboard, IME/DPI, GPU/RDP
+  and persistence exercised on a clean desktop, recorded per release.
+
+## CI workflow status
+
+Workflows are updated to add a Windows package job in `.github/workflows/ci.yml`
+(build, dependency inspection, artifact validation, checksums, SBOM, smoke)
+and to use `scripts/smoke-windows.ps1` in `.github/workflows/release.yml`.
+They have **not executed on GitHub** for this branch at the time of writing;
+no CI run URL or pass claim is recorded. GitHub-hosted `windows-latest` is
+Windows Server, not Windows 11, and does not satisfy the clean Windows 11
+gate.

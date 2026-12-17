@@ -3,6 +3,85 @@
 All notable changes to 0xTerm are documented here. Versions follow
 `major.minor.patch` and release tags use `v<version>`.
 
+## [1.0.1] - 2026-12-17 (unreleased — clean Windows 11 validation pending)
+
+Windows 11 x86_64 native performance and reliability update. Linux and macOS
+functionality is preserved; Linux code paths were regression-tested locally
+and all non-Windows cross-targets still compile.
+
+### Added
+
+- Retained per-pane render cache (`RenderCache`): reuses styled-cell buffers
+  and emitted egui shapes for unchanged frames; separate view revision
+  invalidates scroll/selection/search without marking new PTY output.
+- Native Windows client integration (`src/windows.rs`): DWM dark title bar,
+  Windows 11 rounded corners, and AppUserModelID `toxxxaka.0xTerm` for
+  Start/taskbar grouping.
+- Windows kill-on-close Job Objects for ConPTY panes/tasks; no `taskkill.exe`
+  helper in the normal stop path. Process exit detection uses blocking
+  `wait()` instead of 30 ms polling.
+- `xterm --cwd PATH` CLI option and optional per-user Explorer folder context
+  menu installer task (`Open in 0xTerm`, unchecked by default, HKCU only).
+- Windows shell profiles for CMD and WSL, and Git Bash resolution from `PATH`
+  or standard Git for Windows directories (never auto-installed).
+- `scripts/verify-windows-artifacts.ps1` (dependency-free PE x64 parser and
+  static-CRT import rejection, version/ZIP checks, optional SHA-256/SBOM
+  checks) and shared `scripts/smoke-windows.ps1` for CI and release.
+- Windows CI packaging job with release build, dependency inspection,
+  artifact validation, checksums, SBOM and smoke tests.
+- Reproducible v1.0.1 benchmark report with v1.0.0 baseline worktree
+  measurements in `docs/performance.md`.
+
+### Changed
+
+- Workspace version, Cargo.lock, packaging, docs, SBOM/checksum workflow and
+  release notes synchronized to `1.0.1` / `v1.0.1`.
+- Windows artifact architecture label standardized to `x64`:
+  `0xTerm-v1.0.1-windows-x64-setup.exe` and
+  `0xTerm-v1.0.1-windows-x64-portable.zip`.
+- Windows release builds use `.cargo/config.toml` static MSVC CRT
+  (`+crt-static`), making the offline installer self-contained without the
+  VC++ Redistributable.
+- Daemon accept loop blocks in a dedicated accept thread; scheduler wakes
+  only at real task/schedule deadlines instead of polling every 20–50 ms.
+- Installer allows optional desktop, PATH and Explorer context-menu tasks;
+  none is enabled by default; no default-terminal registry changes.
+- Compatible Linux/macOS workflows retained; release publishing refuses to
+  overwrite published releases.
+
+### Fixed
+
+- Windows configuration/session writes and Windows runtime endpoint writes
+  no longer remove the destination before renaming; replacement is atomic and
+  temp files use unique names (a crash could previously lose settings).
+- Daemon idle loop no longer continuously wakes; active tasks/schedules still
+  report and repeat without overlap.
+- Windows-only Clippy findings in the hex token parser fixed while preserving
+  the token format.
+- Windows stop task termination status races resolved (explicit stop status
+  wins over the child's natural termination string).
+
+### Security
+
+- Continue to reject OSC 52 clipboard operations, sanitize paste with
+  confirmation rules, validate Linux peer UID and Windows 256-bit loopback
+  token, write private Unix files with `0600`/no-follow checks, and avoid
+  logging raw PTY bytes. Windows release packaging rejects dynamic CRT/VC++
+  imports.
+- No telemetry, ads, accounts, automatic updater, shell auto-installation or
+  automatic elevation were added.
+
+### Verification status
+
+- Local Linux v1.0.1 validation: formatting, Clippy (Linux + Windows target),
+  unit/integration tests, cross-target checks, and Linux baseline/candidate
+  benchmarks passed; see `docs/verification.md`.
+- **Not verified:** clean Windows 11 x64 installation/offline/GPU/RDP/manual
+  shell validation, Windows installer/portable build and smoke execution,
+  Windows/macOS runtime, Linux v1.0.1 package rebuild. The mandatory clean
+  Windows 11 gate is blocked by lack of a genuine Windows 11 environment.
+  Stable v1.0.1 is not published until that gate passes.
+
 ## [1.0.0] - 2026-12-17
 
 First cross-platform distribution release.

@@ -27,7 +27,7 @@ To sign Windows builds, the maintainer needs:
    repository.
 3. `signtool.exe` from the Windows SDK and a timestamp server URL.
 4. Signing steps applied in this order: sign `xterm.exe` and `xtermd.exe`,
-   then sign the generated installer `0xTerm-v<version>-windows-x86_64-setup.exe`,
+   then sign the generated installer `0xTerm-v<version>-windows-x64-setup.exe`,
    and timestamp every signature.
 5. Optionally configure Inno Setup's `SignTool` directive and the
    `SignTool`/`SignedUninstaller` settings only when a certificate is
