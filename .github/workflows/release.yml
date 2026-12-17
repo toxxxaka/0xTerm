@@ -1,0 +1,342 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate tag and version
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Check tag matches Cargo workspace version
+        id: version
+        run: |
+          version=$(scripts/check-version.sh "$GITHUB_REF_NAME")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing 0xTerm $version from $GITHUB_REF_NAME"
+
+  linux:
+    name: Linux ${{ matrix.arch }} (Debian 11 / glibc 2.31)
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    container: debian:bullseye
+    permissions:
+      contents: read
+    steps:
+      - name: Configure Debian snapshot and install container prerequisites
+        shell: sh
+        run: |
+          # Debian 11 is EOL; use the snapshot matching the image for a
+          # reproducible glibc 2.31 build environment.
+          cat > /etc/apt/sources.list <<'EOF'
+          deb http://snapshot.debian.org/archive/debian/20260824T000000Z bullseye main
+          deb http://snapshot.debian.org/archive/debian-security/20260824T000000Z bullseye-security main
+          deb http://snapshot.debian.org/archive/debian/20260824T000000Z bullseye-updates main
+          EOF
+          apt-get -o Acquire::Check-Valid-Until=false update
+          apt-get install --no-install-recommends -y \
+            bash ca-certificates curl git build-essential pkg-config \
+            rpm cpio zstd libarchive-tools desktop-file-utils python3 file
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          case "$(uname -m)" in
+            x86_64) arch=x86_64; sha=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55 ;;
+            aarch64) arch=aarch64; sha=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282 ;;
+            *) echo "unsupported architecture" >&2; exit 1 ;;
+          esac
+          curl -fsSL --retry 3 "https://static.rust-lang.org/rustup/archive/1.29.3/${arch}-unknown-linux-gnu/rustup-init" -o /tmp/rustup-init
+          echo "${sha}  /tmp/rustup-init" | sha256sum -c -
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --profile minimal --default-toolchain 1.100.1 --component rustfmt,clippy
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Build release binaries
+        shell: bash
+        run: cargo build --workspace --release --locked
+      - name: Build Linux packages
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          desktop-file-validate packaging/linux/0xterm.desktop
+          scripts/package-linux.sh \
+            --version "$VERSION" \
+            --arch "${{ matrix.arch }}" \
+            --bin-dir target/release \
+            --out-dir dist \
+            --formats deb,rpm,arch,appimage,tar
+      - name: Verify package contents and CLI execution
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          scripts/verify-linux-artifacts.sh \
+            --version "$VERSION" \
+            --arch "${{ matrix.arch }}" \
+            --dist dist \
+            --formats deb,rpm,arch,appimage,tar
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: Windows x86_64
+    needs: validate
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Build release binaries
+        run: cargo build --workspace --release --locked
+      - name: Build installer and portable ZIP
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: ./scripts/package-windows.ps1 -Version $env:VERSION -Arch x86_64 -BinDir target\release -OutDir dist
+      - name: Smoke test portable ZIP, installer lifecycle and daemon IPC
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Invoke-XtermCli {
+            param([string]$Exe, [string[]]$Arguments)
+            $out = Join-Path (Get-Location) "cli-out.txt"
+            $err = Join-Path (Get-Location) "cli-err.txt"
+            Remove-Item $out, $err -ErrorAction SilentlyContinue
+            $proc = Start-Process -FilePath $Exe -ArgumentList $Arguments -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            $stdout = if (Test-Path $out) { Get-Content $out -Raw } else { "" }
+            $stderr = if (Test-Path $err) { Get-Content $err -Raw } else { "" }
+            if ($null -eq $stdout) { $stdout = "" }
+            if ($null -eq $stderr) { $stderr = "" }
+            if ($proc.ExitCode -ne 0) { throw "$Exe $Arguments failed with exit $($proc.ExitCode): $stdout $stderr" }
+            return "$stdout$stderr"
+          }
+          $setup = Join-Path (Get-Location) "dist\0xTerm-v$env:VERSION-windows-x86_64-setup.exe"
+          if (!(Test-Path $setup)) { throw "Installer missing: $setup" }
+          $zip = Join-Path (Get-Location) "dist\0xTerm-v$env:VERSION-windows-x86_64-portable.zip"
+          if (!(Test-Path $zip)) { throw "Portable ZIP missing: $zip" }
+          $zipDir = Join-Path (Get-Location) "portable-check"
+          if (Test-Path $zipDir) { Remove-Item -Recurse -Force $zipDir }
+          Expand-Archive -Path $zip -DestinationPath $zipDir
+          $portableDir = Join-Path $zipDir "0xTerm-v$env:VERSION-windows-x86_64-portable"
+          foreach ($file in @("xterm.exe", "xtermd.exe", "LICENSE", "README.md")) {
+            if (!(Test-Path (Join-Path $portableDir $file))) { throw "Portable ZIP missing $file" }
+          }
+          $portableVersion = Invoke-XtermCli (Join-Path $portableDir "xterm.exe") @("--version")
+          if ($portableVersion -notmatch "0xTerm $([regex]::Escape($env:VERSION))") {
+            throw "Portable xterm --version failed: $portableVersion"
+          }
+          $sentinelDir = Join-Path $env:APPDATA "0xTerm"
+          New-Item -ItemType Directory -Force -Path $sentinelDir | Out-Null
+          $sentinel = Join-Path $sentinelDir "upgrade-sentinel.txt"
+          Set-Content -Path $sentinel -Value "preserve-me"
+          $pathBefore = Get-ItemPropertyValue -Path "HKCU:\Environment" -Name Path -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Silent install failed: $($p.ExitCode)" }
+          $app = Join-Path $env:LOCALAPPDATA "Programs\0xTerm"
+          $xterm = Join-Path $app "xterm.exe"
+          if (!(Test-Path $xterm)) { throw "Installed xterm.exe not found at $app" }
+          $versionOut = Invoke-XtermCli $xterm @("--version")
+          if ($versionOut -notmatch "0xTerm $([regex]::Escape($env:VERSION))") {
+            throw "Installed xterm --version failed: $versionOut"
+          }
+          $menu = Get-ChildItem (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs") -Recurse -Filter "0xTerm.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $menu) { throw "Start Menu shortcut was not created" }
+          $pathAfter = Get-ItemPropertyValue -Path "HKCU:\Environment" -Name Path -ErrorAction SilentlyContinue
+          if ($pathAfter -ne $pathBefore) { throw "Installer modified user PATH without consent" }
+          # Daemon IPC over loopback TCP with token authentication.
+          $runtime = Join-Path $env:LOCALAPPDATA "0xTerm\runtime"
+          $daemon = Start-Process -FilePath $xterm -ArgumentList "--daemon" -WindowStyle Hidden -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(15)
+            while (-not (Get-ChildItem $runtime -Filter "v1-*.endpoint" -ErrorAction SilentlyContinue)) {
+              if ($daemon.HasExited) { throw "Daemon exited early with exit $($daemon.ExitCode)" }
+              if ((Get-Date) -gt $deadline) { throw "Daemon endpoint was not created in $runtime" }
+              Start-Sleep -Milliseconds 100
+            }
+            Invoke-XtermCli $xterm @("--list") | Out-Null
+            Invoke-XtermCli $xterm @("--stop-daemon") | Out-Null
+            if (-not $daemon.WaitForExit(10000)) { throw "Daemon did not stop after --stop-daemon" }
+            if ($daemon.ExitCode -ne 0) { throw "Daemon exited with $($daemon.ExitCode)" }
+          } finally {
+            if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
+          }
+          # Upgrade in place must preserve user configuration.
+          $p2 = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=upgrade.log" -Wait -PassThru
+          if ($p2.ExitCode -ne 0) { throw "Silent upgrade failed: $($p2.ExitCode)" }
+          if (!(Test-Path $sentinel)) { throw "Upgrade removed user configuration" }
+          $uninstaller = Join-Path $app "unins000.exe"
+          if (!(Test-Path $uninstaller)) { throw "Uninstaller missing" }
+          $u = Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "Silent uninstall failed: $($u.ExitCode)" }
+          if (!(Test-Path $sentinel)) { throw "Uninstall removed user configuration" }
+          # Optional CLI integration is opt-in and removed on uninstall.
+          $p3 = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/TASKS=addtopath","/LOG=path-install.log" -Wait -PassThru
+          if ($p3.ExitCode -ne 0) { throw "Silent install with PATH task failed: $($p3.ExitCode)" }
+          $pathOptIn = Get-ItemPropertyValue -Path "HKCU:\Environment" -Name Path -ErrorAction SilentlyContinue
+          if ($pathOptIn -notlike "*$app*") { throw "Opt-in PATH task did not add application directory" }
+          $u2 = Start-Process -FilePath (Join-Path $app "unins000.exe") -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($u2.ExitCode -ne 0) { throw "Silent uninstall after PATH install failed: $($u2.ExitCode)" }
+          $pathClean = Get-ItemPropertyValue -Path "HKCU:\Environment" -Name Path -ErrorAction SilentlyContinue
+          if ($pathClean -like "*$app*") { throw "Uninstall left application directory in user PATH" }
+          Write-Host "Windows portable, installer and daemon checks passed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-x86_64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: macOS universal
+    needs: validate
+    runs-on: macos-14
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install pinned Rust toolchain and x86_64 target
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup target add --toolchain 1.100.1 x86_64-apple-darwin
+      - name: Build arm64 and x86_64 binaries
+        run: |
+          cargo build --workspace --release --locked --target aarch64-apple-darwin
+          cargo build --workspace --release --locked --target x86_64-apple-darwin
+      - name: Build app bundle and DMG
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          scripts/package-macos.sh \
+            --version "$VERSION" \
+            --arch-label universal \
+            --arm-bin-dir target/aarch64-apple-darwin/release \
+            --x86-bin-dir target/x86_64-apple-darwin/release \
+            --out-dir dist
+      - name: Verify DMG contents
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          dmg="dist/0xTerm-v${VERSION}-macos-universal.dmg"
+          mountpoint=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mountpoint" "$dmg"
+          trap 'hdiutil detach "$mountpoint" -quiet || true' EXIT
+          app="$mountpoint/0xTerm.app"
+          test -x "$app/Contents/MacOS/xterm"
+          test -x "$app/Contents/MacOS/xtermd"
+          lipo -archs "$app/Contents/MacOS/xterm" | grep -q arm64
+          lipo -archs "$app/Contents/MacOS/xterm" | grep -q x86_64
+          "$app/Contents/MacOS/xterm" --version | grep -q "0xTerm ${VERSION}"
+          "$app/Contents/MacOS/xtermd" --help | grep -q xtermd
+          codesign --verify --deep --strict "$app"
+          test -L "$mountpoint/Applications"
+          # Daemon IPC smoke test using an isolated runtime directory.
+          runtime=$(mktemp -d)
+          export XDG_RUNTIME_DIR="$runtime"
+          "$app/Contents/MacOS/xterm" --daemon > /tmp/0xterm-daemon.log 2>&1 &
+          daemon_pid=$!
+          cleanup_daemon() {
+            kill "$daemon_pid" 2>/dev/null || true
+          }
+          trap 'cleanup_daemon; hdiutil detach "$mountpoint" -quiet || true; rm -rf "$runtime"' EXIT
+          deadline=$((SECONDS + 15))
+          while ! find "$runtime" -name "*.sock" -print -quit | grep -q .; do
+            if ! kill -0 "$daemon_pid" 2>/dev/null; then
+              cat /tmp/0xterm-daemon.log
+              echo "macOS daemon exited before creating IPC socket" >&2
+              exit 1
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              cat /tmp/0xterm-daemon.log
+              echo "macOS daemon IPC socket was not created" >&2
+              exit 1
+            fi
+            sleep 0.1
+          done
+          "$app/Contents/MacOS/xterm" --list >/dev/null
+          "$app/Contents/MacOS/xterm" --stop-daemon
+          wait "$daemon_pid"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-universal
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-draft:
+    name: Checksums, SBOM, attestation and draft release
+    needs: [validate, linux, windows, macos]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate SBOM and SHA-256 checksums
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          python3 scripts/generate-sbom.py --root . --output "dist/0xTerm-v${VERSION}-sbom.cdx.json"
+          (cd dist && find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: dist/*
+      - name: Create or update draft GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sed -e "s/@VERSION@/${VERSION}/g" .github/release-notes.md > /tmp/release-notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            draft=$(gh release view "$TAG" --json isDraft -q .isDraft)
+            if [ "$draft" != "true" ]; then
+              echo "Release $TAG is already published; refusing to overwrite artifacts" >&2
+              exit 1
+            fi
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" --draft --verify-tag --title "0xTerm $TAG" --notes-file /tmp/release-notes.md
+            gh release upload "$TAG" dist/* --clobber
+          fi
+          echo "Draft release $TAG prepared. Review checksums, installers and verification notes before publishing."

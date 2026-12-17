@@ -1,0 +1,147 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    name: Version consistency
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Check workspace version
+        run: scripts/check-version.sh
+
+  lint:
+    name: Format and Clippy
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install pinned Rust components
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-14
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install pinned Rust toolchain and target
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup target add --toolchain 1.100.1 ${{ matrix.target }}
+      - name: Run workspace tests
+        run: cargo test --workspace --locked --target ${{ matrix.target }} -- --test-threads=1
+
+  cross-check:
+    name: Check ${{ matrix.target }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-pc-windows-msvc
+          - x86_64-apple-darwin
+          - aarch64-apple-darwin
+          - aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install pinned Rust toolchain and target
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup target add --toolchain 1.100.1 ${{ matrix.target }}
+      - name: Cargo check all targets
+        run: cargo check --workspace --all-targets --locked --target ${{ matrix.target }}
+
+  package-linux:
+    name: Linux packages (Debian 11 / glibc 2.31)
+    runs-on: ubuntu-22.04
+    container: debian:bullseye
+    steps:
+      - name: Configure Debian snapshot and install container prerequisites
+        shell: sh
+        run: |
+          # Debian 11 is EOL; use the snapshot matching the image for a
+          # reproducible glibc 2.31 build environment.
+          cat > /etc/apt/sources.list <<'EOF'
+          deb http://snapshot.debian.org/archive/debian/20260824T000000Z bullseye main
+          deb http://snapshot.debian.org/archive/debian-security/20260824T000000Z bullseye-security main
+          deb http://snapshot.debian.org/archive/debian/20260824T000000Z bullseye-updates main
+          EOF
+          apt-get -o Acquire::Check-Valid-Until=false update
+          apt-get install --no-install-recommends -y \
+            bash ca-certificates curl git build-essential pkg-config \
+            rpm cpio zstd libarchive-tools desktop-file-utils python3 file
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          case "$(uname -m)" in
+            x86_64) arch=x86_64; sha=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55 ;;
+            aarch64) arch=aarch64; sha=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282 ;;
+            *) echo "unsupported architecture" >&2; exit 1 ;;
+          esac
+          curl -fsSL --retry 3 "https://static.rust-lang.org/rustup/archive/1.29.3/${arch}-unknown-linux-gnu/rustup-init" -o /tmp/rustup-init
+          echo "${sha}  /tmp/rustup-init" | sha256sum -c -
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --profile minimal --default-toolchain 1.100.1 --component rustfmt --component clippy
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Validate version and desktop integration files
+        shell: bash
+        run: |
+          desktop-file-validate packaging/linux/0xterm.desktop
+          scripts/check-version.sh
+      - name: Build release binaries
+        shell: bash
+        run: cargo build --workspace --release --locked
+      - name: Build Linux packages
+        shell: bash
+        run: |
+          scripts/package-linux.sh \
+            --version "$(scripts/check-version.sh)" \
+            --arch amd64 \
+            --bin-dir target/release \
+            --out-dir dist \
+            --formats deb,rpm,arch,appimage,tar
+      - name: Verify package contents and CLI execution
+        shell: bash
+        run: |
+          scripts/verify-linux-artifacts.sh \
+            --version "$(scripts/check-version.sh)" \
+            --arch amd64 \
+            --dist dist \
+            --formats deb,rpm,arch,appimage,tar
+      - name: Generate SBOM and checksums
+        shell: bash
+        run: |
+          python3 scripts/generate-sbom.py --root . --output "dist/0xTerm-v$(scripts/check-version.sh)-sbom.cdx.json"
+          (cd dist && find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-package-smoke
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
