@@ -25,6 +25,7 @@ mod workspace;
 
 use anyhow::{ensure, Context, Result};
 use app::TerminalApp;
+use std::ffi::OsString;
 use xterm_core::{Endpoint, Request};
 
 fn main() {
@@ -167,7 +168,65 @@ fn run() -> Result<()> {
         viewport,
         ..Default::default()
     };
-    let result = eframe::run_native(
+    let mut options = options;
+    options.renderer = eframe::Renderer::Glow;
+    let result = launch_gui(options.clone(), args.clone(), project.clone());
+    let result = match result {
+        Ok(()) => Ok(()),
+        Err(error) if should_try_wgpu(&error) => {
+            let first = error.to_string();
+            xterm_core::platform::log_diagnostic(
+                "graphics.glow",
+                &format!("OpenGL startup failed: {first}; retrying with wgpu"),
+            );
+            let mut fallback = options;
+            fallback.renderer = eframe::Renderer::Wgpu;
+            if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) =
+                &mut fallback.wgpu_options.wgpu_setup
+            {
+                setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, surface| {
+                    adapters
+                        .iter()
+                        .filter(|adapter| {
+                            surface.is_none_or(|surface| adapter.is_surface_supported(surface))
+                        })
+                        .min_by_key(|adapter| {
+                            u8::from(matches!(
+                                adapter.get_info().device_type,
+                                eframe::wgpu::DeviceType::Cpu
+                            ))
+                        })
+                        .cloned()
+                        .ok_or_else(|| "no compatible wgpu adapter found".to_owned())
+                }));
+            }
+            launch_gui(fallback, args, project)
+        }
+        Err(error) => Err(error),
+    };
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let message = error.to_string();
+            xterm_core::platform::log_diagnostic("graphics.run_native", &message);
+            Err(anyhow::anyhow!(message))
+        }
+    }
+}
+
+fn should_try_wgpu(error: &eframe::Error) -> bool {
+    matches!(
+        error,
+        eframe::Error::OpenGL(_) | eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..)
+    )
+}
+
+fn launch_gui(
+    options: eframe::NativeOptions,
+    args: Vec<OsString>,
+    project: Option<std::path::PathBuf>,
+) -> std::result::Result<(), eframe::Error> {
+    eframe::run_native(
         "0xTerm",
         options,
         Box::new(
@@ -192,14 +251,5 @@ fn run() -> Result<()> {
                 }
             },
         ),
-    );
-    match result {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            let message =
-                xterm_core::platform::format_io_error(&std::io::Error::other(error.to_string()));
-            xterm_core::platform::log_diagnostic("graphics.run_native", &message);
-            Err(anyhow::anyhow!(message))
-        }
-    }
+    )
 }
