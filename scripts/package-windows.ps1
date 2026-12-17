@@ -28,6 +28,10 @@ New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 foreach ($file in @("xterm.exe", "xtermd.exe")) {
     Copy-Item (Join-Path $BinDir $file) (Join-Path $Stage $file)
 }
+# Primary Windows executable name: 0xTerm.exe (also resolves the `0xterm`
+# command case-insensitively when the install directory is on PATH). Keep
+# xterm.exe as a byte-identical legacy alias and xtermd.exe for the daemon.
+Copy-Item (Join-Path $Stage "xterm.exe") (Join-Path $Stage "0xTerm.exe")
 Copy-Item (Join-Path $Root "LICENSE") (Join-Path $Stage "LICENSE")
 Copy-Item (Join-Path $Root "README.md") (Join-Path $Stage "README.md")
 

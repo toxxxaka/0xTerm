@@ -5,7 +5,7 @@
 #define MyAppVersion "@VERSION@"
 #define MyAppPublisher "toxxxaka (AK)"
 #define MyAppURL "https://github.com/toxxxaka/0xTerm"
-#define MyAppExeName "xterm.exe"
+#define MyAppExeName "0xTerm.exe"
 
 [Setup]
 AppId={{8E6F2A8C-6C7A-4E6B-97F7-2B5C5C6D9F10}
@@ -54,6 +54,7 @@ Name: "addtopath"; Description: "Add 0xTerm to the current user's PATH (optional
 Name: "explorercontext"; Description: "Add ""Open in 0xTerm"" to the folder context menu (current user, optional)"; GroupDescription: "Explorer integration:"; Flags: unchecked
 
 [Files]
+Source: "@STAGE_DIR@\0xTerm.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "@STAGE_DIR@\xterm.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "@STAGE_DIR@\xtermd.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "@STAGE_DIR@\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
@@ -61,11 +62,11 @@ Source: "@STAGE_DIR@\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\0xTerm"; ValueType: string; ValueName: ""; ValueData: "Open in 0xTerm"; Flags: uninsdeletekey; Tasks: explorercontext
-Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\0xTerm"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\xterm.exe,0"; Tasks: explorercontext
-Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\0xTerm\command"; ValueType: string; ValueName: ""; ValueData: """{app}\xterm.exe"" --cwd ""%V"""; Tasks: explorercontext
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\0xTerm"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\0xTerm.exe,0"; Tasks: explorercontext
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\0xTerm\command"; ValueType: string; ValueName: ""; ValueData: """{app}\0xTerm.exe"" --cwd ""%V"""; Tasks: explorercontext
 Root: HKCU; Subkey: "Software\Classes\Directory\shell\0xTerm"; ValueType: string; ValueName: ""; ValueData: "Open in 0xTerm"; Flags: uninsdeletekey; Tasks: explorercontext
-Root: HKCU; Subkey: "Software\Classes\Directory\shell\0xTerm"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\xterm.exe,0"; Tasks: explorercontext
-Root: HKCU; Subkey: "Software\Classes\Directory\shell\0xTerm\command"; ValueType: string; ValueName: ""; ValueData: """{app}\xterm.exe"" --cwd ""%1"""; Tasks: explorercontext
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\0xTerm"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\0xTerm.exe,0"; Tasks: explorercontext
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\0xTerm\command"; ValueType: string; ValueName: ""; ValueData: """{app}\0xTerm.exe"" --cwd ""%1"""; Tasks: explorercontext
 
 [Icons]
 Name: "{group}\0xTerm"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Comment: "0xTerm Terminal Emulator"

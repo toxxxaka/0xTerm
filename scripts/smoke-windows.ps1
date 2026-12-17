@@ -25,12 +25,16 @@ $zipDir = Join-Path (Get-Location) "portable-check"
 if (Test-Path $zipDir) { Remove-Item -Recurse -Force $zipDir }
 Expand-Archive -Path $zip -DestinationPath $zipDir
 $portableDir = Join-Path $zipDir "0xTerm-v$Version-windows-x64-portable"
-foreach ($file in @("xterm.exe", "xtermd.exe", "LICENSE", "README.md")) {
+foreach ($file in @("0xTerm.exe", "xterm.exe", "xtermd.exe", "LICENSE", "README.md")) {
   if (!(Test-Path (Join-Path $portableDir $file))) { throw "Portable ZIP missing $file" }
 }
-$portableVersion = Invoke-XtermCli (Join-Path $portableDir "xterm.exe") @("--version")
+$portableVersion = Invoke-XtermCli (Join-Path $portableDir "0xTerm.exe") @("--version")
 if ($portableVersion -notmatch "0xTerm $([regex]::Escape($Version))") {
-  throw "Portable xterm --version failed: $portableVersion"
+  throw "Portable 0xTerm.exe --version failed: $portableVersion"
+}
+$portableLegacy = Invoke-XtermCli (Join-Path $portableDir "xterm.exe") @("--version")
+if ($portableLegacy -notmatch "0xTerm $([regex]::Escape($Version))") {
+  throw "Portable legacy xterm.exe --version failed: $portableLegacy"
 }
 $sentinelDir = Join-Path $env:APPDATA "0xTerm"
 New-Item -ItemType Directory -Force -Path $sentinelDir | Out-Null
@@ -40,11 +44,17 @@ $pathBefore = Get-ItemPropertyValue -Path "HKCU:\Environment" -Name Path -ErrorA
 $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=install.log" -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw "Silent install failed: $($p.ExitCode)" }
 $app = Join-Path $env:LOCALAPPDATA "Programs\0xTerm"
-$xterm = Join-Path $app "xterm.exe"
-if (!(Test-Path $xterm)) { throw "Installed xterm.exe not found at $app" }
+$xterm = Join-Path $app "0xTerm.exe"
+$legacy = Join-Path $app "xterm.exe"
+if (!(Test-Path $xterm)) { throw "Installed 0xTerm.exe not found at $app" }
+if (!(Test-Path $legacy)) { throw "Installed legacy xterm.exe not found at $app" }
 $versionOut = Invoke-XtermCli $xterm @("--version")
 if ($versionOut -notmatch "0xTerm $([regex]::Escape($Version))") {
-  throw "Installed xterm --version failed: $versionOut"
+  throw "Installed 0xTerm.exe --version failed: $versionOut"
+}
+$legacyOut = Invoke-XtermCli $legacy @("--version")
+if ($legacyOut -notmatch "0xTerm $([regex]::Escape($Version))") {
+  throw "Installed legacy xterm.exe --version failed: $legacyOut"
 }
 $menu = Get-ChildItem (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs") -Recurse -Filter "0xTerm.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $menu) { throw "Start Menu shortcut was not created" }
@@ -67,6 +77,9 @@ try {
 } finally {
   if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
 }
+# Real GUI startup regression check: window creation and an interactive shell pane.
+& (Join-Path $PSScriptRoot "smoke-windows-gui.ps1") -Exe $xterm -Version $Version
+if (-not $?) { throw "GUI startup smoke failed" }
 # Upgrade in place must preserve user configuration.
 $p2 = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=upgrade.log" -Wait -PassThru
 if ($p2.ExitCode -ne 0) { throw "Silent upgrade failed: $($p2.ExitCode)" }

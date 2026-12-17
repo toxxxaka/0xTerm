@@ -1,7 +1,15 @@
 //! Operating-system integration points shared by the client and daemon.
 use anyhow::{Context, Result};
 use portable_pty::CommandBuilder;
-use std::{env, ffi::OsString, path::PathBuf};
+use std::{
+    env,
+    ffi::OsString,
+    fs::OpenOptions,
+    io::Write,
+    path::PathBuf,
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 /// Per-user configuration directory used for settings, sessions, SSH profiles
 /// and audit data. Existing Linux installations keep the historical
@@ -142,5 +150,168 @@ pub fn attach_parent_console() {
         unsafe {
             AttachConsole(ATTACH_PARENT_PROCESS);
         }
+    }
+}
+
+/// Per-user directory for diagnostics and startup logs. Windows keeps logs
+/// under LocalAppData (not roaming profiles) so a launch failure can always be
+/// inspected even when AppData roaming is synchronized or restricted.
+pub fn log_root() -> Result<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let base = env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| {
+                env::var_os("TEMP")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+            })
+            .context("LOCALAPPDATA is not set")?;
+        Ok(base.join("0xTerm").join("logs"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(config_root()?.join("logs"))
+    }
+}
+
+/// Append a diagnostic event to the per-user startup log. Never pass tokens,
+/// credentials, environment dumps or terminal contents to this function.
+pub fn log_diagnostic(event: &str, detail: &str) {
+    static LOG_LOCK: Mutex<()> = Mutex::new(());
+    let Ok(root) = log_root() else { return };
+    let Ok(_guard) = LOG_LOCK.lock() else { return };
+    let _ = std::fs::create_dir_all(&root);
+    let path = root.join("startup.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 512 * 1024) {
+        let previous = root.join("startup.previous.log");
+        let _ = std::fs::remove_file(&previous);
+        let _ = std::fs::rename(&path, &previous);
+    }
+    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) else {
+        return;
+    };
+    let clean = |s: &str| {
+        s.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(4096)
+            .collect::<String>()
+    };
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let _ = writeln!(
+        file,
+        "time={seconds} pid={} version={} event={} detail={}",
+        std::process::id(),
+        env!("CARGO_PKG_VERSION"),
+        clean(event),
+        clean(detail)
+    );
+}
+
+/// Format a Windows OS error with a stable English message and raw error code
+/// so redirected PowerShell output cannot garble localized (for example
+/// Russian CP866/CP1251) system text. Non-Windows platforms keep their normal
+/// English std::io formatting.
+pub fn format_io_error(error: &std::io::Error) -> String {
+    #[cfg(target_os = "windows")]
+    if let Some(code) = error.raw_os_error() {
+        return format!("{} (os error {code})", windows_error_message(code as u32));
+    }
+    error.to_string()
+}
+
+/// Flatten an anyhow error chain into one line, translating raw Windows OS
+/// errors through [`format_io_error`] and preserving all context layers.
+pub fn format_error(error: &anyhow::Error) -> String {
+    let mut out = String::new();
+    for cause in error.chain() {
+        let text = if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            format_io_error(io)
+        } else {
+            cause.to_string()
+        };
+        if !out.is_empty() {
+            out.push_str(": ");
+        }
+        out.push_str(&text);
+    }
+    out
+}
+
+#[cfg(target_os = "windows")]
+fn windows_error_message(code: u32) -> String {
+    const FORMAT_MESSAGE_FROM_SYSTEM: u32 = 0x0000_1000;
+    const FORMAT_MESSAGE_IGNORE_INSERTS: u32 = 0x0000_0200;
+    const LANG_ENGLISH_US: u32 = 0x0409;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn FormatMessageW(
+            flags: u32,
+            source: *const core::ffi::c_void,
+            message_id: u32,
+            language_id: u32,
+            buffer: *mut u16,
+            size: u32,
+            arguments: *const *const core::ffi::c_void,
+        ) -> u32;
+    }
+
+    let mut buffer = [0u16; 512];
+    let len = unsafe {
+        FormatMessageW(
+            FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+            std::ptr::null(),
+            code,
+            LANG_ENGLISH_US,
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+            std::ptr::null(),
+        )
+    };
+    if len > 0 {
+        let text = String::from_utf16_lossy(&buffer[..len as usize]);
+        let text = text.trim();
+        if !text.is_empty() {
+            return text.to_string();
+        }
+    }
+    let fallback = match code {
+        2 => "The system cannot find the file specified.",
+        3 => "The system cannot find the path specified.",
+        5 => "Access is denied.",
+        6 => "The handle is invalid.",
+        32 => "The process cannot access the file because it is being used by another process.",
+        33 => "The process cannot access the file because another process has locked a portion of the file.",
+        87 => "The parameter is incorrect.",
+        112 => "There is not enough space on the disk.",
+        123 => "The filename, directory name, or volume label syntax is incorrect.",
+        145 => "The directory is not empty.",
+        183 => "Cannot create a file when that file already exists.",
+        225 => "The extended attribute is inconsistent.",
+        267 => "The directory name is invalid.",
+        _ => "Windows system error.",
+    };
+    fallback.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn os_error_text_is_stable_ascii_with_code() {
+        let err = std::io::Error::from_raw_os_error(5);
+        let text = format_io_error(&err);
+        assert!(
+            text.is_ascii(),
+            "OS error text must not depend on console encoding: {text}"
+        );
+        assert!(text.contains("(os error 5)"), "{text}");
+        #[cfg(target_os = "windows")]
+        assert!(text.contains("Access is denied"), "{text}");
     }
 }

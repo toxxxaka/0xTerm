@@ -1,4 +1,4 @@
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use xterm_core::transport::Stream;
 use xterm_core::{exchange, Endpoint, Info, Reply, Request};
 
@@ -51,6 +51,7 @@ pub fn ensure_running(endpoint: &Endpoint, require_live: bool) -> Result<()> {
         if require_live {
             bail!("Нет работающего демона xTerm: {e}");
         }
+        xterm_core::platform::log_diagnostic("ipc", "daemon not running; starting detached daemon");
         use std::process::{Command, Stdio};
         let exe = std::env::current_exe()?;
         let mut cmd = Command::new(exe);
@@ -80,12 +81,13 @@ pub fn ensure_running(endpoint: &Endpoint, require_live: bool) -> Result<()> {
             // console and keeps running after the GUI window closes.
             cmd.creation_flags(0x0000_0008 | 0x0000_0200);
         }
-        let mut child = cmd.spawn()?;
+        let mut child = cmd.spawn().context("spawn xterm daemon process")?;
         for _ in 0..150 {
             if endpoint.connect().is_ok() {
                 std::thread::spawn(move || {
                     let _ = child.wait();
                 });
+                xterm_core::platform::log_diagnostic("ipc", "daemon endpoint ready");
                 return Ok(());
             }
             if let Some(status) = child.try_wait()? {

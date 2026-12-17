@@ -11,7 +11,7 @@ use crate::{
     profile::{Engine, Profile},
     session::{self, Preferences},
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use egui::{Color32, FontId, Key, RichText, Sense, TextStyle, Theme, Ui};
 use std::ffi::OsString;
 use Action::*;
@@ -199,12 +199,13 @@ pub struct TerminalApp {
 impl TerminalApp {
     pub fn new(cc: &eframe::CreationContext<'_>, args: Vec<OsString>) -> Result<Self> {
         let ctx = &cc.egui_ctx;
+        xterm_core::platform::log_diagnostic("app", "creating terminal workspace");
         #[cfg(target_os = "windows")]
         crate::windows::apply_to_creation_context(cc);
         configure_style(ctx);
         let result = crate::prompt::load();
         let prompt = result.as_ref().cloned().unwrap_or_default();
-        let (infos, live) = crate::ipc::list()?;
+        let (infos, live) = crate::ipc::list().context("query daemon state")?;
         let mut args = args;
         let tasks_only = infos.is_empty() && args.is_empty() && crate::ipc::has_jobs();
         let state = if infos.is_empty() && args.is_empty() && !tasks_only {
@@ -225,7 +226,18 @@ impl TerminalApp {
         let pane = if !infos.is_empty() || matches!(state, Ok(Some(_))) {
             None
         } else {
-            Some(Pane::new(ctx, 1, std::mem::take(&mut args), &prompt)?)
+            let origin = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            match Pane::new(ctx, 1, std::mem::take(&mut args), &prompt) {
+                Ok(pane) => Some(pane),
+                Err(error) => {
+                    // A recoverable shell/process/IPC failure must still open
+                    // the GUI with an offline pane and full diagnostic detail.
+                    let message = xterm_core::platform::format_error(&error);
+                    xterm_core::platform::log_diagnostic("pane.initial", &message);
+                    extras.notice = format!("Не удалось открыть оболочку: {message}");
+                    Some(Pane::offline(ctx, 1, Profile::Default, origin, message))
+                }
+            }
         };
         let mut app = Self {
             extras,
@@ -241,7 +253,8 @@ impl TerminalApp {
             app.reconnect(ctx, infos, &live)?;
             if !args.is_empty() {
                 app.serial += 1;
-                let pane = Pane::new(ctx, app.serial, args, &app.prompt)?;
+                let pane = Pane::new(ctx, app.serial, args, &app.prompt)
+                    .context("spawn pane for launch arguments")?;
                 app.current = app.tabs.len();
                 app.tabs.push(Tab::new(pane));
             }
@@ -251,8 +264,17 @@ impl TerminalApp {
                 if let Err(e) = app.restore(ctx, saved) {
                     app.extras.notice =
                         format!("Сессия не открыта: {e:#}. Новая локальная вкладка.");
-                    app.tabs
-                        .push(Tab::new(Pane::new(ctx, 1, vec![], &app.prompt)?));
+                    let origin =
+                        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+                    let pane = match Pane::new(ctx, 1, vec![], &app.prompt) {
+                        Ok(pane) => pane,
+                        Err(error) => {
+                            let message = xterm_core::platform::format_error(&error);
+                            xterm_core::platform::log_diagnostic("pane.fallback", &message);
+                            Pane::offline(ctx, 1, Profile::Default, origin, message)
+                        }
+                    };
+                    app.tabs.push(Tab::new(pane));
                 }
             }
             Err(e) => app.extras.notice = format!("Сессия не прочитана: {e:#}"),
@@ -262,7 +284,12 @@ impl TerminalApp {
             app.execute(Tasks, ctx)?;
         }
         app.extras.alerts = Some(management::alerts(ctx.clone()));
-        app.publish()?;
+        if let Err(error) = app.publish() {
+            let message = xterm_core::platform::format_error(&error);
+            xterm_core::platform::log_diagnostic("layout.publish", &message);
+            app.extras.notice = format!("Не удалось сохранить раскладку: {message}");
+        }
+        xterm_core::platform::log_diagnostic("app", "workspace ready");
         Ok(app)
     }
     fn tab(&mut self) -> &mut Tab {

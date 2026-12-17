@@ -27,7 +27,20 @@ use anyhow::{ensure, Context, Result};
 use app::TerminalApp;
 use xterm_core::{Endpoint, Request};
 
-fn main() -> Result<()> {
+fn main() {
+    xterm_core::platform::log_diagnostic("client", "process start");
+    if let Err(error) = run() {
+        let message = xterm_core::platform::format_error(&error);
+        xterm_core::platform::log_diagnostic("fatal", &message);
+        // Print a stable UTF-8/ASCII-safe diagnostic instead of relying on
+        // localized Rust std Windows messages, which PowerShell can mis-decode
+        // when its console code page is not UTF-8.
+        eprintln!("Error: {message}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let option = args.first().and_then(|s| s.to_str()).map(str::to_owned);
     let option = option.as_deref();
@@ -131,7 +144,7 @@ fn main() -> Result<()> {
     }
     #[cfg(target_os = "windows")]
     windows::set_app_user_model_id();
-    let _lease = ipc::start(&endpoint, attach)?;
+    let _lease = ipc::start(&endpoint, attach).context("start or attach to daemon")?;
     if attach {
         ensure!(
             !ipc::list()?.0.is_empty() || ipc::has_jobs(),
@@ -154,16 +167,39 @@ fn main() -> Result<()> {
         viewport,
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "0xTerm",
         options,
-        Box::new(|cc| {
-            let mut app = TerminalApp::new(cc, args)?;
-            if let Some(path) = project {
-                app.open_manifest(&cc.egui_ctx, &path)?;
-            }
-            Ok(Box::new(app))
-        }),
-    )
-    .map_err(|e| anyhow::anyhow!("{e}"))
+        Box::new(
+            move |cc| -> std::result::Result<
+                Box<dyn eframe::App>,
+                Box<dyn std::error::Error + Send + Sync>,
+            > {
+                let create = (|| -> Result<Box<dyn eframe::App>> {
+                    let mut app = TerminalApp::new(cc, args)?;
+                    if let Some(path) = project {
+                        app.open_manifest(&cc.egui_ctx, &path)?;
+                    }
+                    Ok(Box::new(app) as Box<dyn eframe::App>)
+                })();
+                match create {
+                    Ok(app) => Ok(app),
+                    Err(error) => {
+                        let message = xterm_core::platform::format_error(&error);
+                        xterm_core::platform::log_diagnostic("app_creation", &message);
+                        Err(Box::new(std::io::Error::other(message)))
+                    }
+                }
+            },
+        ),
+    );
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let message =
+                xterm_core::platform::format_io_error(&std::io::Error::other(error.to_string()));
+            xterm_core::platform::log_diagnostic("graphics.run_native", &message);
+            Err(anyhow::anyhow!(message))
+        }
+    }
 }

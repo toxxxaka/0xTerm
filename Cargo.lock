@@ -3491,7 +3491,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xterm"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -3510,7 +3510,7 @@ dependencies = [
 
 [[package]]
 name = "xterm-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -3525,7 +3525,7 @@ dependencies = [
 
 [[package]]
 name = "xterm-daemon"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "alacritty_terminal",
  "anyhow",

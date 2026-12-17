@@ -248,16 +248,34 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           sed -e "s/@VERSION@/${VERSION}/g" .github/release-notes.md > /tmp/release-notes.md
-          title="0xTerm v${VERSION} — Windows 11 Native Performance Update"
+          title=$(head -n 1 /tmp/release-notes.md | sed -e 's/^# //' -e "s/@VERSION@/${VERSION}/g")
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; refusing to overwrite its assets" >&2
             exit 1
           fi
-          gh release create "$TAG" --verify-tag --title "$title" --notes-file /tmp/release-notes.md --latest dist/*
+          # v1.0.2 is a critical startup hotfix published as a downloadable
+          # pre-release (not stable/Latest) until physical Windows 11
+          # validation is confirmed by the user.
+          gh release create "$TAG" --verify-tag --title "$title" --notes-file /tmp/release-notes.md --prerelease dist/*
           release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq .id)
           gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
-            -F draft=false -F prerelease=false -F make_latest=true >/dev/null
+            -F draft=false -F prerelease=true -F make_latest=false >/dev/null
           gh release view "$TAG" --json url,tagName,name,isDraft,isPrerelease,assets
+      - name: Add prominent known-issue warning to v1.0.1 release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.0.1 >/dev/null 2>&1; then
+            body=$(gh release view v1.0.1 --json body -q .body)
+            if [[ "$body" != *"Known critical startup issue"* ]]; then
+              warning='> **Known critical startup issue in v1.0.1:** On physical Windows 11, `xterm.exe` exits with `Error: app creation error: Access is denied. (os error 5)`. The audit-lock file was opened append-only on Windows and `LockFileEx` rejected it during the first shell spawn. Fixed in v1.0.2 (`0xTerm-v1.0.2-windows-x64-setup.exe`). Do not use v1.0.1 on Windows.'
+              new_body=$(printf '%s\n\n%s\n' "$warning" "$body")
+              gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/tags/v1.0.1" -f body="$new_body" >/dev/null
+              echo "Added known-issue warning to v1.0.1 release notes."
+            else
+              echo "v1.0.1 already contains the known-issue warning."
+            fi
+          fi
       - name: Verify published installer download and checksum
         env:
           GH_TOKEN: ${{ github.token }}

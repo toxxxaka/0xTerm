@@ -30,8 +30,8 @@ fn main() {
             .set("FileDescription", "0xTerm Terminal Emulator")
             .set("CompanyName", "toxxxaka (AK)")
             .set("LegalCopyright", "Copyright (c) toxxxaka (AK)")
-            .set("OriginalFilename", "xterm.exe")
-            .set("InternalName", "xterm")
+            .set("OriginalFilename", "0xTerm.exe")
+            .set("InternalName", "0xTerm")
             .set("FileVersion", &numeric)
             .set("ProductVersion", &numeric);
         res.compile().expect("compile Windows resources");

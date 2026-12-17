@@ -1,151 +1,126 @@
-# 0xTerm v@VERSION@ — Windows 11 Native Performance Update
+# 0xTerm v@VERSION@ — Critical Windows Startup Hotfix
 
-0xTerm v@VERSION@ is a Windows 11 x86_64 focused update: native Windows
-process/window integration, a retained render cache, atomic configuration
-writes, and a self-contained offline installer. Linux and macOS builds remain
-configured separately in CI; this release attaches validated Windows x64
-artifacts plus integrity metadata.
+**v1.0.2 fixes the Windows startup failure in v1.0.1.** On physical Windows 11,
+v1.0.1 installed successfully but exited on launch with:
 
-> **Physical Windows 11 desktop validation is pending.** The user will
-> personally install and test this build on a physical Windows 11 computer.
-> Automated gates that did pass on GitHub `windows-latest` (Windows Server,
-> **not** clean Windows 11) are listed below. No physical Windows 11 desktop
-> result is claimed; please report any issue at
-> <https://github.com/toxxxaka/0xTerm/issues>. Windows artifacts are
-> **unsigned**; SmartScreen may warn about an unknown publisher. Verify the
-> SHA-256 checksum before running.
+```text
+Error: app creation error: Access is denied. (os error 5)
+```
+
+> **Physical Windows 11 desktop validation is pending.** This hotfix is
+> published as a downloadable **pre-release** (not marked stable or Latest)
+> until you confirm it launches on your physical Windows 11 computer. The
+> root cause is confirmed and directly reproduced by an automated Windows CI
+> test that launches the installed GUI, verifies Win32 window creation, and
+> confirms a live interactive shell pane remains running. Hosted
+> `windows-latest` is Windows Server, not physical Windows 11, so physical
+> desktop confirmation is still disclosed as pending. Windows artifacts are
+> **unsigned**; SmartScreen may warn about an unknown publisher. Verify
+> SHA-256 before running and report issues at
+> <https://github.com/toxxxaka/0xTerm/issues>.
+
+> **v1.0.1 known issue:** Do not use v1.0.1 on Windows. Its release notes now
+> carry a prominent warning with this same startup error.
 
 ## Download (Windows x64)
 
 | File | Purpose |
 | --- | --- |
-| [`0xTerm-v@VERSION@-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-windows-x64-setup.exe) | **Recommended.** Self-contained offline per-user installer (no administrator rights required) |
-| [`0xTerm-v@VERSION@-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-windows-x64-portable.zip) | Portable folder; unpack and run `xterm.exe` |
+| [`0xTerm-v@VERSION@-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-windows-x64-setup.exe) | **Recommended.** Self-contained offline per-user installer; upgrades v1.0.1 in place and preserves `%APPDATA%\0xTerm` settings |
+| [`0xTerm-v@VERSION@-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-windows-x64-portable.zip) | Portable folder; unpack and run `0xTerm.exe` |
 | [`SHA256SUMS.txt`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/SHA256SUMS.txt) | SHA-256 checksums for all attached files |
-| [`0xTerm-v@VERSION@-sbom.cdx.json`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-sbom.cdx.json) | CycloneDX 1.5 software bill of materials |
-| [`0xTerm-v@VERSION@-benchmark-report.md`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-benchmark-report.md) | Measured v1.0.0 vs v1.0.1 benchmark report (Linux host only) |
+| [`0xTerm-v@VERSION@-sbom.cdx.json`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-sbom.cdx.json) | CycloneDX 1.5 SBOM (generated successfully) |
+| [`0xTerm-v@VERSION@-benchmark-report.md`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-benchmark-report.md) | Benchmark report (Linux host only; no Windows performance claim) |
 
-## Installation on Windows 11 (x64)
+## Exact root cause
 
-1. Download `0xTerm-v@VERSION@-windows-x64-setup.exe` and `SHA256SUMS.txt`.
-   In PowerShell compare the installer hash with the published checksum:
+During `TerminalApp::new`, creating the initial shell pane calls
+`Request::Spawn`. The daemon's `security::Engine::check` records the spawn in
+`%APPDATA%\0xTerm\audit.jsonl` and acquires `audit.lock` with
+`std::fs::File::lock()` (`LockFileEx` on Windows). On Windows, the lock file
+was opened with `.append(true)` only (`FILE_APPEND_DATA`). `LockFileEx`
+rejects that handle with `ERROR_ACCESS_DENIED` (5), which propagated as:
+
+`app creation error: Access is denied. (os error 5)`.
+
+The new regression test `audit_record_creates_locked_log_in_user_directory`
+in `crates/core/src/security.rs` exercises the exact audit-lock path on
+Windows. A separate GUI startup regression test launches the installed
+`0xTerm.exe`, waits for a real Win32 window, confirms the process remains
+running, and checks via the authenticated daemon IPC that an interactive shell
+pane is alive.
+
+## Fixes in @VERSION@
+
+- **Audit lock fix (`crates/core/src/security.rs`):** Windows opens
+  `audit.lock` read+write for `LockFileEx`; the audit log itself is opened
+  read+append. The lock remains exclusive and audit/log paths and ACLs are
+  unchanged.
+- **Startup diagnostics:** `%LOCALAPPDATA%\0xTerm\logs\startup.log` records
+  stage, subsystem, Windows API operation, raw OS error code and formatted
+  error without logging tokens, credentials, environment dumps or terminal
+  contents. Log rotates at 512 KiB.
+- **Stable error encoding:** Windows OS errors are formatted with
+  `FormatMessageW` in US English plus `(os error N)`, preventing garbled
+  localized Russian/CP866/CP1251 output in redirected PowerShell console
+  encodings.
+- **Graceful fallback:** if shell/process/IPC initialization fails
+  recoverably, the GUI still opens with an offline pane and diagnostic notice;
+  layout publish failure no longer aborts startup. Windows Job Object creation
+  / assignment failures are logged and fall back to direct termination.
+- **Executable naming:** installs the primary `0xTerm.exe` (which satisfies
+  the `0xterm` command name case-insensitively on PATH) plus byte-identical
+  legacy `xterm.exe` and daemon `xtermd.exe`. Start Menu and Explorer context
+  entries use `0xTerm.exe`; `xterm.exe` remains fully compatible.
+- **Upgrade/uninstall:** same Inno Setup AppId/per-user install directory;
+  upgrading v1.0.1 preserves `%APPDATA%\0xTerm` settings. No manual runtime
+  dependencies; static MSVC CRT; installer remains self-contained/offline.
+- All v1.0.1 performance, security and Linux compatibility changes are
+  preserved.
+
+## Installation (Windows 11 x64)
+
+1. Download the setup `.exe` and `SHA256SUMS.txt`; compare hashes in PowerShell:
    ```powershell
    Get-FileHash -Algorithm SHA256 .\0xTerm-v@VERSION@-windows-x64-setup.exe
    Get-Content .\SHA256SUMS.txt
    ```
-2. Run `0xTerm-v@VERSION@-windows-x64-setup.exe` and follow the wizard. The
-   default install is per-user in `%LOCALAPPDATA%\Programs\0xTerm` and does
-   **not** require administrator rights.
-3. **No manual prerequisites:** the installer embeds `xterm.exe` and
-   `xtermd.exe` linked with the static MSVC C runtime. Rust, Cargo, Git,
-   Visual Studio/SDK, CMake, Python, Node.js, .NET, WebView2, the VC++
-   Redistributable and network access during installation are not required.
-4. Launch **0xTerm** from the Start Menu or Windows Search. Optional installer
-   tasks are unchecked by default: desktop shortcut, adding 0xTerm to the
-   current user's PATH, and Explorer "Open in 0xTerm" folder context menu
-   (`HKCU` only). 0xTerm does not change default-terminal registry settings,
-   does not auto-install shells and never auto-elevates.
-5. Default shell order is PowerShell 7 (`pwsh.exe`) if already installed, else
-   Windows PowerShell, else CMD. CMD, WSL and Git Bash profiles use existing
-   executables; shells are never downloaded or installed by 0xTerm.
-6. To upgrade later, run `xterm --stop-daemon` or close sessions first (Windows
-   locks running executables). Settings in `%APPDATA%\0xTerm` survive upgrade
-   and uninstall.
-7. Uninstall from Settings → Apps or:
-   ```powershell
-   "$env:LOCALAPPDATA\Programs\0xTerm\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
-   ```
+2. Run `0xTerm-v@VERSION@-windows-x64-setup.exe`. It upgrades an existing
+   per-user v1.0.1 install in `%LOCALAPPDATA%\Programs\0xTerm` without
+   administrator rights and preserves `%APPDATA%\0xTerm` settings.
+3. Launch **0xTerm** from Start Menu/Windows Search or run
+   `"%LOCALAPPDATA%\Programs\0xTerm\0xTerm.exe"`. The `0xterm` command works
+   when the optional PATH task is installed; legacy `xterm.exe` also works.
+4. Optional tasks remain unchecked by default: desktop shortcut, PATH and
+   Explorer "Open in 0xTerm" context menu. No default-terminal registry hacks,
+   shell auto-install or auto-elevation.
 
-Portable ZIP: unpack `0xTerm-v@VERSION@-windows-x64-portable.zip` and run
-`xterm.exe` from the unpacked `0xTerm-v@VERSION@-windows-x64-portable` folder.
-It uses `%APPDATA%\0xTerm` for configuration and does not modify PATH or
-create shortcuts.
+## Verification status
 
-## Verified compatibility and status
+- **Passed automated Windows checks (GitHub `windows-latest`, Windows Server):**
+  static-CRT release build; PE x64/version/import inspection rejecting dynamic
+  VC++/UCRT imports; installer/portable build; installer lifecycle, upgrade
+  preserving config, uninstall, PATH/context-menu opt-in; daemon IPC; and the
+  new real GUI startup smoke test (installed `0xTerm.exe` launched, Win32
+  window created, process remained running, interactive shell pane running).
+  Exact CI run URL is recorded in `docs/verification.md` in the tagged commit.
+- **Pending physical Windows 11 desktop validation (user):** wizard/SmartScreen,
+  real desktop launch/visual rendering, PowerShell 7 / Windows PowerShell /
+  CMD / WSL / Git Bash / user shells, Unicode/IME, clipboard, resize/DPI,
+  tabs/panes, detach/reattach/restart, persistence, upgrade/uninstall, and
+  GPU/Remote Desktop/VM behavior. Because this is pending, v1.0.2 is a
+  pre-release and is **not** marked Latest/stable.
+- **Linux x86_64:** local formatting, Clippy, tests and benchmarks; CI Linux
+  package build/verification preserved. **macOS:** test matrix cancelled and
+  non-blocking; not verified, no macOS artifact attached.
 
-- **Windows x64 packaging/CI (passed on hosted `windows-latest`, Windows
-  Server):** release build with static CRT, `package-windows.ps1`, PE x64 /
-  version / import inspection (rejects dynamic VC++/UCRT imports), portable
-  ZIP verification, `smoke-windows.ps1`:
-  portable `--version`, silent per-user install, Start Menu shortcut, no
-  unconsented PATH change, authenticated loopback daemon IPC
-  (`--list`/`--stop-daemon`), silent in-place upgrade preserving user config,
-  uninstall preserving config, and opt-in PATH + Explorer context-menu
-  add/remove.
-- **Windows 11 physical desktop:** **pending** — user acceptance validation.
-  Not yet manually verified: wizard/SmartScreen presentation, PowerShell 7 /
-  Windows PowerShell / CMD / WSL / Git Bash / user shell sessions, Unicode/IME,
-  clipboard copy/paste and confirmation, optional desktop/PATH/context-menu
-  installation, resize/DPI, tabs/splits/panes, detach/reattach and restart,
-  persistence, upgrade/uninstall behavior in Explorer, GPU rendering fallback,
-  Remote Desktop/VM/device-loss behavior.
-- **Linux x86_64:** local formatting, Clippy, tests, baseline/candidate
-  benchmarks passed; CI Linux package build/extract/CLI verification passed in
-  Debian 11. Linux packages are not attached to this Windows-focused release.
-- **macOS:** CI macOS test matrix was cancelled in the observed CI run and is
-  non-blocking for this Windows-focused release; macOS runtime remains
-  unverified and no macOS artifact is attached. Ad-hoc signed only, not
-  Developer ID/notarized.
+## Limitations and integrity
 
-## Measured benchmarks (Linux host only)
+Unsigned Windows artifacts; SmartScreen may warn. No telemetry, ads, accounts,
+auto-updater, tray icon, Windows native toast notifications, Windows ARM64,
+or custom DXGI/Direct3D device-loss recovery. Benchmarks are Linux-only; no
+Windows performance claim. Tasks/schedules/session snapshots do not restore
+processes or memory.
 
-Hardware: Intel Core i7-3630QM, 15 GiB RAM, Linux x86_64 (kernel 7.1.5),
-Rust 1.100.1. Median of five runs, 120×40 grid, frame construction +
-tessellation (µs), default scrollback:
-
-| Measurement | v1.0.0 baseline | v1.0.1 steady cached | v1.0.1 forced rebuild |
-| --- | ---: | ---: | ---: |
-| Empty grid | 55.4 | 12.2 | 61.7 |
-| 33-character rows | 125.7 | 53.0 | 131.7 |
-| 108-character rows | 266.9 | 110.9 | 252.4 |
-
-PTY echo/flood/RSS values were within run-to-run noise of baseline; full
-tables, 2,000-line scrollback results and methodology are in the attached
-`0xTerm-v@VERSION@-benchmark-report.md`. **No Windows performance numbers are
-claimed.**
-
-## What changed in @VERSION@
-
-- **Rendering:** retained per-pane render cache reuses styled-cell buffers and
-  egui shapes; static repaints (hover/dialogs/focus) replay cached shapes, and
-  streaming rebuilds reuse buffers. Scroll/selection/search invalidate view
-  state separately from PTY output.
-- **Daemon performance:** accept loop blocks in an accept thread and sleeps
-  until real schedule/task deadlines instead of polling every 20–50 ms; child
-  exit uses blocking `wait()` instead of 30 ms `try_wait` polling.
-- **Windows integration:** ConPTY children belong to a kill-on-close Job Object
-  (no `taskkill.exe` helper in the normal stop path); DWM dark title bar and
-  Windows 11 rounded corners; AppUserModelID `toxxxaka.0xTerm`; `xterm --cwd
-  PATH`; CMD, WSL and Git Bash profiles; optional Explorer context menu;
-  offline static-CRT binaries and installer.
-- **Reliability/security:** Windows config and endpoint writes use atomic
-  rename replacement without deleting the old file first; unique temp names;
-  Windows packaging rejects dynamic VC++/UCRT imports. OSC 52 clipboard
-  operations remain refused, paste is sanitized/confirmed, Linux peer UID and
-  Windows 256-bit loopback token authentication remain in place. No telemetry,
-  ads, accounts, auto-updater, shell auto-install or auto-elevation.
-- **Version/artifacts:** synchronized `1.0.1` workspace/Cargo.lock/docs;
-  Windows artifact architecture label is `x64`.
-
-## Limitations and signing
-
-- **Unsigned:** Windows binaries and installer are not Authenticode signed;
-  SmartScreen may warn about an unknown publisher. No fake certificate or
-  bypass is included. Verify `SHA256SUMS.txt`; see `docs/signing.md`.
-- **Physical Windows 11 validation pending** (see above). No GPU/Remote
-  Desktop/VM/device-loss or Windows performance claim is made.
-- No automatic updater, tray icon, Windows native toast notifications, or
-  Windows ARM64 packages. Windows working-directory tracking falls back to the
-  startup directory (use `xterm --cwd PATH`).
-- Rendering uses `eframe`/`egui` OpenGL; no AVX requirement. No custom
-  Direct3D/DXGI device-loss recovery is implemented or claimed.
-- Tasks/schedules/session snapshots restore layout/cwd/profiles, not processes
-  or memory. Container profiles are Linux-host only. Linux packages target
-  glibc 2.31+ and conflict with classic X11 `xterm`.
-
-## Integrity and changelog
-
-Full changelog: `CHANGELOG.md` (`[1.0.1]` entry). Verify downloads with
-`SHA256SUMS.txt` (`sha256sum -c` on Linux/macOS; `Get-FileHash` on Windows).
-SBOM: `0xTerm-v@VERSION@-sbom.cdx.json`. Optional provenance verification:
-`gh attestation verify <file> --repo toxxxaka/0xTerm`.
+Verify `SHA256SUMS.txt` (`Get-FileHash` on Windows or `sha256sum -c`).
+Full changelog: `CHANGELOG.md` (`[1.0.2]` entry).

@@ -128,19 +128,22 @@ New-Item -ItemType Directory -Force -Path $work | Out-Null
 try {
     [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $work)
     $portableDir = Join-Path $work $portableName
-    foreach ($name in @("xterm.exe", "xtermd.exe", "LICENSE", "README.md")) {
+    foreach ($name in @("0xTerm.exe", "xterm.exe", "xtermd.exe", "LICENSE", "README.md")) {
         $file = Join-Path $portableDir $name
         if (-not (Test-Path $file)) { throw "Portable ZIP missing $name" }
     }
     $extraDlls = @(Get-ChildItem -Path $portableDir -Filter "*.dll" -ErrorAction SilentlyContinue)
     if ($extraDlls.Count -gt 0) { throw "Portable ZIP unexpectedly bundles DLLs: $($extraDlls.Name -join ', ')" }
-    foreach ($exe in @("xterm.exe", "xtermd.exe")) {
+    foreach ($exe in @("0xTerm.exe", "xterm.exe", "xtermd.exe")) {
         $path = Join-Path $portableDir $exe
         Assert-NoRuntimeDependency $exe $path
     }
-    $exeVersion = (Get-Item (Join-Path $portableDir "xterm.exe")).VersionInfo.ProductVersion
+    $primary = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $portableDir "0xTerm.exe")).Hash
+    $legacy = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $portableDir "xterm.exe")).Hash
+    if ($primary -ne $legacy) { throw "0xTerm.exe and legacy xterm.exe differ" }
+    $exeVersion = (Get-Item (Join-Path $portableDir "0xTerm.exe")).VersionInfo.ProductVersion
     if (-not $exeVersion -or -not ($exeVersion -like "$Version*")) {
-        throw "xterm.exe ProductVersion '$exeVersion' does not match $Version"
+        throw "0xTerm.exe ProductVersion '$exeVersion' does not match $Version"
     }
 } finally {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue

@@ -173,7 +173,7 @@ impl Engine {
         )?;
         row.push(b'\n');
         fs::create_dir_all(dir)?;
-        let lock = private(&dir.join("audit.lock"))?;
+        let lock = private_lock(&dir.join("audit.lock"))?;
         lock.lock()?;
         let path = dir.join(LOG);
         let mut file = private(&path)?;
@@ -206,12 +206,35 @@ fn private(path: &Path) -> Result<fs::File> {
     Ok(file)
 }
 #[cfg(not(unix))]
+fn private_lock(path: &Path) -> Result<fs::File> {
+    // Windows LockFileEx rejects handles opened with FILE_APPEND_DATA only
+    // (ERROR_ACCESS_DENIED / os error 5), which broke the first shell spawn
+    // on physical Windows 11. The lock file is opened read+write; the audit
+    // log itself stays append-only.
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    ensure!(file.metadata()?.is_file(), "Некорректный журнал");
+    Ok(file)
+}
+#[cfg(not(unix))]
 fn private(path: &Path) -> Result<fs::File> {
     // The audit directory lives inside the per-user configuration directory;
     // Windows inherits the user's profile ACL on files created there.
-    let file = OpenOptions::new().append(true).create(true).open(path)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(path)?;
     ensure!(file.metadata()?.is_file(), "Некорректный журнал");
     Ok(file)
+}
+#[cfg(unix)]
+fn private_lock(path: &Path) -> Result<fs::File> {
+    private(path)
 }
 #[cfg(test)]
 mod tests {
@@ -230,6 +253,25 @@ mod tests {
             assert!(!redact(value).contains(value));
         }
         assert!(!sensitive("cargo test --workspace"));
+    }
+    #[test]
+    fn audit_record_creates_locked_log_in_user_directory() {
+        let dir = std::env::temp_dir().join(format!(
+            "xterm-audit-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let engine = Engine::new(dir.clone());
+        engine.record(Event::Process, true, false, None).unwrap();
+        engine.record(Event::Task, true, false, None).unwrap();
+        let rows = fs::read_to_string(dir.join(LOG)).unwrap();
+        assert_eq!(rows.lines().count(), 2);
+        assert!(dir.join("audit.lock").is_file());
+        let _ = fs::remove_dir_all(&dir);
     }
     #[test]
     fn task_rules_are_full_matches() {

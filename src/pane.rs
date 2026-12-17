@@ -5,7 +5,7 @@ use std::{ffi::OsString, path::PathBuf};
 use crate::workspace::{self, Action};
 use alacritty_terminal::event::Event;
 use alacritty_terminal::term::TermMode;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use egui::{vec2, FontId, Sense, Ui};
 
 use crate::colors;
@@ -50,13 +50,14 @@ impl Pane {
         prompt: &str,
     ) -> Result<Self> {
         let prompt = if command_args.is_empty() { prompt } else { "" };
+        let cwd = std::env::current_dir().context("resolve current directory for pane")?;
         Self::spawn(
             context,
             id,
             command_args,
             prompt,
             Profile::Default,
-            std::env::current_dir()?,
+            cwd,
             &Default::default(),
         )
     }

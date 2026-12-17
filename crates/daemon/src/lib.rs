@@ -190,6 +190,13 @@ impl JobHandle {
         unsafe {
             let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if job.is_null() {
+                xterm_core::platform::log_diagnostic(
+                    "windows.job",
+                    &format!(
+                        "CreateJobObjectW failed: {}; using fallback termination",
+                        xterm_core::platform::format_io_error(&std::io::Error::last_os_error())
+                    ),
+                );
                 return None;
             }
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
@@ -200,16 +207,47 @@ impl JobHandle {
                 &limits as *const _ as *const _,
                 std::mem::size_of_val(&limits) as u32,
             ) != 0;
+            if !configured {
+                xterm_core::platform::log_diagnostic(
+                    "windows.job",
+                    &format!(
+                        "SetInformationJobObject failed: {}; using fallback termination",
+                        xterm_core::platform::format_io_error(&std::io::Error::last_os_error())
+                    ),
+                );
+            }
             let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+            if process.is_null() {
+                xterm_core::platform::log_diagnostic(
+                    "windows.job",
+                    &format!(
+                        "OpenProcess failed: {}; using fallback termination",
+                        xterm_core::platform::format_io_error(&std::io::Error::last_os_error())
+                    ),
+                );
+            }
             let assigned =
                 configured && !process.is_null() && AssignProcessToJobObject(job, process) != 0;
             if !process.is_null() {
                 CloseHandle(process);
             }
             if !assigned {
+                if configured && !process.is_null() {
+                    xterm_core::platform::log_diagnostic(
+                        "windows.job",
+                        &format!(
+                            "AssignProcessToJobObject failed: {}; using fallback termination",
+                            xterm_core::platform::format_io_error(&std::io::Error::last_os_error())
+                        ),
+                    );
+                }
                 CloseHandle(job);
                 return None;
             }
+            xterm_core::platform::log_diagnostic(
+                "windows.job",
+                &format!("assigned pid {pid} to kill-on-close job"),
+            );
             Some(Self(job))
         }
     }
@@ -278,9 +316,19 @@ struct Process {
 }
 impl Process {
     fn spawn(id: u64, cmd: CommandBuilder, size: TerminalSize, label: String) -> Result<Arc<Self>> {
-        let pair = native_pty_system().openpty(size.pty()?)?;
-        let mut reader = pair.master.try_clone_reader()?;
-        let writer = Arc::new(Mutex::new(pair.master.take_writer()?));
+        xterm_core::platform::log_diagnostic("daemon.pty", &format!("spawning pane {id}"));
+        let pair = native_pty_system()
+            .openpty(size.pty()?)
+            .context("open ConPTY/PTY pair")?;
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .context("duplicate PTY reader handle")?;
+        let writer = Arc::new(Mutex::new(
+            pair.master
+                .take_writer()
+                .context("take PTY writer handle")?,
+        ));
         let mut child = pair
             .slave
             .spawn_command(cmd)
@@ -369,7 +417,12 @@ impl Process {
                 let status = wait_stop_status.lock().unwrap().take().unwrap_or(natural);
                 *pid_slot.lock().unwrap() = None;
                 finish_log(&wait_log, status);
-            })?;
+            })
+            .context("spawn PTY reader thread")?;
+        xterm_core::platform::log_diagnostic(
+            "daemon.pty",
+            &format!("pane {id} started pid={pid:?}"),
+        );
         Ok(process)
     }
     fn finish(&self, status: String) {
@@ -618,7 +671,7 @@ impl Server {
         };
         let response = self
             .request(request)
-            .unwrap_or_else(|e| Reply::Error(format!("{e:#}")));
+            .unwrap_or_else(|e| Reply::Error(xterm_core::platform::format_error(&e)));
         send(&mut stream, &response)?;
         if let Some(process) = attach {
             stream.set_read_timeout(None)?;
@@ -630,12 +683,14 @@ impl Server {
     }
 }
 pub fn run() -> Result<()> {
-    let endpoint = Endpoint::current()?;
-    let _lock = endpoint.lock("daemon")?;
+    xterm_core::platform::log_diagnostic("daemon", "starting");
+    let endpoint = Endpoint::current().context("resolve runtime endpoint")?;
+    let _lock = endpoint.lock("daemon").context("lock daemon instance")?;
     if endpoint.exists() {
         endpoint.cleanup();
     }
-    let listener = endpoint.bind()?;
+    let listener = endpoint.bind().context("bind local IPC listener")?;
+    xterm_core::platform::log_diagnostic("daemon", "IPC listener bound");
     let mut server = Server {
         security: xterm_core::security::Engine::new(xterm_core::security::root()?),
         ..Default::default()
@@ -694,6 +749,7 @@ pub fn run() -> Result<()> {
         match incoming {
             Ok(Some(stream)) => {
                 if server.handle(stream).unwrap_or(false) {
+                    xterm_core::platform::log_diagnostic("daemon", "stop requested");
                     break;
                 }
             }

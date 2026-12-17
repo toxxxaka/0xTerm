@@ -3,7 +3,7 @@ use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use portable_pty::CommandBuilder;
 use std::ffi::OsString;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -65,9 +65,10 @@ impl TerminalBackend {
                         .unwrap_or_default()
                 });
             let path = std::path::Path::new(&program);
-            crate::prompt::configure(&mut command, path, prompt, hooks)?;
+            crate::prompt::configure(&mut command, path, prompt, hooks)
+                .context("configure shell prompt")?;
             if hooks {
-                crate::shells::integrate(&mut command, path)?;
+                crate::shells::integrate(&mut command, path).context("inject shell integration")?;
             }
         }
         command.args(arguments);
@@ -78,10 +79,16 @@ impl TerminalBackend {
         command.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
 
         let spec = CommandSpec::from_builder(&command);
-        let Reply::Pane(info) = ipc::request(Request::Spawn(spec, size, command_label))? else {
+        let Reply::Pane(info) = ipc::request(Request::Spawn(spec, size, command_label))
+            .context("spawn shell through daemon")?
+        else {
             bail!("Invalid spawn response")
         };
-        Self::attach(context, info.id).inspect_err(|_| {
+        Self::attach(context, info.id).inspect_err(|error| {
+            xterm_core::platform::log_diagnostic(
+                "terminal.attach",
+                &xterm_core::platform::format_error(error),
+            );
             let _ = ipc::request(Request::Close(info.id));
         })
     }
@@ -97,12 +104,14 @@ impl TerminalBackend {
         id: u64,
         log_only: bool,
     ) -> Result<(Self, Receiver<Event>)> {
-        let (info, stream) = ipc::attach(id)?;
+        let (info, stream) = ipc::attach(id).context("attach to terminal stream")?;
         let (mut backend, events) = Self::disconnected(info.size, context);
         if log_only {
             backend.with_term(|t| t.grid_mut().update_history(1000));
         }
-        let mut reader = stream.try_clone()?;
+        let mut reader = stream
+            .try_clone()
+            .context("duplicate IPC socket for terminal reader")?;
         let grid = backend.term.clone();
         let blocks = backend.blocks.clone();
         let revision = backend.revision.clone();
@@ -134,7 +143,8 @@ impl TerminalBackend {
                 };
                 let _ = tx.send(status);
                 ctx.request_repaint();
-            })?;
+            })
+            .context("spawn terminal reader thread")?;
         backend.handle = Some(id);
         backend.pid = info.pid;
         backend.command_label = info.label;
