@@ -1,445 +1,276 @@
-# xTerm
+# 0xTerm
 
-Графический эмулятор терминала, написанный на Rust.
+0xTerm is a fast, GPU-accelerated terminal emulator written in Rust. A local
+PTY daemon owns shells, background tasks, schedules and SSH tunnels so they
+keep running after the graphical window closes. The client is built with
+`eframe`/`egui`; terminal emulation uses `alacritty_terminal`.
 
-Локальный демон владеет PTY и процессами. Графический клиент подключается через Unix-сокет. Оба используют VT/ANSI-движок `alacritty_terminal`.
+The project is distributed as native packages for Linux, an Inno Setup
+installer for Windows, and a universal macOS application bundle.
 
-## Возможности
+![Command Blocks and search](docs/command-blocks.png)
 
-- запуск интерактивного shell в реальном PTY;
-- поддержка ANSI/VT escape-последовательностей, alternate screen и True Color;
-- палитра из 16 и 256 цветов, bold/dim/inverse, подчёркивания и зачёркивания;
-- Unicode и IME-ввод;
-- управляющие клавиши, application cursor mode и Ctrl-комбинации;
-- bracketed paste и вставка из системного буфера обмена;
-- прокрутка истории колесом мыши и `Shift+PageUp/PageDown`;
-- автоматический resize терминала и PTY вместе с окном;
-- продолжение работы процессов после закрытия графического окна.
+## Features
 
-## Запуск
+- Full VT/ANSI terminal with True Color, 16/256-color palettes, alternate
+  screen, Unicode and IME input, bracketed paste, mouse reporting and
+  scrollback search with regex support.
+- Detachable PTY daemon: closing the window disconnects the UI while shells,
+  background tasks, schedules, SSH sessions and tunnels keep running.
+- Tabs, split panes, named workspaces, session save/restore, command palette
+  and configurable key bindings.
+- **Command Blocks** (OSC 133) for Bash, Zsh, Fish and PowerShell, with output
+  and exit-status cards.
+- **Projects**: declarative `xterm.json` manifests for tabs, splits, working
+  directories, environment variables, shell profiles and startup tasks.
+- **Background tasks and scheduler** with output capture, run history, pause/
+  resume, desktop notifications (Linux and macOS), and `--list` reporting.
+- **SSH profiles and tunnels** using the system OpenSSH client, including
+  local/reverse forwards, SOCKS5 and PAC generation for domain routing.
+- **Profiles** for Bash, Zsh, Fish, PowerShell 7, Windows PowerShell, `sh`,
+  SSH and container sessions (Podman/Docker with a local Linux image).
+- Shell integration that does not edit user startup files, plus an optional
+  custom prompt for Bash/`sh`. Bash command-block hooks require Bash 4.4+
+  (`PS0` and `EPOCHREALTIME`).
 
-Требуется Rust stable. Текущая реализация демона рассчитана на Unix и проверена на Linux.
+## Installation
 
-```bash
-cargo run --release
+Prebuilt release artifacts are attached to GitHub Releases:
+
+| Platform | Packages |
+| --- | --- |
+| Linux x86_64 | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, `.AppImage`, portable `.tar.gz` |
+| Linux ARM64 | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, `.AppImage`, portable `.tar.gz` |
+| Windows 10 22H2 / 11 x86_64 | Inno Setup installer (per-user, no admin), portable `.zip` |
+| macOS 11+ | universal `.dmg` (arm64 + x86_64) |
+
+Artifact names follow `0xTerm-vVERSION-<platform>-<arch>.<ext>`, for example
+`0xTerm-v1.0.0-linux-amd64.deb` and
+`0xTerm-v1.0.0-windows-x86_64-setup.exe`. Every release includes
+`SHA256SUMS.txt` and a CycloneDX SBOM.
+
+See [docs/installation.md](docs/installation.md) for installation, silent
+install, upgrade/uninstall and config paths, and
+[docs/compatibility.md](docs/compatibility.md) for supported operating
+systems, runtime requirements and limitations.
+
+### Windows notes
+
+The installer supports a normal wizard, optional desktop shortcut, and an
+opt-in per-user PATH entry (unchecked by default). It installs without
+administrator rights by default and preserves configuration in
+`%APPDATA%\0xTerm` across upgrades/uninstall. Silent installation is supported
+with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`.
+
+The current installer and binaries are **unsigned**; see
+[docs/signing.md](docs/signing.md).
+
+### macOS notes
+
+The `.dmg` contains an ad-hoc signed app bundle. It is not Developer ID signed
+or notarized, so Gatekeeper will block it on stock systems until it is signed
+with an Apple Developer ID. No Gatekeeper bypass is provided. See
+[docs/signing.md](docs/signing.md).
+
+## Usage
+
+```text
+0xTerm
+
+Usage:
+  xterm [-- COMMAND ...]     Start or attach to the workspace (optionally run COMMAND)
+  xterm --project PATH       Open a project directory or xterm.json manifest
+  xterm --attach             Attach only to an existing daemon session
+  xterm --list               List panels, tasks and schedules
+  xterm --daemon             Run the PTY daemon in the foreground
+  xterm --stop-daemon        Stop all panels/tasks and stop the daemon
+  xterm --help | --version   Show this help or the version
 ```
 
-Если нет живых панелей и сохранённой раскладки, запускается `$SHELL` или `/bin/sh` в текущем каталоге. Можно указать другую программу.
+Run `xterm` to start or reattach. If no daemon session exists, xTerm starts
+one automatically. The daemon binary `xtermd` is also installed for direct
+headless use.
 
-```bash
-cargo run --release -- bash
-cargo run --release -- -- htop
-```
-
-## Живая сессия и демон
-
-Достаточно запустить `xterm`. Клиент сам поднимает отдельный процесс
-`xterm --daemon`. Также можно заранее запустить отдельный бинарник
-`xtermd` без графического интерфейса. Одновременно к демону подключается
-одно графическое окно с его вкладками и панелями.
-
-| Действие | Команда |
-|---|---|
-| Собрать все пакеты | `cargo build --workspace --release` |
-| Открыть или вернуть рабочее пространство | `./target/release/xterm` |
-| Показать ID, PID, программу и состояние панелей и задач | `./target/release/xterm --list` |
-| Подключиться только к существующей сессии | `./target/release/xterm --attach` |
-| Завершить все процессы панелей и остановить демон после отсоединения GUI | `./target/release/xterm --stop-daemon` |
-
-**Закрытие окна** или `Ctrl+Shift+F12` отсоединяет интерфейс. Задачи,
-SSH-подключения и туннели продолжают работать. Запустите xTerm снова,
-чтобы подключиться к тем же процессам. **Закрытие панели** (`Ctrl+Shift+W`)
-или вкладки (`Ctrl+Shift+Q`) после подтверждения завершает её процессы.
-Для завершившихся программ демон удерживает последний вывод и код выхода
-до закрытия панели. Остановка демона не удаляет снимки с диска и контейнеры.
-
-Демон хранит в памяти текущую раскладку и кольцевой буфер событий PTY
-до 4 МиБ на панель. При подключении клиент воспроизводит буфер, затем
-продолжает принимать вывод. После переполнения ранний текст и часть состояния
-полноэкранных программ могут потеряться. Запросы VT обрабатываются демоном
-даже без подключённого клиента. Вывод PTY на диск не записывается.
-Для доступа к Unix-сокету используется отдельный каталог с правами 0700
-в `$XDG_RUNTIME_DIR` или `/tmp`. На Linux проверяется UID обеих сторон.
-Процессы того же пользователя имеют доступ к сессии. Используйте тот же
-`XDG_CONFIG_HOME` и `XDG_RUNTIME_DIR` при повторном запуске.
-
-После остановки демона или перезагрузки системы живые процессы не восстанавливаются.
-Для запуска новых оболочек в прежней раскладке заранее сохраните снимок.
-
-## Рабочее пространство
-
-Каждая панель имеет свой PTY, процесс, историю вывода и масштаб шрифта.
-Новая вкладка запускает `$SHELL` в рабочем каталоге xTerm. Сплит наследует профиль и каталог панели.
-Переданная при запуске команда открывается в новой вкладке даже при наличии живой сессии.
-
-| Действие | Клавиши |
-|---|---|
-| Скрыть или показать боковую панель | `Ctrl+Shift+A` |
-| Центр настроек | `Ctrl+,` |
-| Поиск по выводу активной панели | `Ctrl+Shift+F` |
-| Command Blocks | `Ctrl+Shift+M` |
-| Проекты | `Ctrl+Shift+F5` |
-| Именованные рабочие пространства | `Ctrl+Shift+F2` |
-| Фоновые задачи | `Ctrl+Shift+F3` |
-| Управление демоном | `Ctrl+Shift+F4` |
-| SSH и туннели | `Ctrl+Shift+J` |
-| Новая вкладка | `Ctrl+Shift+T` |
-| Соседняя вкладка | `Ctrl+PageUp` / `Ctrl+PageDown` |
-| Разделить справа / снизу | `Ctrl+Shift+D` / `Ctrl+Shift+E` |
-| Следующая панель | `Ctrl+Shift+O` |
-| Переименовать вкладку / панель | `Ctrl+Shift+R` / `Ctrl+Shift+L` |
-| Закрыть панель / вкладку с подтверждением | `Ctrl+Shift+W` / `Ctrl+Shift+Q` |
-| Палитра команд | `Ctrl+Shift+P` |
-| Сохранить сессию / забыть снимок | `Ctrl+Shift+S` / `Ctrl+Shift+Y` |
-| Выбрать оболочку для новой вкладки | `Ctrl+Shift+N` |
-| Контейнер | `Ctrl+Shift+I` |
-| Темы | `Ctrl+Shift+H` |
-| Мои команды | `Ctrl+Shift+K` |
-| Начать / остановить трансляцию | `Ctrl+Shift+B` |
-| Настроить приглашение | `Ctrl+Shift+U` |
-
-В палитре вводите часть названия команды или сочетания клавиш. Стрелки
-выбирают действие, Enter запускает его, Esc закрывает окно.
-
-ПКМ на вкладке или в терминале открывает меню. Если приложение захватило
-мышь, используйте Shift+ПКМ. Двойной щелчок по имени открывает переименование.
-Размеры панелей меняются перетаскиванием разделителей.
-
-## Интерфейс и настройки
-
-![Поиск по выводу и Command Blocks](docs/command-blocks.png)
-
-[Центр настроек](docs/settings.png)
-
-Слева находятся рабочие пространства, инструменты и управление сессией. В узком окне остаются значки с подсказками. Сверху расположены вкладки и кнопки создания вкладки, разделения и поиска. В строке состояния видны размер сетки и шрифта, имя пространства и кнопка палитры.
-
-Откройте «Настройки» внизу боковой панели. Во вкладке «Оформление» выберите тему и размер шрифта по образцу, видимость боковой панели и строки состояния. Во вкладке «Терминал» можно включить подтверждение всех вставок и настроить интеграцию оболочек. «Сохранить» записывает настройки в `preferences.json`. Изменение базового шрифта обновляет масштаб всех панелей. На вкладке «Сочетания клавиш» нажмите кнопку напротив команды и введите сочетание с Ctrl или Alt. Конфликтующее назначение сначала освободите кнопкой «×». Esc отменяет запись, «Сброс» возвращает стандартное сочетание для команды. «По умолчанию» на этой вкладке сбрасывает все назначения. Нажмите «Сохранить». Изменения применяются к меню, подсказкам, палитре и обработке клавиш. Команды масштаба и ввод shell остаются отдельными. В таблицах этого документа указаны исходные сочетания.
-
-## Поиск по выводу
-
-Нажмите `Ctrl+Shift+F` и введите фрагмент текста. Поиск охватывает текущий экран и историю прокрутки активной панели. Учитываются мягкие переносы. Кнопки `Aa` и `.*` включают учёт регистра и регулярные выражения. Текущее совпадение выделено золотым, остальные синим. `Enter` и `Shift+Enter` переходят между совпадениями по кругу. `Esc` возвращает ввод терминалу.
-
-## Command Blocks
-
-Откройте новую вкладку Bash, Zsh, Fish или PowerShell через `Ctrl+Shift+N`, выполните команду и нажмите `Ctrl+Shift+M`. Справа выводятся команды активной панели, их вывод, код завершения и длительность при наличии этих данных. Перетащите границу для изменения ширины. Кнопки карточки копируют команду или вывод. «Вставить…» открывает подтверждение. Проверяйте текст перед вставкой, поскольку программа в терминале может подделать маркеры.
-
-Интеграция включается для новых интерактивных оболочек, запущенных без аргументов. Пользовательские файлы инициализации не редактируются.
-
-- Bash использует PS0, PS1 и PROMPT_COMMAND. Конфигурация, заменяющая их при запуске, может помешать интеграции.
-- Для Zsh клиент создаёт служебные файлы в `xterm-rs/zsh-integration` в каталоге настроек. Они подключают исходные `.zshenv` и `.zshrc`, затем добавляют обработчики preexec и precmd.
-- Fish использует события fish_preexec и fish_postexec. Повторные маркеры Fish 4 объединяются.
-- PowerShell использует PSReadLine и prompt. Для внешних программ при ошибке используется LASTEXITCODE. Для ошибок командлетов этот код может относиться к последней внешней программе.
-- Другие оболочки могут присылать маркеры OSC 133 самостоятельно. Отключение интеграции в настройках отключает добавление обработчиков xTerm. Клиент продолжает понимать маркеры от самой оболочки.
-
-Сложное редактирование строки и полноэкранные приложения могут отображаться в карточке неточно. Для уже работающей оболочки откройте новую вкладку, чтобы применить изменения.
-
-Клиент хранит до 80 блоков на панель в памяти, примерно по 4 КиБ на команду и 16 КиБ на вывод. Команды и вывод могут содержать секреты. «Очистить» убирает карточки из текущего окна. При повторном подключении клиент восстанавливает блоки из доступной части буфера демона.
-
-## Профили проектов и декларативные окружения
-
-Нажмите «Проекты» или `Ctrl+Shift+F5`. Укажите корень проекта, загрузите `xterm.json` или соберите шаблон кнопкой «Из текущей раскладки». Она копирует имена, панели, пропорции, текущие каталоги и профили оболочек. Переменные и команды задаются явно в редакторе. «Копировать JSON» позволяет перенести конфигурацию в репозиторий.
-
-«Сохранить / обновить по имени» записывает независимую копию в `projects.json` внутри каталога настроек xTerm. Выберите имя для редактирования или запуска. Изменения файла в репозитории загружаются кнопкой «Загрузить xterm.json». Удаление локального профиля не изменяет репозиторий.
-
-[Предварительный просмотр](docs/project.png) показывает переменные и запускаемые команды. Проверить [пример с двумя вкладками и сплитом](examples/xterm.json) можно из корня xTerm.
+Example project manifest run:
 
 ```sh
-./target/release/xterm --project examples
-./target/release/xterm --project examples/xterm.json
+xterm --project examples
+xterm --project examples/xterm.json
 ```
 
-Команда открывает предварительный просмотр. Кнопка «Проверить и открыть…» в редакторе ведёт на тот же экран. До подтверждения проект не запускает процессы. Проверьте команды, пути, переменные и параметры подключений. Переменные окружения могут менять поведение загружаемых программ. Секреты в профиле хранятся открытым текстом. Используйте отдельное хранилище для ключей и паролей.
+The project preview shows environment variables and commands before anything
+is launched.
 
-### Поля версии 1
+### Configuration locations
 
-| Поле | Смысл |
-|---|---|
-| `name` | Имя нового пространства, до 40 символов. При совпадении переключитесь на существующее пространство или переименуйте проект |
-| `env` | Необязательный объект строковых переменных локальных оболочек и задач. До 128 переменных и 32 КиБ. В SSH и контейнеры не передаётся |
-| `tabs` | Массив вкладок с `name` и `layout` |
-| `layout` | Панель с `name`, необязательными `cwd` и `profile`. Либо узел с `split` равным `right` или `down`, долей первой панели `ratio` от 0.15 до 0.85 и двумя вложенными узлами в `children` |
-| `cwd` | По умолчанию корень проекта. Допускаются относительные и абсолютные пути. Контейнеру нужен абсолютный путь внутри него |
-| `profile` | `Default`, `Bash`, `Sh`, `Zsh`, `Fish`, `PowerShell`, `WindowsPowerShell` или ссылка на подключение или контейнер |
-| `tasks` | До 32 локальных задач с `name`, `command`, необязательными `cwd`, задержкой `delay` и интервалом `interval` в секундах. Для однократной задачи опустите `interval`. Повтор от 5 секунд после завершения |
+| Platform | User configuration | IPC/runtime state |
+| --- | --- | --- |
+| Linux | `$XDG_CONFIG_HOME/xterm-rs` or `~/.config/xterm-rs` | `$XDG_RUNTIME_DIR/xterm-rs-<uid>` or `/tmp/xterm-rs-<uid>` |
+| macOS | `~/Library/Application Support/0xTerm` | `/tmp/xterm-rs-<uid>` |
+| Windows | `%APPDATA%\0xTerm` | `%LOCALAPPDATA%\0xTerm\runtime` |
 
-Используйте `{"Ssh":{"id":12,"mode":"Full"}}` для локального SSH-профиля с его пробросами, `Shell` для оболочки без пробросов или `Tunnel` для туннеля. Для уже созданного в xTerm контейнера укажите `{"Container":{"engine":"Podman","id":"…"}}` с полным 64-значным ID. Также поддерживается `Docker`. Удобнее получить реальные идентификаторы через захват текущей раскладки. Ссылки зависят от компьютера.
+On Linux, the existing `xterm-rs` directory name is kept for compatibility
+with earlier 0xTerm builds. The configuration directory holds `session.json`,
+`preferences.json`, `projects.json`, `ssh.json`, prompt settings and audit
+logs. Session snapshots store shells/tasks metadata, not arbitrary process
+memory or output history.
 
-Проверка отклоняет неизвестные поля, недоступные локальные каталоги, недопустимые доли и превышение лимита в 128 панелей. После подтверждения xTerm открывает отдельное пространство. При ошибке создания панели клиент закрывает созданные для проекта PTY. Внешние эффекты уже запущенных программ и запуск контейнера могут сохраниться. Задачи стартуют после создания всех панелей. Ошибка отдельной задачи отображается в строке состояния.
+The IPC transport uses a Unix domain socket with permission checks on Unix
+(including peer UID validation on Linux). On Windows it uses a loopback TCP
+listener authenticated with a random 256-bit token stored in the user's
+runtime directory under `%LOCALAPPDATA%`.
 
-Новые локальные вкладки наследуют корень проекта и переменные. Сплиты наследуют каталог активной панели. При повторном подключении к живому демону окружение пространства сохраняется без повторного запуска задач. После остановки демона обычный снимок восстанавливает раскладку по правилам сессии. Чтобы заново применить переменные и запустить задачи, откройте профиль с подтверждением. Закрытие пространства оставляет фоновые задачи и расписания в менеджере.
+### Keyboard shortcuts (defaults)
 
-## Именованные пространства
+| Action | Shortcut |
+| --- | --- |
+| Toggle sidebar | `Ctrl+Shift+A` |
+| Settings | `Ctrl+,` |
+| Search active pane | `Ctrl+Shift+F` |
+| Command Blocks | `Ctrl+Shift+M` |
+| Projects | `Ctrl+Shift+F5` |
+| Named workspaces | `Ctrl+Shift+F2` |
+| Background tasks | `Ctrl+Shift+F3` |
+| Daemon panel | `Ctrl+Shift+F4` |
+| SSH and tunnels | `Ctrl+Shift+J` |
+| New tab | `Ctrl+Shift+T` |
+| Previous / next tab | `Ctrl+PageUp` / `Ctrl+PageDown` |
+| Split right / down | `Ctrl+Shift+D` / `Ctrl+Shift+E` |
+| Next pane | `Ctrl+Shift+O` |
+| Rename tab / pane | `Ctrl+Shift+R` / `Ctrl+Shift+L` |
+| Close pane / tab (with confirmation) | `Ctrl+Shift+W` / `Ctrl+Shift+Q` |
+| Command palette | `Ctrl+Shift+P` |
+| Save session / forget snapshot | `Ctrl+Shift+S` / `Ctrl+Shift+Y` |
+| Choose shell for new tab | `Ctrl+Shift+N` |
+| Container | `Ctrl+Shift+I` |
+| Themes | `Ctrl+Shift+H` |
+| Saved commands | `Ctrl+Shift+K` |
+| Start / stop broadcast | `Ctrl+Shift+B` |
+| Configure prompt | `Ctrl+Shift+U` |
+| Copy / paste | `Ctrl+Shift+C` / `Ctrl+V` or `Ctrl+Shift+V` |
+| Font size | `Ctrl+Shift+=`, `Ctrl+Shift+-`, `Ctrl+0` |
 
-Нажмите название пространства слева вверху или `Ctrl+Shift+F2`.
-Введите название и нажмите «Создать» или «Переименовать текущее».
-Переключаться можно щелчком по имени в списке. Каждое пространство
-сохраняет свои вкладки, активную панель и раскладку. Если в текущем пространстве
-две или больше вкладок, можно перенести активную в другое пространство.
-При переключении трансляция ввода выключается, процессы продолжают работать.
+## Platform support
 
-Закрытие пространства завершает его панели после подтверждения. Общие
-фоновые задачи продолжаются. При закрытии последней вкладки пространства
-откроется другое пространство, если оно есть. Старые снимки загружаются
-в пространство «Основное». `Ctrl+Shift+S` сохраняет сразу все пространства.
+- **Linux**: primary development platform; the release workflow is configured
+  to build both x86_64 and ARM64 packages in Debian 11 containers with a
+  glibc 2.31 baseline. X11 and Wayland sessions are supported through
+  `eframe`.
+- **Windows 10 22H2 / Windows 11 x86_64**: ConPTY via `portable-pty`, default
+  shell prefers PowerShell 7 (`pwsh.exe`), then Windows PowerShell, then
+  `cmd.exe`; background tasks use PowerShell. See limitations in
+  [docs/compatibility.md](docs/compatibility.md).
+- **macOS 11+**: universal app bundle for arm64 and x86_64; OpenSSH and shell
+  integration use the system tools.
 
-## Фоновые задачи
+The full compatibility and verification matrix is maintained in
+[docs/compatibility.md](docs/compatibility.md) and
+[docs/verification.md](docs/verification.md). Windows and macOS builds and
+smoke tests are configured in GitHub Actions; see
+[docs/verification.md](docs/verification.md) for what has actually been run
+and what remains unverified.
 
-Кнопка «Фоновые задачи» сбоку или `Ctrl+Shift+F3` открывает общий список запусков.
-Введите название, абсолютный путь к локальному каталогу и команду, например
-`cargo test --workspace`. Нажмите «Запустить в фоне». Для локальных панелей
-подставляется каталог оболочки. Для SSH и контейнеров используется каталог
-запуска xTerm на этом компьютере.
+## Building from source
 
-- Задачи выполняются локально через `/bin/sh -c` с правами пользователя.
-  Для интерактивных команд с запросами ввода открывайте обычную панель.
-- «Вывод» показывает команду, каталог, продолжительность, статус и последние
-  строки терминала (экран и до 1000 строк истории в пределах буфера демона).
-- «Стоп» завершает группу процессов задачи после подтверждения. Отделившиеся
-  процессы с собственной группой могут продолжить работу.
-- Завершённый запуск можно повторить или удалить. Повтор создаёт новую запись.
-  Лимит в 64 записи включает завершённые запуски.
-- При закрытии интерфейса список и вывод остаются в памяти демона. Если
-  остались только задачи, при подключении откроются локальная вкладка и менеджер.
-  Команды и вывод задач не входят в снимок на диске. Не передавайте секреты
-  через командную строку.
+Prerequisites: Rust 1.100.1 (channel pinned in `rust-toolchain.toml`) with
+`rustfmt` and `clippy`, Cargo, and a C compiler/linker. On Linux, X11 and
+Wayland libraries are loaded at runtime by `eframe`.
 
-## Планировщик и уведомления
-
-В «Фоновых задачах» выберите «Планировщик». Укажите команду, каталог, задержку первого запуска и интервал в секундах. Например, задержка 30 и интервал 300 запускают команду через полминуты, затем через пять минут после каждого завершения. Интервал 0 означает однократный запуск. Повтор допускается от 5 секунд. Предел задержки и интервала составляет 365 дней. Одновременно доступно до 32 расписаний.
-
-- «Пауза» замораживает оставшееся время. «Продолжить» возобновляет отсчёт. Отмена расписания оставляет текущий запуск работающим. Его можно остановить отдельно в «Запусках».
-- При ошибке запуска демон ставит расписание на паузу. При заполнении журнала в 64 записи новый плановый запуск может вытеснить старейший завершённый плановый запуск.
-- Демон хранит расписания в памяти и выполняет их при закрытом окне. При остановке демона расписания исчезают. Снимок сессии их не содержит. Команда `xterm --list` показывает также ожидающие расписания.
-- Уведомления о завершении поступают в строку состояния. Демон хранит до 64 непрочитанных сообщений. Флажок «Системное уведомление» передаёт название и результат запуска через `notify-send` даже при закрытом окне. Для этого нужны установленная утилита и доступный сервис уведомлений рабочего стола. Не используйте секреты в названиях.
-
-Если остался процесс демона предыдущей версии, сначала сохраните раскладку и дождитесь завершения важных процессов. Перезапуск через панель демона завершит старые процессы и запустит новую версию. Закрытие окна само по себе версию демона не меняет.
-
-## Панель демона
-
-Кнопка «Демон» или `Ctrl+Shift+F4` открывает информацию о PID, времени работы,
-сокете, панелях, задачах и размере буфера. Данные обновляются раз в секунду.
-
-| Действие | Результат |
-|---|---|
-| Отсоединить окно | Закрывается интерфейс. Демон, панели и задачи продолжают работать |
-| Перезапустить | Завершаются все процессы панелей и фоновые задачи. В текущей раскладке открываются новые оболочки с учётом правил восстановления SSH |
-| Остановить и выйти | Завершаются процессы панелей и задачи, останавливается демон и закрывается окно |
-
-Перезапуск и остановка требуют подтверждения. В обоих случаях журналы и
-запуски задач теряются. Сохранённый на диске снимок остаётся без изменений.
-
-## Сохранение и восстановление
-
-Нажмите «Сохранить» или `Ctrl+Shift+S`. При запуске без аргументов xTerm сначала возвращает живые панели. Если их нет, он откроет последний снимок. Повторное сохранение заменяет его. Если
-после сохранения изменить раскладку и просто закрыть окно, снимок останется
-прежним. Запуск с явной командой пропускает восстановление. Удалить снимок
-можно через `Ctrl+Shift+Y`, открытые процессы продолжат работу.
-
-Снимок хранит пространства, вкладки, имена, активную панель каждой вкладки, пропорции
-сплитов, размеры шрифта, профили, рабочие каталоги и ID контейнеров.
-Для локальных панелей в Linux используется `/proc/<pid>/cwd`. На других
-платформах и для завершившихся оболочек сохраняется стартовый каталог.
-Если локальный каталог исчез, панель откроется в каталоге запуска xTerm
-с предупреждением. Если не удастся запустить профиль, его панель останется
-отключённой. Запускаются новые оболочки. Произвольные команды запуска,
-история вывода, содержимое переменных и состояние процессов не сохраняются.
-
-Каталог настроек — `$XDG_CONFIG_HOME/xterm-rs` или `~/.config/xterm-rs`.
-В нём находятся `session.json`, `preferences.json` и `prompt`.
-Темы и команды сохраняются независимо от снимка. Команды хранятся открытым
-текстом. Не записывайте в них пароли и токены. Выберите сохранённое имя
-для изменения команды. Кнопка «Вставить» открывает подтверждение и
-отправляет текст без Enter.
-
-## SSH и туннели
-
-1. Откройте **SSH** в боковой панели или нажмите `Ctrl+Shift+J`.
-2. Нажмите «+ Новый», задайте имя и адрес сервера. По умолчанию используется порт 22.
-   Логин и путь к ключу можно оставить пустыми. Для ключа подходит абсолютный путь
-   или `~/.ssh/id_ed25519`.
-3. При необходимости добавьте пробросы. Нажмите «Сохранить и подключить».
-   «Только туннели» запускает SSH без удалённой оболочки. «Только оболочка»
-   открывает второй сеанс без повторного занятия портов. Сплит SSH-панели
-   тоже использует этот режим.
-4. Перед первым подключением сверьте отпечаток ключа сервера. Запросы
-   пароля и кодовой фразы обрабатывает OpenSSH в панели терминала.
-   Отключите трансляцию ввода перед вводом секретов.
-5. Чтобы повторить подключение при следующем запуске, оставьте включённым
-   «Подключаться при восстановлении сохранённой сессии» и сохраните раскладку
-   через `Ctrl+Shift+S`. Сохранение самого профиля не меняет снимок.
-
-Панель показывает адрес и запрошенные пробросы. Метки SSH и TUN открывают
-менеджер для этой панели. Там можно отключить процесс или повторить
-подключение после выхода. Закрытие панели завершает её туннели.
-Чтобы убрать панель из снимка, после закрытия заново сохраните сессию.
-
-### Направления проброса
-
-| Тип | Порт приёма | Куда подключаться |
-|---|---|---|
-| Локальный `-L` | На этом компьютере | Адрес и порт со стороны SSH-сервера |
-| Обратный `-R` | На SSH-сервере | Адрес и порт со стороны этого компьютера |
-| SOCKS5 `-D` | На этом компьютере | Назначение выбирает приложение |
-
-Для порта приёма xTerm запрашивает привязку к `127.0.0.1`. При обратном
-пробросе фактическая привязка зависит также от настроек сервера.
-Если OpenSSH не может создать проброс, подключение завершается с ошибкой.
-Доступность конечного сервиса проверяется при обращении к нему.
-
-### Раздельная маршрутизация по доменам
-
-Включите SOCKS5, укажите порт и список доменов через запятую, например
-`example.org, internal.example.net`. Нажмите «Сохранить и экспортировать PAC».
-Путь к файлу `ssh-<id>.pac` копируется в буфер обмена. Выберите этот файл
-в приложении, поддерживающем локальную автонастройку прокси PAC и SOCKS5.
-Откройте профиль с пробросами. Перечисленные домены и их поддомены используют
-SOCKS5, остальные адреса идут напрямую. Для выбранных доменов PAC не предлагает
-прямой запасной маршрут. После изменения правил экспортируйте файл повторно
-и обновите настройки приложения. При удалении профиля экспортированный файл
-остаётся на диске. Системные маршруты, DNS и VPN xTerm не перенастраивает.
-
-### Хранение и восстановление
-
-Профили находятся в `ssh.json` рядом с `session.json`. xTerm сохраняет
-адрес, логин, путь к ключу и правила проброса. Пароли и содержимое ключей
-не записываются. Команда `ssh` запускается напрямую с `-F none`, поэтому
-алиасы и настройки из `~/.ssh/config` и системного ssh_config не применяются.
-Можно использовать локальный ssh-agent. Пересылка агента и X11 отключены.
-
-Снимок хранит ID профиля и режим запуска. При восстановлении с диска выполняется одна
-попытка с актуальными настройками профиля. При необходимости OpenSSH снова
-запросит подтверждение или пароль. Для входа без ввода используйте известный
-сервер и ключ, доступный через агент. Если профиль удалён или автоподключение
-отключено, панель остаётся без процесса. Рабочий каталог и процессы на
-удалённой машине не восстанавливаются. Непрерывных повторов при обрыве связи нет.
-
-## Трансляция
-
-В `Ctrl+Shift+B` выберите получателей среди панелей всех вкладок. При
-активной трансляции ввод из любой отмеченной панели идёт всей группе,
-включая сочетания клавиш и пароли. Вставка требует подтверждения. Остальные
-панели независимы. Опциональные дополнительные окна показывают вывод
-получателей в режиме просмотра. Закрытие окна просмотра останавливает
-трансляцию. Трансляция не восстанавливается после перезапуска.
-
-## Оболочки и контейнеры
-
-Выбор профиля запускает установленную программу из PATH. Доступны системная
-оболочка, Bash, Zsh, Fish, sh, PowerShell 7 (pwsh) и Windows PowerShell.
-Zsh даёт привычную для macOS оболочку. Программы и ОС нужно устанавливать отдельно.
-
-Для изолированной вкладки выберите локальный образ с /bin/sh, sleep, cat и
-readlink. Требуется работающий Podman или Docker. xTerm создаёт контейнер
-без подключения сети и каталогов хоста, с ограничениями памяти и числа
-процессов. Скачивания образов нет. Сплиты выполняются в том же контейнере.
-Панели помечаются BOX. Для восстановления нужен тот же движок и существующий
-контейнер. При запуске xTerm стартует остановленный контейнер и открывает
-новые оболочки в сохранённых каталогах. Файлы остаются в самом контейнере.
-Удаление снимка и закрытие терминала не останавливают и не удаляют контейнер.
-Чтобы остановить его вместе со всеми процессами, сохраните сессию, затем
-выберите `Ctrl+Shift+I` в его панели и нажмите «Остановить контейнер».
-
-
-## Приглашение оболочки
-
-В диалоге `Ctrl+Shift+U` можно задать текст PS1 для новых сеансов Bash и sh.
-В Bash работают подстановки `{user}`, `{host}`, `{dir}` и `{cwd}`.
-Поля `{branch}` и `{commit}` запрашивают ветку и короткий хеш через Git при каждом
-показе приглашения в Bash. Поле `{ip}` показывает локальный IPv4 для маршрута
-по умолчанию на момент открытия оболочки. Пример шаблона —
-`{ip} {dir} {branch} {commit} ❯ `. Для sh без Bash используйте обычный текст.
-Пустая настройка возвращает оформление оболочки. Файл хранится в
-`$XDG_CONFIG_HOME/xterm-rs/prompt` или `~/.config/xterm-rs/prompt`.
-Файлы инициализации оболочки не меняются. Для Bash при включённой настройке
-задаётся одноразовый PROMPT_COMMAND. Пользовательские хуки и темы оболочки
-могут переопределить приглашение.
-
-## Управление
-
-| Действие | Клавиши |
-|---|---|
-| Выделить текст | перетаскивание левой кнопкой мыши |
-| Выделить слово или строку | двойной или тройной щелчок |
-| Копировать выделение | `Ctrl+Shift+C` |
-| Выделить текст или прокрутить историю при захвате мыши программой | удерживать `Shift` |
-| Вставить текст | `Ctrl+V` или `Ctrl+Shift+V` |
-| Прервать процесс | `Ctrl+C` |
-| Прокрутить историю | колесо мыши, `Shift+PageUp`, `Shift+PageDown` |
-| Увеличить/уменьшить шрифт | `Ctrl+Shift+=`, `Ctrl+Shift+-` |
-| Сбросить размер шрифта | `Ctrl+0` |
-
-Когда программа включает поддержку мыши, xTerm передаёт ей нажатия, отпускания,
-движение и прокрутку в запрошенном режиме. Для проверки в Vim выполните
-`:set mouse=a`. Обычный щелчок перемещает курсор, а с зажатым Shift можно
-выделить текст для копирования.
-
-## Буфер обмена и безопасность
-
-- xTerm игнорирует чтение и запись системного буфера через OSC 52, в том числе по SSH.
-- Перед вставкой удаляются управляющие символы, за исключением табуляции и
-  нормализованных переводов строк. Если текст изменился, содержит переносы,
-  табуляцию или превышает 4096 байт, появится диалог. Отмена по `Esc`.
-  Для длинного текста видно только первые 2000 символов. Подтверждение
-  отправляет весь очищенный текст, включая завершающий перенос строки.
-- Панель показывает программу без аргументов. Приложения могут менять заголовок
-  окна через ANSI-последовательности. Процессы работают с правами пользователя
-  и имеют обычный доступ к его файлам. Изоляция включается только для контейнерных панелей.
-
-## Разработка
-
-```bash
+```sh
+cargo build --workspace --release --locked
+cargo test --workspace --locked -- --test-threads=1
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
-cargo check --workspace --all-targets
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
 ```
 
-### Структура
+Local packaging helpers:
 
-- `crates/core` (`xterm-core`) — протокол IPC, размеры терминала, палитра и проверка доступа;
-- `crates/daemon` (`xterm-daemon`, бинарник `xtermd`) — жизненный цикл PTY, VT-ответы, буфер и подключение клиентов;
-- корневой пакет `xterm` — графический клиент на egui;
-- `src/ipc.rs` — запуск демона и соединение с ним;
-- `src/terminal.rs` — клиентская копия терминала и поток чтения IPC;
-- `src/input.rs` — преобразование клавиш и clipboard-данных в байты PTY;
-- `src/mouse.rs` — выделение, прокрутка и передача событий мыши в PTY;
-- `src/render.rs` — отрисовка сетки терминала и курсора;
-- `src/colors.rs` — палитра и преобразование ANSI-цветов;
-- `src/app.rs` — вкладки, палитра и диалоги;
-- `src/app/chrome.rs` — боковые панели и центр настроек;
-- `src/blocks.rs` — обработка OSC 133 и история блоков;
-- `src/search.rs` — поиск по сетке терминала;
-- `src/project.rs` и `src/app/projects.rs` — проверка и запуск декларативного окружения;
-- `src/perf.rs` — нагрузочный тест для Linux;
-- `src/app/spaces.rs` — именованные рабочие пространства;
-- `src/app/management.rs` — панель демона и фоновые задачи;
-- `src/pane.rs` — отдельный сеанс терминала;
-- `src/workspace.rs` — дерево панелей, команды и меню;
-- `src/session.rs` и `src/app/storage.rs` — снимки и восстановление;
-- `src/ssh.rs` и `src/app/connections.rs` — профили OpenSSH, пробросы, PAC и менеджер подключений;
-- `src/profile.rs` — оболочки и контейнеры;
-- `src/prompt.rs` — настройка приглашения.
+```sh
+# Linux (deb, rpm, Arch package, AppImage, portable tarball)
+scripts/package-linux.sh --version 1.0.0 --arch amd64 \
+  --bin-dir target/release --out-dir dist --formats deb,rpm,arch,appimage,tar
 
-## Производительность
+# Windows (PowerShell; requires Inno Setup 6.3+)
+pwsh scripts/package-windows.ps1 -Version 1.0.0 -BinDir target\release -OutDir dist
 
-[Результаты замеров, команды воспроизведения и ограничения теста](docs/performance.md). Настройка «Строк истории в новых панелях» доступна в разделе «Настройки → Терминал». На компьютере с небольшим объёмом ОЗУ можно выбрать 2 000 строк вместо стандартных 10 000.
+# macOS (requires hdiutil and lipo)
+scripts/package-macos.sh --version 1.0.0 --arch-label universal \
+  --arm-bin-dir target/aarch64-apple-darwin/release \
+  --x86-bin-dir target/x86_64-apple-darwin/release --out-dir dist
+```
 
-## Статус дорожной карты
+See [docs/building.md](docs/building.md) and [docs/release.md](docs/release.md)
+for packaging prerequisites, CI/CD details, versioning and the draft release
+process.
 
-| Этап | Состояние |
-|---|---|
-| 1. Command Blocks для Zsh и Fish | Готово. Добавлена также поддержка PowerShell с PSReadLine |
-| 2. Планировщик фоновых задач и уведомления | Готово для работающего демона. Однократные и повторные запуски |
-| 3. Профили проектов и настройка сочетаний клавиш | Готово. Локальные профили, xterm.json и настраиваемые сочетания |
-| 4. Замеры задержки ввода и расхода памяти при интенсивном выводе | Готово. Проведены замеры PTY, сетки и RSS, оптимизированы IPC и отрисовка |
+## Additional documents
 
-## Лицензия
+- [docs/installation.md](docs/installation.md) — packages, silent install,
+  upgrade/uninstall, configuration paths.
+- [docs/compatibility.md](docs/compatibility.md) — minimum OS versions,
+  runtime requirements and limitations.
+- [docs/building.md](docs/building.md) — build and packaging prerequisites.
+- [docs/release.md](docs/release.md) — versioning, CI/CD and draft releases.
+- [docs/signing.md](docs/signing.md) — current signing status and future
+  Authenticode/Developer ID requirements.
+- [docs/verification.md](docs/verification.md) — verification matrix and
+  known gaps.
+- [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
+  [SECURITY.md](SECURITY.md).
 
-Проект распространяется на условиях [xTerm Non-Commercial License 1.0](LICENSE).
+## Repository layout
 
-- Бесплатное использование, изменение, распространение, форки, аудиты безопасности и предложения по улучшению разрешены только в некоммерческих целях.
-- Любое коммерческое использование запрещено для всех, кроме автора, без его предварительного письменного разрешения.
-- Во всех копиях и производных работах обязательно сохранение авторства: **toxxxaka (AK)** — <https://0x870x4k3r.tech/>.
-- По вопросам коммерческого лицензирования обращайтесь через <https://0x870x4k3r.tech/>.
+- `crates/core` (`xterm-core`): shared IPC protocol, terminal sizes, palette,
+  platform paths/shell helpers, platform-specific transport and security checks.
+- `crates/daemon` (`xterm-daemon`, binary `xtermd`): PTY lifecycle, VT replies,
+  replay buffer, tasks, schedules and client subscriptions.
+- Root package `xterm`: `egui` client, terminal rendering, input handling,
+  workspaces, projects, SSH UI and session persistence.
+- `packaging/`: Linux desktop/AppStream/RPM assets, Windows Inno Setup
+  template and manifest, macOS `Info.plist`.
+- `scripts/`: icon generator, package builders, SBOM generator, artifact
+  verifier and version consistency checks.
+- `.github/workflows/`: CI validation and tag-driven release pipeline.
+
+## Security and privacy
+
+- OSC 52 clipboard reads/writes are ignored, including over SSH.
+- Paste sanitization strips unsafe control characters and prompts for changed,
+  multi-line, tabbed or large (>4096 byte) pastes.
+- Secret-like output can be redacted in audit logs; configuration files such
+  as `ssh.json` and saved commands may contain sensitive metadata and are
+  stored as plain text. Protect your user profile and do not put passwords or
+  tokens into command lines.
+- Local processes run with the current user's privileges; container profiles
+  are the only isolation boundary.
+- No automatic updater is included. Release publishing is intentionally a
+  draft-then-review workflow.
+
+## Performance
+
+See [docs/performance.md](docs/performance.md) for Linux benchmarks, commands
+to reproduce them and their limitations.
+
+## Status
+
+The original feature roadmap (Command Blocks for Zsh/Fish/PowerShell, task
+scheduler/notifications, declarative project profiles and custom keybindings,
+and input/memory profiling) is implemented. Cross-platform distribution
+scaffolding and CI/CD are in place; see
+[docs/verification.md](docs/verification.md) for what has been verified in
+which environment.
+
+## License
+
+0xTerm is distributed under the [xTerm Non-Commercial License 1.0](LICENSE).
+
+- Free use, modification, distribution, forks, security audits and improvement
+  proposals are permitted for non-commercial purposes only.
+- Any commercial use is prohibited for everyone except the author without
+  prior written permission.
+- All copies and derivative works must preserve attribution to
+  **toxxxaka (AK)** — <https://0x870x4k3r.tech/>.
+- For commercial licensing, contact the author via
+  <https://0x870x4k3r.tech/>.
 
 Copyright (c) 2026 toxxxaka (AK). All rights reserved.

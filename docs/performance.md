@@ -1,6 +1,6 @@
-# Профилирование xTerm на Linux
+# Linux performance profiling
 
-Для воспроизведения запустите каждый замер отдельным процессом из корня проекта.
+Run each benchmark as a separate process from the repository root:
 
 ```sh
 cargo test --release --offline -p xterm perf::workload -- --ignored --nocapture
@@ -8,31 +8,55 @@ XT_HISTORY=2000 cargo test --release --offline -p xterm perf::workload -- --igno
 XT_LINES=400000 cargo test --release --offline -p xterm perf::workload -- --ignored --nocapture
 ```
 
-Тест использует реальный PTY, поток демона с Unix-сокетом и клиентскую сетку в одном тестовом процессе. Для генерации данных нужны `/bin/sh`, `stty`, `cat`, `yes`, `head`. Пиковая память относится ко всему тестовому процессу. Видеодрайвер, композитор и отдельное графическое окно в замер не входят.
+The test uses a real PTY, the daemon stream over a Unix socket and the client
+grid in one process. Generating data requires `/bin/sh`, `stty`, `cat`, `yes`
+and `head`. Peak memory covers the whole test process; the video driver,
+compositor and a separate graphical window are not included.
 
-## Результаты
+## Results
 
-Медианы пяти отдельных запусков каждой версии на этой машине. Первые две колонки используют одинаковый предел истории 10 000 строк. Последняя показывает, сколько памяти можно сэкономить при меньшей глубине прокрутки.
+Medians of five separate runs of each version on the original development
+machine. The first two columns use the same 10,000-line history limit; the last
+column shows memory savings with a shorter scrollback.
 
-| Измерение | До | После | После, 2 000 строк |
-|---|---:|---:|---:|
-| Пустая сетка, мкс | 192,4 | 47,1 | 49,4 |
-| Строки по 33 символа, мкс | 223,5 | 126,1 | 126,5 |
-| Строки по 108 символов, мкс | 291,7 | 264,1 | 272,8 |
-| Эхо PTY, медиана, мкс | 47,3 | 46,2 | 48,5 |
-| Эхо PTY, p95, мкс | 64,5 | 62,6 | 63,9 |
-| 50 000 строк, мс | 128 | 100 | 97 |
-| Прирост RSS при выводе, КиБ | 31 656 | 31 648 | 9 104 |
-| Пиковый RSS процесса, КиБ | 48 460 | 48 388 | 25 840 |
+| Measurement | Before | After | After, 2,000 lines |
+| --- | ---: | ---: | ---: |
+| Empty grid, µs | 192.4 | 47.1 | 49.4 |
+| 33-character rows, µs | 223.5 | 126.1 | 126.5 |
+| 108-character rows, µs | 291.7 | 264.1 | 272.8 |
+| PTY echo median, µs | 47.3 | 46.2 | 48.5 |
+| PTY echo p95, µs | 64.5 | 62.6 | 63.9 |
+| 50,000 lines, ms | 128 | 100 | 97 |
+| RSS growth while printing, KiB | 31,656 | 31,648 | 9,104 |
+| Peak RSS of process, KiB | 48,460 | 48,388 | 25,840 |
 
-Для сетки 120 × 40 измеряется построение кадра egui вместе с тесселяцией. После 30 прогревочных кадров берётся медиана 300 кадров. Ввод измеряется от записи одного байта до обновления сетки после эха через `cat`, с активным ожиданием в тесте. После прогрева используется 500 итераций. Время эха меняется в пределах разброса измерений. По этим данным нельзя сделать вывод о заметном ускорении ввода с клавиатуры до экрана.
+For the 120 × 40 grid, the measurement covers egui frame construction and
+tessellation. After 30 warm-up frames, the median of 300 frames is taken.
+Input latency is measured from writing one byte to grid update after echo via
+`cat`, with busy waiting in the test. After warm-up, 500 iterations are used.
+Echo timing varies within measurement noise; these numbers do not establish a
+visible keyboard-to-screen speedup.
 
-Нагрузка включает запуск дочернего процесса, передачу потока ASCII, разбор и завершение. Тест использует простой поток без оформления. Насыщенный ANSI-вывод и открытая панель Command Blocks создают другую нагрузку. При переполнении исходного буфера все три прогона на 150 000 строк оборвались. После изменений прошли три прогона на 150 000 и три на 400 000 строк с проверкой последней строки FINISHED. Медианы составили 268 и 615 мс соответственно.
+The workload includes spawning a child process, streaming ASCII, parsing and
+termination. It uses plain output without styling. Heavy ANSI output and an
+open Command Blocks panel produce a different workload. Before the changes,
+all three 150,000-line runs aborted when the replay buffer overflowed. After
+the changes, three 150,000-line and three 400,000-line runs completed with the
+last-line `FINISHED` check. Medians were 268 ms and 615 ms respectively.
 
-## Что изменилось
+## What changed
 
-- Пустые хвосты строк не требуют выделения массива оформленных ячеек и растеризации пробелов. Фоны, выделения и подчёркивания сохраняются.
-- IPC передаёт байты целым блоком. Длина и содержимое кадра отправляются одной операцией записи при возможности.
-- Перед вытеснением непрочитанных данных из журнала демон даёт активному подписчику до 100 мс на продвижение. При длительной остановке клиента подключение по-прежнему может оборваться. Объём журнала ограничен 4 МиБ на PTY.
-- Клиент сравнивает текущую раскладку с предыдущей до сериализации. Чистый текст до первого ESC не проходит через дополнительный разборщик Command Blocks. Просмотр фоновой задачи использует до 1 000 строк истории и обходится без разбора блоков.
-- В разделе «Настройки → Терминал» можно задать от 100 до 10 000 строк для новых панелей. Выбор 2 000 строк уменьшает доступную глубину поиска и прокрутки. Изменение не сокращает журнал демона и уже открытые панели.
+- Empty row tails avoid allocating a styled-cell array and rasterizing spaces.
+  Backgrounds, selections and underlines are preserved.
+- IPC sends byte blocks whole; frame length and content are written in one
+  operation where possible.
+- Before evicting unread data from the journal, the daemon gives the active
+  subscriber up to 100 ms to catch up. A long-stalled client can still be
+  disconnected. The journal is capped at 4 MiB per PTY.
+- The client compares the current layout with the previous one before
+  serializing. Plain text before the first ESC skips the extra Command Blocks
+  parser. Background task log viewing uses up to 1,000 history lines and skips
+  block parsing.
+- Settings → Terminal allows choosing 100–10,000 history lines for new panes.
+  Choosing 2,000 reduces search/scrollback depth; it does not shrink the
+  daemon journal or already-open panes.
