@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
 use portable_pty::CommandBuilder;
+use xterm_core::{CommandSpec, transport};
 use std::{
     fs,
-    os::unix::net::UnixStream,
     path::PathBuf,
     process::{Child, Command},
     thread,
@@ -39,7 +39,7 @@ impl Fixture {
             .unwrap();
         Self { root, child }
     }
-    fn socket(&self) -> UnixStream {
+    fn socket(&self) -> transport::Stream {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             for dir in fs::read_dir(&self.root).unwrap().flatten() {
@@ -47,8 +47,8 @@ impl Fixture {
                     continue;
                 }
                 for file in fs::read_dir(dir.path()).unwrap().flatten() {
-                    if file.path().extension().is_some_and(|e| e == "sock") {
-                        if let Ok(stream) = UnixStream::connect(file.path()) {
+                    if file.path().extension().is_some_and(|e| e == "sock" || e == "endpoint") {
+                        if let Ok(stream) = transport::connect(&file.path()) {
                             stream
                                 .set_read_timeout(Some(Duration::from_secs(5)))
                                 .unwrap();
@@ -82,7 +82,7 @@ fn task_output_outlives_ipc_and_stop_ends_daemon() {
     };
     let Reply::Pane(job) = f.request(Request::RunTask(
         spec,
-        Box::new(CommandBuilder::new("/bin/sh")),
+        CommandSpec::from_builder(&CommandBuilder::new("/bin/sh")),
     )) else {
         panic!()
     };
@@ -122,7 +122,7 @@ fn timer_runs_without_clients_and_reports_once() {
     };
     f.request(Request::Schedule(
         spec,
-        Box::new(CommandBuilder::new("/bin/sh")),
+        CommandSpec::from_builder(&CommandBuilder::new("/bin/sh")),
     ));
     let Reply::Schedules(plans) = f.request(Request::Schedules) else {
         panic!()

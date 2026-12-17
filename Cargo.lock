@@ -3654,6 +3654,7 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "bincode",
+ "getrandom",
  "portable-pty",
  "regex",
  "rustix 1.1.6",

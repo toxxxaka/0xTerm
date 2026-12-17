@@ -6,11 +6,11 @@ use alacritty_terminal::vte::ansi::Processor;
 use anyhow::{bail, Result};
 use portable_pty::CommandBuilder;
 use std::ffi::OsString;
-use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 pub use xterm_core::TerminalSize;
-use xterm_core::{receive, send, Input, Output, Reply, Request};
+use xterm_core::transport::Stream;
+use xterm_core::{receive, send, CommandSpec, Input, Output, Reply, Request};
 
 /// Relays terminal-engine events to the UI thread.
 pub struct EventProxy {
@@ -35,7 +35,7 @@ pub struct TerminalBackend {
     pub search: crate::search::Search,
     pub revision: Arc<std::sync::atomic::AtomicU64>,
     term: Arc<Mutex<Term<EventProxy>>>,
-    stream: Option<UnixStream>,
+    stream: Option<Stream>,
     pub handle: Option<u64>,
     pid: Option<u32>,
     status: Option<Receiver<String>>,
@@ -76,8 +76,9 @@ impl TerminalBackend {
         command.env("TERM_PROGRAM", "xTerm");
         command.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
 
+        let spec = CommandSpec::from_builder(&command);
         let Reply::Pane(info) =
-            ipc::request(Request::Spawn(Box::new(command), size, command_label))?
+            ipc::request(Request::Spawn(spec, size, command_label))?
         else {
             bail!("Invalid spawn response")
         };
@@ -282,7 +283,7 @@ impl Drop for TerminalBackend {
 
 fn build_command(command_args: Vec<OsString>) -> (OsString, Vec<OsString>, String) {
     if command_args.is_empty() {
-        let shell = std::env::var_os("SHELL").unwrap_or_else(|| OsString::from("/bin/sh"));
+        let shell = xterm_core::platform::default_shell();
         let label = shell.to_string_lossy().into_owned();
         return (shell, Vec::new(), label);
     }

@@ -216,7 +216,7 @@ impl TerminalApp {
                         let (r, _) = ui.allocate_exact_size(vec2(29., 27.), Sense::hover());
                         ui.painter().rect_filled(r, 7, MINT);
                         glyph(ui, Palette, r.center(), colors::BACKGROUND);
-                        ui.label(RichText::new("xTerm").size(21.).strong());
+                        ui.label(RichText::new("0xTerm").size(21.).strong());
                     });
                     ui.add_space(7.);
                     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {

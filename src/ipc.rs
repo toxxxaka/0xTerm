@@ -1,17 +1,17 @@
 use anyhow::{bail, Result};
-use std::os::unix::net::UnixStream;
+use xterm_core::transport::Stream;
 use xterm_core::{exchange, Endpoint, Info, Reply, Request};
 
 #[cfg(not(test))]
-fn socket() -> Result<UnixStream> {
+fn socket() -> Result<Stream> {
     Ok(Endpoint::current()?.connect()?)
 }
 
 // Use the actual wire protocol with a private server for each unit test.
 #[cfg(test)]
-fn socket() -> Result<UnixStream> {
+fn socket() -> Result<Stream> {
     thread_local! {
-        static SERVER:std::sync::mpsc::Sender<UnixStream>={
+        static SERVER:std::sync::mpsc::Sender<Stream>={
             let (tx,rx)=std::sync::mpsc::channel();
             std::thread::spawn(move||{
                 let mut server=xterm_daemon::Server::default();
@@ -20,14 +20,14 @@ fn socket() -> Result<UnixStream> {
             tx
         };
     }
-    let (a, b) = UnixStream::pair()?;
+    let (a, b) = xterm_core::transport::pair()?;
     SERVER.with(|s| s.send(b))?;
     Ok(a)
 }
 pub fn request(req: Request) -> Result<Reply> {
     exchange(&mut socket()?, &req)
 }
-pub fn attach(id: u64) -> Result<(Info, UnixStream)> {
+pub fn attach(id: u64) -> Result<(Info, Stream)> {
     let mut stream = socket()?;
     let Reply::Pane(info) = exchange(&mut stream, &Request::Attach(id))? else {
         bail!("Invalid attach response")
@@ -51,20 +51,34 @@ pub fn ensure_running(endpoint: &Endpoint, require_live: bool) -> Result<()> {
         if require_live {
             bail!("Нет работающего демона xTerm: {e}");
         }
-        use std::{
-            os::unix::process::CommandExt,
-            process::{Command, Stdio},
-        };
+        use std::process::{Command, Stdio};
         let exe = std::env::current_exe()?;
         let mut cmd = Command::new(exe);
         cmd.arg("--daemon")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .current_dir("/");
-        // Leave the launching terminal's session before exec.
-        unsafe {
-            cmd.pre_exec(xterm_core::detach);
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.current_dir("/");
+            // Leave the launching terminal's session before exec.
+            unsafe {
+                cmd.pre_exec(xterm_core::detach);
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            if let Some(dir) = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+            {
+                cmd.current_dir(dir);
+            }
+            // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: the daemon has no
+            // console and keeps running after the GUI window closes.
+            cmd.creation_flags(0x0000_0008 | 0x0000_0200);
         }
         let mut child = cmd.spawn()?;
         for _ in 0..150 {
@@ -95,7 +109,7 @@ pub fn restart() -> Result<()> {
     if endpoint.connect().is_ok() {
         request(Request::Stop)?;
         for _ in 0..100 {
-            if !endpoint.0.exists() {
+            if !endpoint.exists() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));

@@ -14,7 +14,6 @@ use std::{
     collections::{BTreeMap, VecDeque},
     io::{self, Read, Write},
     net::Shutdown,
-    os::unix::net::{UnixListener, UnixStream},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Condvar, Mutex,
@@ -22,6 +21,7 @@ use std::{
     thread,
     time::Duration,
 };
+use xterm_core::transport::Stream;
 use xterm_core::{receive, send, Endpoint, Info, Input, Output, Reply, Request, TerminalSize};
 
 const HISTORY: usize = 4 * 1024 * 1024;
@@ -125,7 +125,7 @@ impl Journal {
             .unwrap()
             .0
     }
-    fn stream(&self, mut socket: &UnixStream, done: &AtomicBool) -> Result<()> {
+    fn stream(&self, mut socket: &Stream, done: &AtomicBool) -> Result<()> {
         let position = Arc::new(AtomicU64::new(0));
         let (mut cursor, initial) = {
             let mut h = self.inner.lock().unwrap();
@@ -286,7 +286,7 @@ impl Process {
     fn info(&self) -> Info {
         self.log.inner.lock().unwrap().info.clone()
     }
-    fn subscribe(self: Arc<Self>, mut socket: UnixStream) -> Result<()> {
+    fn subscribe(self: Arc<Self>, mut socket: Stream) -> Result<()> {
         let out = socket.try_clone()?;
         let done = Arc::new(AtomicBool::new(false));
         let flag = done.clone();
@@ -350,9 +350,10 @@ impl Task {
         }
     }
     fn stop(&self) {
-        // The PTY child is a session leader. Stop the foreground pipeline as well.
+        // Stop the whole foreground pipeline, not only the shell process.
         let mut guard = self.process.child.lock().unwrap();
         if let Some(mut child) = guard.take() {
+            #[cfg(unix)]
             if let Some(group) = child
                 .process_id()
                 .and_then(|n| rustix::process::Pid::from_raw(n as i32))
@@ -360,6 +361,17 @@ impl Task {
                 let _ = rustix::process::kill_process_group(group, rustix::process::Signal::TERM);
                 thread::sleep(Duration::from_millis(80));
                 let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+            }
+            #[cfg(windows)]
+            if let Some(pid) = child.process_id() {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("taskkill.exe")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .creation_flags(0x0800_0000)
+                    .status();
             }
             let _ = child.kill();
             let _ = child.wait();
@@ -416,12 +428,12 @@ impl Server {
                 }))
             }
             Request::RunTask(spec, cmd) => {
-                return self.launch(spec, *cmd, false, false).map(Reply::Pane)
+                return self.launch(spec, cmd.into_builder(), false, false).map(Reply::Pane)
             }
             Request::RunNotified(spec, cmd) => {
-                return self.launch(spec, *cmd, true, false).map(Reply::Pane)
+                return self.launch(spec, cmd.into_builder(), true, false).map(Reply::Pane)
             }
-            Request::Schedule(spec, cmd) => self.schedule(spec, *cmd)?,
+            Request::Schedule(spec, cmd) => self.schedule(spec, cmd.into_builder())?,
             Request::Schedules => {
                 return Ok(Reply::Schedules(
                     self.schedules.iter().map(|(&id, e)| e.info(id)).collect(),
@@ -455,12 +467,13 @@ impl Server {
                 ))
             }
             Request::Layout(data) => self.layout = data,
-            Request::Spawn(cmd, size, label) => {
+            Request::Spawn(spec, size, label) => {
+                let cmd = spec.into_builder();
                 let line=cmd.get_argv().iter().map(|v|v.to_string_lossy()).collect::<Vec<_>>().join(" ");
                 self.security.check(xterm_core::security::Event::Process,&line)?;
                 ensure!(self.processes.len() < 128, "Лимит 128 панелей");
                 self.serial += 1;
-                let process = Process::spawn(self.serial, *cmd, size, label)?;
+                let process = Process::spawn(self.serial, cmd, size, label)?;
                 let info = process.info();
                 self.processes.insert(info.id, process);
                 return Ok(Reply::Pane(info));
@@ -490,7 +503,7 @@ impl Server {
         }
         Ok(Reply::Ok)
     }
-    pub fn handle(&mut self, mut stream: UnixStream) -> Result<bool> {
+    pub fn handle(&mut self, mut stream: Stream) -> Result<bool> {
         xterm_core::check_peer(&stream)?;
         stream.set_read_timeout(Some(Duration::from_secs(3)))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -517,34 +530,46 @@ impl Server {
 pub fn run() -> Result<()> {
     let endpoint = Endpoint::current()?;
     let _lock = endpoint.lock("daemon")?;
-    if endpoint.0.exists() {
-        std::fs::remove_file(&endpoint.0)?;
+    if endpoint.exists() {
+        endpoint.cleanup();
     }
-    let listener = UnixListener::bind(&endpoint.0)?;
+    let listener = endpoint.bind()?;
     let mut server = Server{security:xterm_core::security::Engine::new(xterm_core::security::root()?),..Default::default()};
     loop {
-        use rustix::event::{poll, PollFd, PollFlags, Timespec};
         server.tick();
-        let mut fds = [PollFd::new(&listener, PollFlags::IN)];
-        let timeout = server.timed().then_some(Timespec {
-            tv_sec: 0,
-            tv_nsec: 250_000_000,
-        });
-        match poll(&mut fds, timeout.as_ref()) {
-            Ok(0) | Err(rustix::io::Errno::INTR) => continue,
+        match listener.accept() {
+            Ok(stream) => {
+                if server.handle(stream).unwrap_or(false) {
+                    break;
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                let pause = if server.timed() { 20 } else { 50 };
+                thread::sleep(Duration::from_millis(pause));
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::PermissionDenied
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::InvalidData
+                ) =>
+            {
+                // Reject malformed or unauthenticated local probes without
+                // stopping the daemon.
+                continue;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e.into()),
-            Ok(_) => {}
-        }
-        let (stream, _) = listener.accept()?;
-        if server.handle(stream).unwrap_or(false) {
-            break;
         }
     }
-    std::fs::remove_file(endpoint.0)?;
+    endpoint.cleanup();
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::time::Instant;
@@ -565,7 +590,7 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(10));
         }
-        let (mut client, server) = UnixStream::pair().unwrap();
+        let (mut client, server) = xterm_core::transport::pair().unwrap();
         client
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();

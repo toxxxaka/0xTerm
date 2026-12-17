@@ -1,4 +1,4 @@
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
 use portable_pty::CommandBuilder;
 use std::{
     fs,
@@ -6,12 +6,7 @@ use std::{
 };
 
 pub fn path() -> Result<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))
-        .context("Нет каталога настроек")?;
-    Ok(base.join("xterm-rs/prompt"))
+    Ok(xterm_core::platform::config_root()?.join("prompt"))
 }
 pub fn load() -> Result<String> {
     match fs::read_to_string(path()?) {

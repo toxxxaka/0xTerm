@@ -8,7 +8,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
-use xterm_core::{Request, ScheduleSpec, TaskSpec};
+use xterm_core::{CommandSpec, Request, ScheduleSpec, TaskSpec};
 
 const BOOK: &str = "projects.json";
 const MAX: usize = 256 * 1024;
@@ -188,17 +188,18 @@ impl TerminalApp {
         self.reveal = true;
         let mut errors = vec![];
         for j in p.tasks {
-            let mut cmd = portable_pty::CommandBuilder::new("/bin/sh");
+            let mut cmd = xterm_core::platform::task_shell();
             for (k, v) in &p.env {
                 cmd.env(k, v);
             }
+            let cmd = CommandSpec::from_builder(&cmd);
             let task = TaskSpec {
                 name: j.name.clone(),
                 cwd: j.cwd,
                 command: j.command,
             };
             let request = if j.delay == 0 && j.interval.is_none() {
-                Request::RunTask(task, Box::new(cmd))
+                Request::RunTask(task, cmd)
             } else {
                 Request::Schedule(
                     ScheduleSpec {
@@ -207,7 +208,7 @@ impl TerminalApp {
                         interval: j.interval,
                         desktop: false,
                     },
-                    Box::new(cmd),
+                    cmd,
                 )
             };
             if let Err(e) = ipc::request(request) {
@@ -368,7 +369,7 @@ impl TerminalApp {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     fn app(ctx: &egui::Context) -> TerminalApp {

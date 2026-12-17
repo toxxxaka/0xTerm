@@ -12,4 +12,6 @@ xterm-core = {path="../core"}
 alacritty_terminal = "0.26"
 anyhow = "1"
 portable-pty = "0.9"
+
+[target.'cfg(unix)'.dependencies]
 rustix = {version="1", features=["process","event"]}

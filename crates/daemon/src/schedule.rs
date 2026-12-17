@@ -1,9 +1,9 @@
 use super::*;
 use xterm_core::security::Event;
-use xterm_core::{ScheduleInfo, ScheduleSpec};
+use xterm_core::{CommandSpec, ScheduleInfo, ScheduleSpec};
 pub(super) struct Entry {
     spec: ScheduleSpec,
-    cmd: CommandBuilder,
+    cmd: CommandSpec,
     due: Instant,
     paused: Option<Duration>,
     running: Option<u64>,
@@ -74,7 +74,7 @@ impl Server {
             "Лимит 64 задачи. Удалите завершённые запуски."
         );
         cmd.cwd(&spec.cwd);
-        cmd.args(["-c", &spec.command]);
+        xterm_core::platform::append_script(&mut cmd, &spec.command);
         cmd.env("TERM", "xterm-256color");
         self.serial += 1;
         let started = Instant::now();
@@ -111,7 +111,7 @@ impl Server {
             Entry {
                 due: Instant::now() + Duration::from_secs(spec.delay),
                 spec,
-                cmd,
+                cmd: CommandSpec::from_builder(&cmd),
                 running: None,
                 paused: None,
                 error: None,
@@ -129,15 +129,34 @@ impl Server {
         }
         self.notices.push_back(msg.clone());
         if desktop {
-            let msg = msg
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;");
-            thread::spawn(move || {
-                let _ = std::process::Command::new("notify-send")
-                    .args(["--app-name=xTerm", "--", "xTerm", &msg])
-                    .status();
-            });
+            #[cfg(target_os = "linux")]
+            {
+                let msg = msg
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;");
+                thread::spawn(move || {
+                    let _ = std::process::Command::new("notify-send")
+                        .args(["--app-name=0xTerm", "--", "0xTerm", &msg])
+                        .status();
+                });
+            }
+            #[cfg(target_os = "macos")]
+            {
+                thread::spawn(move || {
+                    let script = format!(
+                        "display notification \"{}\" with title \"0xTerm\"",
+                        msg.replace('\\', "\\\\").replace('"', "\\\"")
+                    );
+                    let _ = std::process::Command::new("osascript")
+                        .args(["-e", &script])
+                        .status();
+                });
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            {
+                let _ = msg;
+            }
         }
     }
     pub(super) fn tick(&mut self) {
@@ -166,7 +185,7 @@ impl Server {
                 }
             }
             if e.running.is_none() && e.paused.is_none() && e.due <= now {
-                match self.launch(e.spec.task.clone(), e.cmd.clone(), e.spec.desktop, true) {
+                match self.launch(e.spec.task.clone(), e.cmd.clone().into_builder(), e.spec.desktop, true) {
                     Ok(job) => {
                         if e.spec.interval.is_none() {
                             continue;
@@ -188,7 +207,7 @@ impl Server {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     fn plan(interval: Option<u64>) -> ScheduleSpec {

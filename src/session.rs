@@ -160,6 +160,11 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
+        #[cfg(windows)]
+        if path.exists() {
+            // std::fs::rename cannot replace an existing destination on Windows.
+            fs::remove_file(path)?;
+        }
         fs::rename(&temp, path)
     })();
     if result.is_err() {

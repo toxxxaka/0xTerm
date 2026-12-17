@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-use xterm_core::{Dashboard, Reply, Request, TaskInfo, TaskSpec};
+use xterm_core::{CommandSpec, Dashboard, Reply, Request, TaskInfo, TaskSpec};
 use xterm_core::{ScheduleInfo, ScheduleSpec};
 
 // Keep IPC waits out of the paint loop, including while the daemon restarts.
@@ -91,11 +91,11 @@ impl Manager {
         Ok(())
     }
     fn run(&mut self, ctx: &egui::Context, spec: TaskSpec) -> Result<()> {
-        let cmd = portable_pty::CommandBuilder::new("/bin/sh");
+        let cmd = CommandSpec::from_builder(&xterm_core::platform::task_shell());
         let req = if self.desktop {
-            Request::RunNotified(spec, Box::new(cmd))
+            Request::RunNotified(spec, cmd)
         } else {
-            Request::RunTask(spec, Box::new(cmd))
+            Request::RunTask(spec, cmd)
         };
         let Reply::Pane(info) = ipc::request(req)? else {
             bail!("Нет ответа о запуске")
@@ -193,7 +193,7 @@ impl Manager {
                 ui.small("Для планировщика обновите демон");
             }
         });
-        ui.small("Команды /bin/sh на этом компьютере. Расписания действуют до остановки демона.");
+        ui.small("Команды локальной оболочки на этом компьютере. Расписания действуют до остановки демона.");
         egui::Grid::new("new-task").num_columns(2).show(ui, |ui| {
             for (label, field, hint) in [
                 ("Название", &mut self.name, "Сборка"),
@@ -257,7 +257,7 @@ impl Manager {
                     interval: (self.interval > 0).then_some(self.interval),
                     desktop: self.desktop,
                 },
-                Box::new(portable_pty::CommandBuilder::new("/bin/sh")),
+                CommandSpec::from_builder(&xterm_core::platform::task_shell()),
             ))?;
             self.command.clear();
             self.name.clear();
@@ -477,7 +477,7 @@ impl TerminalApp {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::thread;

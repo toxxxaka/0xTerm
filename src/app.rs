@@ -756,9 +756,9 @@ impl TerminalApp {
         let tab = self.tab();
         let pane = &tab.panes[tab.active];
         let title = if pane.title.is_empty() {
-            format!("{} — xTerm", tab.name)
+            format!("{} — 0xTerm", tab.name)
         } else {
-            format!("{} — {} — xTerm", tab.name, pane.title)
+            format!("{} — {} — 0xTerm", tab.name, pane.title)
         };
         let title = format!("{} · {title}", self.extras.spaces.name);
         if self.title != title {

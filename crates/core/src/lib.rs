@@ -7,14 +7,12 @@ use std::{
     fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
     io::{self, Read, Write},
-    os::unix::{
-        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-        net::UnixStream,
-    },
     path::PathBuf,
 };
 pub mod palette;
+pub mod platform;
 pub mod security;
+pub mod transport;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TerminalSize {
@@ -99,24 +97,69 @@ pub struct ScheduleInfo {
     pub desktop: bool,
     pub error: Option<String>,
 }
+/// Serializable description of a process to spawn in a PTY.
+///
+/// Keeping this in the shared crate avoids serializing `portable_pty`'s
+/// platform-specific `CommandBuilder` across the IPC boundary.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CommandSpec {
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cwd: Option<PathBuf>,
+}
+impl CommandSpec {
+    pub fn from_builder(builder: &portable_pty::CommandBuilder) -> Self {
+        let argv = builder.get_argv();
+        let program = argv
+            .first()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let args = argv
+            .iter()
+            .skip(1)
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect();
+        let env = builder
+            .iter_full_env_as_str()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let cwd = builder
+            .get_cwd()
+            .map(|c| PathBuf::from(c.to_string_lossy().into_owned()));
+        Self { program, args, env, cwd }
+    }
+    pub fn into_builder(self) -> portable_pty::CommandBuilder {
+        let mut builder = portable_pty::CommandBuilder::new(&self.program);
+        builder.args(&self.args);
+        builder.env_clear();
+        for (key, value) in self.env {
+            builder.env(key, value);
+        }
+        if let Some(cwd) = self.cwd {
+            builder.cwd(cwd);
+        }
+        builder
+    }
+}
 #[derive(Serialize, Deserialize)]
 pub enum Request {
     List,
     Layout(Vec<u8>),
-    Spawn(Box<portable_pty::CommandBuilder>, TerminalSize, String),
+    Spawn(CommandSpec, TerminalSize, String),
     Attach(u64),
     Close(u64),
     Stop,
     Dashboard,
-    RunTask(TaskSpec, Box<portable_pty::CommandBuilder>),
+    RunTask(TaskSpec, CommandSpec),
     StopTask(u64),
     RemoveTask(u64),
-    Schedule(ScheduleSpec, Box<portable_pty::CommandBuilder>),
+    Schedule(ScheduleSpec, CommandSpec),
     Schedules,
     PauseSchedule(u64, bool),
     CancelSchedule(u64),
     Notifications,
-    RunNotified(TaskSpec, Box<portable_pty::CommandBuilder>),
+    RunNotified(TaskSpec, CommandSpec),
 }
 #[derive(Serialize, Deserialize)]
 pub enum Reply {
@@ -182,45 +225,60 @@ pub fn receive<T: DeserializeOwned>(r: &mut impl Read) -> io::Result<T> {
 pub struct Endpoint(pub PathBuf);
 impl Endpoint {
     pub fn current() -> Result<Self> {
-        let uid = rustix::process::geteuid().as_raw();
-        let base = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute() && p.is_dir())
-            .unwrap_or_else(|| PathBuf::from("/tmp"));
-        let dir = base.join(format!("xterm-rs-{uid}"));
-        match fs::DirBuilder::new().mode(0o700).create(&dir) {
-            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e.into()),
-            _ => {}
+        let dir = platform::runtime_root()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+            let uid = rustix::process::geteuid().as_raw();
+            match fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e.into()),
+                _ => {}
+            }
+            let m = fs::symlink_metadata(&dir)?;
+            ensure!(
+                m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0,
+                "Небезопасный каталог IPC: {}",
+                dir.display()
+            );
         }
-        let m = fs::symlink_metadata(&dir)?;
-        ensure!(
-            m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0,
-            "Небезопасный каталог IPC: {}",
-            dir.display()
-        );
+        #[cfg(not(unix))]
+        fs::create_dir_all(&dir)?;
         let mut hash = DefaultHasher::new();
+        #[cfg(unix)]
         std::env::var_os("XDG_CONFIG_HOME").hash(&mut hash);
-        Ok(Self(dir.join(format!("v1-{:x}.sock", hash.finish()))))
+        #[cfg(not(unix))]
+        platform::config_root().ok().hash(&mut hash);
+        let extension = if cfg!(windows) { "endpoint" } else { "sock" };
+        Ok(Self(dir.join(format!("v1-{:x}.{extension}", hash.finish()))))
     }
     pub fn lock(&self, name: &str) -> Result<File> {
-        let f = File::options()
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .read(true)
-            .write(true)
-            .open(self.0.with_extension(name))?;
+        let path = self.0.with_extension(name);
+        let mut opts = File::options();
+        opts.create(true).truncate(false).read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let f = opts.open(path)?;
         f.try_lock()
             .with_context(|| format!("xTerm {name} уже запущен"))?;
         Ok(f)
     }
-    pub fn connect(&self) -> io::Result<UnixStream> {
-        let stream = UnixStream::connect(&self.0)?;
-        check_peer(&stream)?;
-        Ok(stream)
+    pub fn connect(&self) -> io::Result<transport::Stream> {
+        transport::connect(&self.0)
+    }
+    pub fn bind(&self) -> io::Result<transport::Listener> {
+        transport::Listener::bind(&self.0)
+    }
+    pub fn exists(&self) -> bool {
+        self.0.exists()
+    }
+    pub fn cleanup(&self) {
+        let _ = fs::remove_file(&self.0);
     }
 }
-pub fn exchange(stream: &mut UnixStream, req: &Request) -> Result<Reply> {
+pub fn exchange(stream: &mut transport::Stream, req: &Request) -> Result<Reply> {
     send(stream, req)?;
     match receive(stream)? {
         Reply::Error(e) => anyhow::bail!("{e}"),
@@ -228,16 +286,13 @@ pub fn exchange(stream: &mut UnixStream, req: &Request) -> Result<Reply> {
     }
 }
 
+#[cfg(unix)]
 pub fn detach() -> io::Result<()> {
     rustix::process::setsid().map(|_| ()).map_err(Into::into)
 }
 
-pub fn check_peer(_stream: &UnixStream) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
-    if rustix::net::sockopt::socket_peercred(_stream)?.uid != rustix::process::geteuid() {
-        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
-    }
-    Ok(())
+pub fn check_peer(stream: &transport::Stream) -> io::Result<()> {
+    transport::check_peer(stream)
 }
 
 #[cfg(test)]

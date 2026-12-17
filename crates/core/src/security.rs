@@ -2,20 +2,20 @@
 use anyhow::{ensure,Context,Result};
 use regex::{Regex,RegexSet,RegexSetBuilder};
 use serde::{Deserialize,Serialize};
-use std::{fs::{self,OpenOptions},io::{Read,Write},os::unix::fs::{OpenOptionsExt,MetadataExt},path::{Path,PathBuf},sync::LazyLock,time::{SystemTime,UNIX_EPOCH}};
+use std::{fs::{self,OpenOptions},io::{Read,Write},path::{Path,PathBuf},sync::LazyLock,time::{SystemTime,UNIX_EPOCH}};
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt,MetadataExt};
 
 pub const POLICY:&str="security.json";
 pub const LOG:&str="audit.jsonl";
 pub fn root()->Result<PathBuf>{
-    let base=std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p|p.is_absolute())
-        .or_else(||std::env::var_os("HOME").map(|h|PathBuf::from(h).join(".config"))).context("Нет каталога настроек")?;
-    Ok(base.join("xterm-rs"))
+    crate::platform::config_root()
 }
 static SECRET:LazyLock<Regex>=LazyLock::new(||Regex::new(r#"(?ix)
-    -----BEGIN[ ](?:[A-Z0-9]+[ ])*PRIVATE[ ]KEY-----
-    |(?:gh[pousr]_|github_pat_|sk-(?:proj-)?|xox[baprs]-)[a-z0-9_-]{12,}
+    -----BEGIN\x20(?:[A-Z0-9]+\x20)*PRIVATE\x20KEY-----
+    |(?:gh[pousr]_|github_pat_|sk-(?:proj-)?|xox[baprs]-)[-a-z0-9_]{12,}
     |(?:AKIA|ASIA)[A-Z0-9]{16}
-    |eyJ[a-z0-9_-]{6,}\.[a-z0-9_-]{6,}\.[a-z0-9_-]{6,}
+    |eyJ[-a-z0-9_]{6,}\.[-a-z0-9_]{6,}\.[-a-z0-9_]{6,}
     |(?:https?|postgres(?:ql)?|mysql|redis)://[^/\s:]+:[^/\s@]+@
     |(?:\bbearer\s+|(?:password|passwd|secret|api[_-]?key|token|access[_-]?key|authorization)["']?\s*[:=]\s*["']?)\S+
 "#).unwrap());
@@ -105,12 +105,21 @@ impl Engine{
         Ok(())
     }
 }
+#[cfg(unix)]
 fn private(path:&Path)->Result<fs::File>{
     let file=OpenOptions::new().append(true).create(true).mode(0o600)
         .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32 | rustix::fs::OFlags::NONBLOCK.bits() as i32)
         .open(path)?;
     let m=file.metadata()?;
     ensure!(m.is_file()&&m.uid()==rustix::process::geteuid().as_raw()&&m.nlink()==1&&m.mode()&0o077==0,"Небезопасные права журнала");
+    Ok(file)
+}
+#[cfg(not(unix))]
+fn private(path:&Path)->Result<fs::File>{
+    // The audit directory lives inside the per-user configuration directory;
+    // Windows inherits the user's profile ACL on files created there.
+    let file=OpenOptions::new().append(true).create(true).open(path)?;
+    ensure!(file.metadata()?.is_file(),"Некорректный журнал");
     Ok(file)
 }
 #[cfg(test)]

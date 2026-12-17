@@ -36,7 +36,7 @@ fn main() -> Result<()> {
     let endpoint = Endpoint::current()?;
     match option {
         Some("--list") => {
-            if !endpoint.0.exists() {
+            if !endpoint.exists() {
                 println!("Демон не запущен");
                 return Ok(());
             }
@@ -111,11 +111,11 @@ fn main() -> Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1000.0, 700.0])
             .with_min_inner_size([480.0, 320.0])
-            .with_title("xTerm"),
+            .with_title("0xTerm"),
         ..Default::default()
     };
     eframe::run_native(
-        "xTerm",
+        "0xTerm",
         options,
         Box::new(|cc| {
             let mut app = TerminalApp::new(cc, args)?;
