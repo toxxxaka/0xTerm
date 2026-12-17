@@ -1,0 +1,32 @@
+[package]
+default-run = "xterm"
+name = "xterm"
+version = "0.1.0"
+edition = "2021"
+description = "A terminal emulator written in Rust"
+license-file = "LICENSE"
+
+[dependencies]
+xterm-core = { path = "crates/core" }
+xterm-daemon = { path = "crates/daemon" }
+alacritty_terminal = "0.26"
+anyhow = "1"
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow", "system_fonts", "wayland", "x11"] }
+egui = "0.38"
+portable-pty = "0.9"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+wasmi = { version = "1", default-features = false, features = ["std"] }
+sha2 = "0.10"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[workspace]
+members = ["crates/core", "crates/daemon"]
+default-members = [".", "crates/core", "crates/daemon"]
+resolver = "2"
+
+[dev-dependencies]
+wat = "1"

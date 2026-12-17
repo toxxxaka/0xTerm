@@ -1,0 +1,10 @@
+typeset -g _xt_bridge=$ZDOTDIR
+if [[ -n $XTERM_ORIGINAL_ZDOTDIR ]]; then
+    export ZDOTDIR=$XTERM_ORIGINAL_ZDOTDIR
+else
+    unset ZDOTDIR
+fi
+unset XTERM_ORIGINAL_ZDOTDIR
+[[ -r ${ZDOTDIR:-$HOME}/.zshenv ]] && source "${ZDOTDIR:-$HOME}/.zshenv"
+typeset -g _xt_original=$ZDOTDIR
+export ZDOTDIR=$_xt_bridge

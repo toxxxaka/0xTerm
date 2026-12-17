@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "Rust",
+  "env": { "RUST_BACKTRACE": "1" },
+  "tabs": [
+    {
+      "name": "Разработка",
+      "layout": {
+        "split": "right",
+        "ratio": 0.62,
+        "children": [
+          { "name": "Код", "cwd": "." },
+          { "name": "Тесты", "profile": "Bash" }
+        ]
+      }
+    },
+    { "name": "Git", "layout": { "name": "Git" } }
+  ],
+  "tasks": [
+    { "name": "Проверка Rust", "command": "rustc --version" }
+  ]
+}

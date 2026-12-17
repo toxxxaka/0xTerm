@@ -1,0 +1,27 @@
+if [[ -n $_xt_original ]]; then
+    export ZDOTDIR=$_xt_original
+else
+    unset ZDOTDIR
+fi
+unset _xt_bridge _xt_original
+[[ -r ${ZDOTDIR:-$HOME}/.zshrc ]] && source "${ZDOTDIR:-$HOME}/.zshrc"
+zmodload zsh/datetime 2>/dev/null
+_xt_precmd() {
+    local rc=$?
+    printf '\033]133;D;%d;%s\a\033]133;A\a' "$rc" "$EPOCHREALTIME"
+    return $rc
+}
+_xt_mark() {
+    local mark=$'%{\033]133;B\a%}'
+    [[ $PROMPT == *"$mark" ]] || PROMPT+=$mark
+}
+_xt_preexec() {
+    if [[ $1 == *[[:cntrl:]]* ]]; then
+        printf '\033]133;C;%s\a' "$EPOCHREALTIME"
+    else
+        local encoded="${1//\%/%25}"
+        printf '\033]133;C;%s;cmdline_url=%s\a' "$EPOCHREALTIME" "${encoded//;/%3B}"
+    fi
+}
+precmd_functions=(_xt_precmd $precmd_functions _xt_mark)
+preexec_functions=(_xt_preexec $preexec_functions)

@@ -1,0 +1,123 @@
+xTerm Non-Commercial License 1.0
+
+Copyright (c) 2026 toxxxaka (AK)
+Author website: https://0x870x4k3r.tech/
+Project repository: https://github.com/toxxxaka/0xTerm
+
+All rights reserved.
+
+This license applies to the xTerm software, including its source code,
+documentation, assets and any other files distributed with it (the "Software").
+
+1. Definitions
+
+"Copyright Holder" means toxxxaka (AK), the author and copyright owner of the
+Software.
+
+"Commercial Use" means any use of the Software, in whole or in part, directly
+or indirectly, for commercial advantage or monetary compensation, including
+but not limited to: using the Software in a business or for-profit
+organization; providing the Software or functionality derived from it as a
+paid product or paid service; selling, licensing, renting or leasing the
+Software or derivative works; bundling the Software with commercial products;
+or using it to generate revenue of any kind.
+
+"Non-Commercial Use" means any use of the Software that is not a Commercial
+Use and is intended solely for personal, educational, research, charitable or
+other non-commercial purposes.
+
+"Derivative Work" means any modification, adaptation, translation, fork or
+other work based on or incorporating the Software, in whole or in part.
+
+"Distribute" means to distribute, publish, share, make available, sublicense
+or otherwise transfer the Software or a Derivative Work to any third party.
+
+2. Grant of Non-Commercial Rights
+
+Subject to all terms and conditions of this license, the Copyright Holder
+grants you a worldwide, royalty-free, non-exclusive, non-transferable license
+to:
+
+  a) use, run and study the Software for Non-Commercial Use;
+  b) copy, modify, adapt and create Derivative Works for Non-Commercial Use;
+  c) fork the project, conduct security audits, report vulnerabilities,
+     propose suggestions, improvements and contributions for Non-Commercial
+     Use;
+  d) Distribute the Software and Derivative Works for Non-Commercial Use.
+
+3. Commercial Use Restriction
+
+Commercial Use of the Software is strictly prohibited for everyone except the
+Copyright Holder. No person or entity other than the Copyright Holder may use
+the Software or any Derivative Work for Commercial Use without the prior
+express written permission of the Copyright Holder.
+
+All commercial rights in the Software are exclusively reserved to the
+Copyright Holder. A commercial license may be obtained by contacting the
+Copyright Holder through https://0x870x4k3r.tech/.
+
+4. Attribution and Notice Requirements
+
+In all cases of Distribution of the Software or any Derivative Work, and in
+all copies and modifications, you must:
+
+  a) retain this license text in full, without modification;
+  b) retain the copyright notice above and any other notices contained in the
+     Software;
+  c) clearly credit the Copyright Holder as the original author, including
+     the name "toxxxaka (AK)" and a link to https://0x870x4k3r.tech/ and/or
+     https://github.com/toxxxaka/0xTerm;
+  d) clearly indicate if you modified the Software and what changes were made;
+  e) not remove, alter or obscure any copyright, license or attribution
+     notices;
+  f) not claim authorship of the original Software or imply endorsement by
+     the Copyright Holder without written permission.
+
+5. Contributions
+
+By submitting a contribution to the Software, including but not limited to
+code, patches, improvements, suggestions, security audit reports or other
+materials, you agree that your contribution is provided under the terms of
+this license and may be used, modified, distributed and relicensed by the
+Copyright Holder, including for Commercial Use, without compensation or
+further consent. You retain copyright in your own contributions, but you
+grant the Copyright Holder a perpetual, worldwide, irrevocable, royalty-free
+and non-exclusive right to use, modify, distribute and sublicense them under
+this license and under separate commercial terms.
+
+6. No Trademark License
+
+This license does not grant any right to use the names, logos or branding of
+the Software or the Copyright Holder, except as required for factual
+attribution under Section 4.
+
+7. Termination and Enforcement
+
+Any use or Distribution of the Software that violates this license is not
+authorized by this license and violates the Copyright Holder's rights. Upon
+any breach, your rights under this license terminate automatically. If the
+Copyright Holder grants you permission to cure a breach, your license is
+reinstated only if you cure it within the period specified in writing by the
+Copyright Holder. Termination does not limit the Copyright Holder's right to
+seek any other remedy available under law.
+
+8. Disclaimer of Warranty
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. THE ENTIRE RISK
+AS TO THE QUALITY AND PERFORMANCE OF THE SOFTWARE IS WITH YOU.
+
+9. Limitation of Liability
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
+OR OTHER DEALINGS IN THE SOFTWARE, INCLUDING BUT NOT LIMITED TO DIRECT,
+INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY OR CONSEQUENTIAL DAMAGES, EVEN IF
+ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+10. Severability
+
+If any provision of this license is held to be invalid or unenforceable, the
+remaining provisions shall remain in full force and effect.
