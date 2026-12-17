@@ -37,19 +37,27 @@ function Convert-RvaToOffset([uint32]$Rva, [object[]]$Sections, [int]$HeaderSize
     throw ("RVA 0x{0:X} is not mapped by any PE section" -f $Rva)
 }
 
-function Get-PeInfo([string]$Path) {
+function Get-PeInfo([string]$Path, [switch]$AllowAnyArch) {
     $bytes = [System.IO.File]::ReadAllBytes($Path)
     if ($bytes.Length -lt 0x40 -or (Read-U16 $bytes 0) -ne 0x5A4D) { throw "$Path is not a PE executable" }
     $pe = [int](Read-U32 $bytes 0x3C)
     if ((Read-U32 $bytes $pe) -ne 0x00004550) { throw "$Path has no PE signature" }
     $machine = Read-U16 $bytes ($pe + 4)
-    if ($machine -ne 0x8664) { throw ("{0} is not x86_64 (machine=0x{1:X4})" -f $Path, $machine) }
     $sectionCount = Read-U16 $bytes ($pe + 6)
     $optionalSize = Read-U16 $bytes ($pe + 20)
     $optional = $pe + 24
     $magic = Read-U16 $bytes $optional
-    if ($magic -ne 0x20B) { throw ("{0} is not PE32+ (magic=0x{1:X4})" -f $Path, $magic) }
-    $importRva = Read-U32 $bytes ($optional + 120)
+    if ($magic -ne 0x20B -and $magic -ne 0x10B) { throw ("{0} has an unknown PE optional header magic 0x{1:X4}" -f $Path, $magic) }
+    if (-not $AllowAnyArch) {
+        if ($machine -ne 0x8664) { throw ("{0} is not x86_64 (machine=0x{1:X4})" -f $Path, $machine) }
+        if ($magic -ne 0x20B) { throw ("{0} is not PE32+ (magic=0x{1:X4})" -f $Path, $magic) }
+    }
+    # Inno Setup's installer executable is a 32-bit stub (PE32) even when it
+    # installs 64-bit payloads, so only the installed application binaries are
+    # required to be x64 PE32+. Import directory is data-directory entry 1:
+    # optional+120 for PE32+, optional+104 for PE32.
+    $importDirOffset = if ($magic -eq 0x20B) { $optional + 120 } else { $optional + 104 }
+    $importRva = Read-U32 $bytes $importDirOffset
     $sections = @()
     $sectionStart = $optional + $optionalSize
     for ($i = 0; $i -lt $sectionCount; $i++) {
@@ -107,7 +115,8 @@ if (-not (Test-Path $setup)) { throw "Installer missing: $setup" }
 if (-not (Test-Path $zip)) { throw "Portable ZIP missing: $zip" }
 
 # Installer must be a valid x64 PE and carry the release version metadata.
-$setupInfo = Get-PeInfo $setup
+$setupInfo = Get-PeInfo $setup -AllowAnyArch
+if ($setupInfo.Machine -notin @(0x14C, 0x8664)) { throw "Installer has unexpected PE machine: $($setupInfo.Machine)" }
 if ((Get-Item $setup).Length -lt 100KB) { throw "Installer is unexpectedly small: $setup" }
 $setupVersion = (Get-Item $setup).VersionInfo.ProductVersion
 if (-not $setupVersion -or -not ($setupVersion -like "$Version*")) {
