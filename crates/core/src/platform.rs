@@ -13,11 +13,7 @@ pub fn config_root() -> Result<PathBuf> {
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .or_else(|| {
-                env::var_os("USERPROFILE").map(|h| {
-                    PathBuf::from(h)
-                        .join("AppData")
-                        .join("Roaming")
-                })
+                env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("AppData").join("Roaming"))
             })
             .context("APPDATA is not set")?;
         Ok(base.join("0xTerm"))
@@ -60,7 +56,11 @@ pub fn runtime_root() -> Result<PathBuf> {
         let base = env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
-            .or_else(|| env::var_os("TEMP").map(PathBuf::from).filter(|p| p.is_absolute()))
+            .or_else(|| {
+                env::var_os("TEMP")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+            })
             .context("LOCALAPPDATA is not set")?;
         Ok(base.join("0xTerm").join("runtime"))
     }
@@ -124,4 +124,23 @@ pub fn append_script(command: &mut CommandBuilder, script: &str) {
     command.args(["-NoLogo", "-NoProfile", "-Command", script]);
     #[cfg(not(windows))]
     command.args(["-c", script]);
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn AttachConsole(process_id: u32) -> i32;
+}
+
+/// Attach a GUI-subsystem process to its parent console on Windows so CLI
+/// flags such as `--version` and `--help` can write to the invoking terminal.
+/// When launched from Explorer there is no parent console and this is a no-op.
+pub fn attach_parent_console() {
+    #[cfg(windows)]
+    {
+        const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+        unsafe {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
 }

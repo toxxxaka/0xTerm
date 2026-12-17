@@ -380,7 +380,7 @@ impl Task {
     }
 }
 pub struct Server {
-    security:xterm_core::security::Engine,
+    security: xterm_core::security::Engine,
     schedules: BTreeMap<u64, schedule::Entry>,
     notices: VecDeque<String>,
     processes: BTreeMap<u64, Arc<Process>>,
@@ -392,7 +392,8 @@ pub struct Server {
 impl Default for Server {
     fn default() -> Self {
         Self {
-            security:Default::default(),processes: BTreeMap::new(),
+            security: Default::default(),
+            processes: BTreeMap::new(),
             tasks: BTreeMap::new(),
             schedules: Default::default(),
             notices: Default::default(),
@@ -428,10 +429,14 @@ impl Server {
                 }))
             }
             Request::RunTask(spec, cmd) => {
-                return self.launch(spec, cmd.into_builder(), false, false).map(Reply::Pane)
+                return self
+                    .launch(spec, cmd.into_builder(), false, false)
+                    .map(Reply::Pane)
             }
             Request::RunNotified(spec, cmd) => {
-                return self.launch(spec, cmd.into_builder(), true, false).map(Reply::Pane)
+                return self
+                    .launch(spec, cmd.into_builder(), true, false)
+                    .map(Reply::Pane)
             }
             Request::Schedule(spec, cmd) => self.schedule(spec, cmd.into_builder())?,
             Request::Schedules => {
@@ -469,8 +474,14 @@ impl Server {
             Request::Layout(data) => self.layout = data,
             Request::Spawn(spec, size, label) => {
                 let cmd = spec.into_builder();
-                let line=cmd.get_argv().iter().map(|v|v.to_string_lossy()).collect::<Vec<_>>().join(" ");
-                self.security.check(xterm_core::security::Event::Process,&line)?;
+                let line = cmd
+                    .get_argv()
+                    .iter()
+                    .map(|v| v.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                self.security
+                    .check(xterm_core::security::Event::Process, &line)?;
                 ensure!(self.processes.len() < 128, "Лимит 128 панелей");
                 self.serial += 1;
                 let process = Process::spawn(self.serial, cmd, size, label)?;
@@ -534,7 +545,10 @@ pub fn run() -> Result<()> {
         endpoint.cleanup();
     }
     let listener = endpoint.bind()?;
-    let mut server = Server{security:xterm_core::security::Engine::new(xterm_core::security::root()?),..Default::default()};
+    let mut server = Server {
+        security: xterm_core::security::Engine::new(xterm_core::security::root()?),
+        ..Default::default()
+    };
     loop {
         server.tick();
         match listener.accept() {

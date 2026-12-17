@@ -137,6 +137,17 @@ mod tests {
             if !shell.canonicalize().is_ok_and(|p| p.ends_with("bash")) {
                 continue;
             }
+            let modern = std::process::Command::new(path)
+                .args([
+                    "-c",
+                    "(( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) ))",
+                ])
+                .status()
+                .is_ok_and(|status| status.success());
+            if !modern {
+                // PS0 and EPOCHREALTIME used by the bash hooks require 4.4+.
+                continue;
+            }
             let pair = portable_pty::native_pty_system()
                 .openpty(portable_pty::PtySize {
                     rows: 24,

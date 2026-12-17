@@ -8,8 +8,8 @@ use portable_pty::CommandBuilder;
 use std::ffi::OsString;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-pub use xterm_core::TerminalSize;
 use xterm_core::transport::Stream;
+pub use xterm_core::TerminalSize;
 use xterm_core::{receive, send, CommandSpec, Input, Output, Reply, Request};
 
 /// Relays terminal-engine events to the UI thread.
@@ -77,9 +77,7 @@ impl TerminalBackend {
         command.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
 
         let spec = CommandSpec::from_builder(&command);
-        let Reply::Pane(info) =
-            ipc::request(Request::Spawn(spec, size, command_label))?
-        else {
+        let Reply::Pane(info) = ipc::request(Request::Spawn(spec, size, command_label))? else {
             bail!("Invalid spawn response")
         };
         Self::attach(context, info.id).inspect_err(|_| {

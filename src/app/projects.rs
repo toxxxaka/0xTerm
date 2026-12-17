@@ -392,7 +392,8 @@ mod tests {
         let mut app = app(&ctx);
         let mut project: Project =
             serde_json::from_str(include_str!("../../examples/xterm.json")).unwrap();
-        project.tasks[0].command = "test \"$RUST_BACKTRACE\" = 1 && test \"$PWD\" = /tmp".into();
+        project.tasks[0].command =
+            "test \"$RUST_BACKTRACE\" = 1 && test \"$(pwd -P)\" = \"$(cd /tmp && pwd -P)\"".into();
         let rec = Record {
             root: "/tmp".into(),
             project,

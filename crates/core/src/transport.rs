@@ -6,7 +6,11 @@
 //! not expose Unix domain sockets on Windows.
 #[cfg(unix)]
 mod imp {
-    use std::{io, os::unix::net::{UnixListener, UnixStream}, path::Path};
+    use std::{
+        io,
+        os::unix::net::{UnixListener, UnixStream},
+        path::Path,
+    };
 
     pub type Stream = UnixStream;
 
@@ -167,7 +171,10 @@ mod imp {
             .and_then(unhex)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad endpoint token"))?;
         if token.len() != 32 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "bad endpoint token"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "bad endpoint token",
+            ));
         }
         let mut stream = TcpStream::connect(("127.0.0.1", port))?;
         stream.set_nodelay(true)?;

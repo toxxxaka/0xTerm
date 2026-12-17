@@ -63,7 +63,14 @@ impl Server {
         scheduled: bool,
     ) -> Result<Info> {
         validate(&spec)?;
-        self.security.check(if scheduled{Event::Repeat}else{Event::Task},&spec.command)?;
+        self.security.check(
+            if scheduled {
+                Event::Repeat
+            } else {
+                Event::Task
+            },
+            &spec.command,
+        )?;
         if scheduled && self.tasks.len() >= 64 {
             if let Some((&id, _)) = self.tasks.iter().find(|(_, t)| t.scheduled && t.reported) {
                 self.tasks.remove(&id);
@@ -99,7 +106,8 @@ impl Server {
         Ok(info)
     }
     pub(super) fn schedule(&mut self, spec: ScheduleSpec, cmd: CommandBuilder) -> Result<()> {
-        validate(&spec.task)?;self.security.check(Event::Schedule,&spec.task.command)?;
+        validate(&spec.task)?;
+        self.security.check(Event::Schedule, &spec.task.command)?;
         ensure!(self.schedules.len() < 32, "Лимит 32 расписания");
         ensure!(
             spec.delay <= 31536000 && spec.interval.is_none_or(|n| (5..=31536000).contains(&n)),
@@ -185,7 +193,12 @@ impl Server {
                 }
             }
             if e.running.is_none() && e.paused.is_none() && e.due <= now {
-                match self.launch(e.spec.task.clone(), e.cmd.clone().into_builder(), e.spec.desktop, true) {
+                match self.launch(
+                    e.spec.task.clone(),
+                    e.cmd.clone().into_builder(),
+                    e.spec.desktop,
+                    true,
+                ) {
                     Ok(job) => {
                         if e.spec.interval.is_none() {
                             continue;

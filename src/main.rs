@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod blocks;
 mod colors;
@@ -26,11 +28,24 @@ use xterm_core::{Endpoint, Request};
 fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let option = args.first().and_then(|s| s.to_str());
+    if matches!(
+        option,
+        Some("--help" | "-h" | "--version" | "-V" | "--list" | "--stop-daemon")
+    ) {
+        xterm_core::platform::attach_parent_console();
+    }
     if option == Some("--daemon") {
         return xterm_daemon::run();
     }
-    if option == Some("--help") {
-        println!("xterm [-- COMMAND ...] | --project PATH | --attach | --list | --daemon | --stop-daemon\nЗакрытие окна отсоединяет интерфейс. --stop-daemon завершает все процессы xTerm.");
+    if option == Some("--help") || option == Some("-h") {
+        println!(
+            "0xTerm {}\n\nUsage:\n  xterm [-- COMMAND ...]     Start or attach to the workspace (optionally run COMMAND)\n  xterm --project PATH       Open a project directory or xterm.json manifest\n  xterm --attach             Attach only to an existing daemon session\n  xterm --list               List panels, tasks and schedules\n  xterm --daemon             Run the PTY daemon in the foreground\n  xterm --stop-daemon        Stop all panels/tasks and stop the daemon\n  xterm --help | --version   Show this help or the version\n\nClosing the window detaches the UI; background sessions keep running.",
+            env!("CARGO_PKG_VERSION")
+        );
+        return Ok(());
+    }
+    if option == Some("--version") || option == Some("-V") {
+        println!("0xTerm {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     let endpoint = Endpoint::current()?;
@@ -107,11 +122,20 @@ fn main() -> Result<()> {
             "Нет панелей или задач для подключения"
         );
     }
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1000.0, 700.0])
+        .with_min_inner_size([480.0, 320.0])
+        .with_title("0xTerm");
+    if let Ok(decoded) = image::load_from_memory(include_bytes!("../assets/icons/0xterm-256.png")) {
+        let rgba = decoded.to_rgba8();
+        viewport = viewport.with_icon(std::sync::Arc::new(egui::IconData {
+            rgba: rgba.as_raw().clone(),
+            width: rgba.width(),
+            height: rgba.height(),
+        }));
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1000.0, 700.0])
-            .with_min_inner_size([480.0, 320.0])
-            .with_title("0xTerm"),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(

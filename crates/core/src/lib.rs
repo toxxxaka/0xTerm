@@ -127,7 +127,12 @@ impl CommandSpec {
         let cwd = builder
             .get_cwd()
             .map(|c| PathBuf::from(c.to_string_lossy().into_owned()));
-        Self { program, args, env, cwd }
+        Self {
+            program,
+            args,
+            env,
+            cwd,
+        }
     }
     pub fn into_builder(self) -> portable_pty::CommandBuilder {
         let mut builder = portable_pty::CommandBuilder::new(&self.program);
@@ -249,7 +254,9 @@ impl Endpoint {
         #[cfg(not(unix))]
         platform::config_root().ok().hash(&mut hash);
         let extension = if cfg!(windows) { "endpoint" } else { "sock" };
-        Ok(Self(dir.join(format!("v1-{:x}.{extension}", hash.finish()))))
+        Ok(Self(
+            dir.join(format!("v1-{:x}.{extension}", hash.finish())),
+        ))
     }
     pub fn lock(&self, name: &str) -> Result<File> {
         let path = self.0.with_extension(name);

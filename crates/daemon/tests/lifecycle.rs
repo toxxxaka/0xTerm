@@ -1,6 +1,5 @@
 #![cfg(target_os = "linux")]
 use portable_pty::CommandBuilder;
-use xterm_core::{CommandSpec, transport};
 use std::{
     fs,
     path::PathBuf,
@@ -9,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 use xterm_core::{exchange, receive, Output, Reply, Request, TaskSpec};
+use xterm_core::{transport, CommandSpec};
 
 struct Fixture {
     root: PathBuf,
@@ -47,7 +47,11 @@ impl Fixture {
                     continue;
                 }
                 for file in fs::read_dir(dir.path()).unwrap().flatten() {
-                    if file.path().extension().is_some_and(|e| e == "sock" || e == "endpoint") {
+                    if file
+                        .path()
+                        .extension()
+                        .is_some_and(|e| e == "sock" || e == "endpoint")
+                    {
                         if let Ok(stream) = transport::connect(&file.path()) {
                             stream
                                 .set_read_timeout(Some(Duration::from_secs(5)))
