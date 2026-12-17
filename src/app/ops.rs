@@ -94,15 +94,27 @@ pub(super) struct LogsUi {
 impl TerminalApp {
     pub(super) fn snippets_ui(&mut self, ui: &mut Ui) -> Result<()> {
         if !self.extras.snippets.loaded {
-            let list = snippets::load()?;
-            self.extras.snippets.list = list;
-            self.extras.snippets.loaded = true;
+            match snippets::load() {
+                Ok(list) => {
+                    self.extras.snippets.list = list;
+                    self.extras.snippets.loaded = true;
+                }
+                Err(e) => {
+                    self.extras.snippets.loaded = true;
+                    self.extras.snippets.message = format!("Could not load snippets.json: {e:#}");
+                }
+            }
         }
         let s = &mut self.extras.snippets;
         let mut execute: Option<(String, SnippetAction, bool)> = None;
         let mut save_list = false;
         ui.horizontal_wrapped(|ui| {
-            if ui.button("+ New snippet").clicked() {
+            ui.strong("Snippets");
+            if ui
+                .button("+ New")
+                .on_hover_text("Create a snippet")
+                .clicked()
+            {
                 s.editing = Some(Snippet {
                     id: snippets::new_id(&s.list),
                     ..Default::default()
@@ -110,154 +122,357 @@ impl TerminalApp {
                 s.edit_tags.clear();
                 s.message.clear();
             }
+            if ui.button("Close panel").clicked() {
+                s.editing = None;
+                self.extras.snippets_open = false;
+            }
+        });
+        if !self.extras.snippets_open {
+            return Ok(());
+        }
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut s.search)
                     .hint_text("Search snippets, tags, commands…")
-                    .desired_width(230.),
+                    .desired_width(ui.available_width().min(180.)),
             );
-            ui.toggle_value(&mut s.favorites, "Favorites");
+            ui.toggle_value(&mut s.favorites, "★");
             ui.toggle_value(&mut s.recent, "Recent");
         });
-        ui.horizontal_wrapped(|ui| {
-            let mut folders: Vec<String> = s
-                .list
-                .iter()
-                .map(|x| x.folder.clone())
-                .filter(|f| !f.is_empty())
-                .collect();
-            folders.sort();
-            folders.dedup();
-            ui.selectable_value(&mut s.folder, String::new(), "All folders");
-            for f in folders {
-                ui.selectable_value(&mut s.folder, f.clone(), f);
-            }
-        });
-        ui.separator();
-        let idx =
-            snippets::sorted_view(&s.list, &s.search, &s.folder, &s.tag, s.favorites, s.recent);
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                ui.set_min_width(230.);
-                ui.strong(format!("{} snippets", idx.len()));
-                egui::ScrollArea::vertical().id_salt("snippet-list").max_height(330.).show(ui, |ui| {
-                    for i in idx {
-                        let item = s.list[i].clone();
-                        let label = format!("{}{} {}", if item.pinned { "📌 " } else { "" }, if item.favorite { "★ " } else { "" }, item.name);
-                        let resp = ui.selectable_label(s.editing.as_ref().is_some_and(|e| e.id == item.id), label).on_hover_text(format!("{}\n{}", item.description, item.command));
-                        if resp.clicked() {
-                            s.editing = Some(item.clone());
-                            s.edit_tags = item.tags.join(", ");
-                            s.message.clear();
+        let mut folders: Vec<String> = s
+            .list
+            .iter()
+            .map(|x| x.folder.clone())
+            .filter(|f| !f.is_empty())
+            .collect();
+        folders.sort();
+        folders.dedup();
+        if !folders.is_empty() {
+            egui::ScrollArea::horizontal()
+                .id_salt("snippet-folders")
+                .max_height(24.)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut s.folder, String::new(), "All folders");
+                        for f in folders {
+                            ui.selectable_value(&mut s.folder, f.clone(), f);
                         }
-                        resp.context_menu(|ui| {
-                            if ui.button("Copy").clicked() { execute = Some((item.command.clone(), SnippetAction::Copy, false)); ui.close(); }
-                            if ui.button("Insert").clicked() { execute = Some((item.command.clone(), SnippetAction::Insert, false)); ui.close(); }
-                            if ui.button("Run").clicked() { execute = Some((item.command.clone(), SnippetAction::Run, false)); ui.close(); }
-                            ui.separator();
-                            if ui.button("Duplicate").clicked() {
-                                let mut copy = item.clone();
-                                copy.id = snippets::new_id(&s.list);
-                                copy.name.push_str(" copy");
-                                copy.pinned = false;
-                                s.list.push(copy);
+                    });
+                });
+        }
+        ui.separator();
+        let mut back = false;
+        let mut editing = s.editing.take();
+        if let Some(e) = editing.as_mut() {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Editor");
+                if ui.button("← Back").clicked() {
+                    back = true;
+                }
+            });
+            if !back {
+                egui::Grid::new("snippet-edit-grid")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        ui.label("Name");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut e.name)
+                                .desired_width(ui.available_width().max(120.)),
+                        );
+                        ui.end_row();
+                        ui.label("Description");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut e.description)
+                                .desired_width(ui.available_width().max(120.)),
+                        );
+                        ui.end_row();
+                        ui.label("Folder");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut e.folder)
+                                .hint_text("Prod/Linux")
+                                .desired_width(ui.available_width().max(120.)),
+                        );
+                        ui.end_row();
+                        ui.label("Tags");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut s.edit_tags)
+                                .hint_text("ops, disk, sudo")
+                                .desired_width(ui.available_width().max(120.)),
+                        );
+                        ui.end_row();
+                    });
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut e.favorite, "Favorite");
+                    ui.checkbox(&mut e.pinned, "Pinned");
+                });
+                ui.label("Command (supports {{variable}} / ${variable})");
+                let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
+                    shell_layouter(ui, buf.as_str(), wrap)
+                };
+                egui::ScrollArea::vertical()
+                    .id_salt("snippet-editor-scroll")
+                    .max_height((ui.available_height() - 92.).max(120.))
+                    .show(ui, |ui| {
+                        let vars = snippets::variables(&e.command);
+                        ui.add(
+                            egui::TextEdit::multiline(&mut e.command)
+                                .code_editor()
+                                .desired_rows(8)
+                                .desired_width(f32::INFINITY)
+                                .layouter(&mut layouter),
+                        );
+                        if !vars.is_empty() {
+                            ui.small(format!("Variables: {}", vars.join(", ")));
+                        }
+                    });
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Save").clicked() {
+                        e.tags = snippets::parse_tags(&s.edit_tags);
+                        match e.validate() {
+                            Ok(()) => {
+                                e.updated = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_secs())
+                                    .unwrap_or(0);
+                                if let Some(pos) = s.list.iter().position(|x| x.id == e.id) {
+                                    s.list[pos] = e.clone();
+                                } else {
+                                    s.list.push(e.clone());
+                                }
                                 save_list = true;
-                                ui.close();
+                                s.message = "Snippet saved".into();
                             }
-                            if ui.button("Delete").clicked() { s.confirm_delete = Some(item.id); ui.close(); }
-                        });
-                        if !s.editing.as_ref().is_some_and(|e| e.id == item.id) && ui.button("Copy").clicked() { execute = Some((item.command.clone(), SnippetAction::Copy, false)); }
-                        if ui.button("Insert").clicked() { execute = Some((item.command.clone(), SnippetAction::Insert, false)); }
-                        if ui.button("Run").clicked() { execute = Some((item.command.clone(), SnippetAction::Run, false)); }
+                            Err(err) => s.message = format!("Validation failed: {err}"),
+                        }
+                    }
+                    if ui.button("Copy").clicked() {
+                        execute = Some((e.command.clone(), SnippetAction::Copy, false));
+                    }
+                    if ui.button("Insert").clicked() {
+                        execute = Some((e.command.clone(), SnippetAction::Insert, false));
+                    }
+                    if ui.button("Run").clicked() {
+                        execute = Some((e.command.clone(), SnippetAction::Run, false));
                     }
                 });
-            });
-            ui.separator();
-            ui.vertical(|ui| {
-                ui.set_min_width(400.);
-                if let Some(e) = &mut s.editing {
-                    ui.strong("Snippet editor");
-                    egui::Grid::new("snippet-edit-grid").num_columns(2).show(ui, |ui| {
-                        ui.label("Name"); ui.add(egui::TextEdit::singleline(&mut e.name).desired_width(300.)); ui.end_row();
-                        ui.label("Description"); ui.add(egui::TextEdit::singleline(&mut e.description).desired_width(300.)); ui.end_row();
-                        ui.label("Folder"); ui.add(egui::TextEdit::singleline(&mut e.folder).hint_text("Prod/Linux").desired_width(300.)); ui.end_row();
-                        ui.label("Tags"); ui.add(egui::TextEdit::singleline(&mut s.edit_tags).hint_text("ops, disk, sudo").desired_width(300.)); ui.end_row();
-                    });
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut e.favorite, "Favorite");
-                        ui.checkbox(&mut e.pinned, "Pinned");
-                        if e.use_count > 0 { ui.small(format!("Used {}× · last {}", e.use_count, if e.last_used > 0 { format!("{}", e.last_used) } else { "never".into() })); }
-                    });
-                    ui.label("Command (supports {{variable}} / ${variable} placeholders)");
-                    let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| shell_layouter(ui, buf.as_str(), wrap);
-                    ui.add(egui::TextEdit::multiline(&mut e.command).code_editor().desired_rows(9).desired_width(f32::INFINITY).layouter(&mut layouter));
-                    let vars = snippets::variables(&e.command);
-                    if !vars.is_empty() { ui.small(format!("Variables: {}", vars.join(", "))); }
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button("Save snippet").clicked() {
-                            e.tags = snippets::parse_tags(&s.edit_tags);
-                            match e.validate() {
-                                Ok(()) => {
-                                    e.updated = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-                                    if let Some(pos) = s.list.iter().position(|x| x.id == e.id) { s.list[pos] = e.clone(); }
-                                    else { s.list.push(e.clone()); }
-                                    save_list = true;
-                                    s.message = "Snippet saved".into();
-                                }
-                                Err(err) => s.message = format!("Validation failed: {err}"),
-                            }
-                        }
-                        if ui.button("Copy").clicked() { execute = Some((e.command.clone(), SnippetAction::Copy, false)); }
-                        if ui.button("Insert").clicked() { execute = Some((e.command.clone(), SnippetAction::Insert, false)); }
-                        if ui.button("Run").clicked() { execute = Some((e.command.clone(), SnippetAction::Run, false)); }
-                    });
-                } else {
-                    ui.label("Select a snippet or create a new one. Snippets are stored locally in snippets.json.");
-                }
-                ui.separator();
                 ui.collapsing("Import / Export", |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut s.export_path).hint_text("Export path e.g. %APPDATA%/0xTerm/snippets-export.json").desired_width(280.));
-                        if ui.button("Export JSON").clicked() {
-                            save_list = true;
-                            if !s.export_path.trim().is_empty() {
-                                match snippets::export_json(&s.list, std::path::Path::new(s.export_path.trim())) {
-                                    Ok(()) => s.message = format!("Exported {}", s.export_path.trim()),
-                                    Err(e) => s.message = format!("Export failed: {e}"),
-                                }
-                            }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut s.export_path)
+                            .hint_text("Export JSON path")
+                            .desired_width(ui.available_width()),
+                    );
+                    if ui.button("Export JSON").clicked() && !s.export_path.trim().is_empty() {
+                        match snippets::export_json(
+                            &s.list,
+                            std::path::Path::new(s.export_path.trim()),
+                        ) {
+                            Ok(()) => s.message = format!("Exported {}", s.export_path.trim()),
+                            Err(e) => s.message = format!("Export failed: {e}"),
                         }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut s.import_path).hint_text("Import JSON path").desired_width(280.));
-                        if ui.button("Import JSON").clicked() && !s.import_path.trim().is_empty() {
-                            match snippets::import_json(std::path::Path::new(s.import_path.trim())) {
-                                Ok((list, n)) => { s.list = list; s.message = format!("Imported {n} snippets"); }
-                                Err(e) => s.message = format!("Import failed: {e}"),
+                    }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut s.import_path)
+                            .hint_text("Import JSON path")
+                            .desired_width(ui.available_width()),
+                    );
+                    if ui.button("Import JSON").clicked() && !s.import_path.trim().is_empty() {
+                        match snippets::import_json(std::path::Path::new(s.import_path.trim())) {
+                            Ok((list, n)) => {
+                                s.list = list;
+                                s.message = format!("Imported {n} snippets");
                             }
+                            Err(e) => s.message = format!("Import failed: {e}"),
                         }
-                    });
+                    }
                 });
-            });
-        });
-        if let Some(id) = s.confirm_delete {
-            ui.separator();
-            ui.colored_label(Color32::LIGHT_RED, "Delete this snippet permanently?");
-            ui.horizontal(|ui| {
-                if ui.button("Delete").clicked() {
-                    s.list.retain(|x| x.id != id);
-                    s.editing = None;
-                    s.confirm_delete = None;
-                    save_list = true;
+            }
+        } else {
+            let idx =
+                snippets::sorted_view(&s.list, &s.search, &s.folder, &s.tag, s.favorites, s.recent);
+            if s.list.is_empty() {
+                ui.add_space(18.);
+                ui.vertical_centered(|ui| {
+                    ui.label("No snippets yet");
+                    ui.small("Create reusable commands with folders, tags and variables.");
+                    if ui.button("+ Create snippet").clicked() {
+                        s.editing = Some(Snippet {
+                            id: snippets::new_id(&s.list),
+                            ..Default::default()
+                        });
+                        s.edit_tags.clear();
+                        s.message.clear();
+                    }
+                });
+            } else {
+                ui.small(format!("{} of {} snippets", idx.len(), s.list.len()));
+                egui::ScrollArea::vertical()
+                    .id_salt("snippet-panel-list")
+                    .auto_shrink([false, false])
+                    .max_height((ui.available_height() - 58.).max(120.))
+                    .show(ui, |ui| {
+                        for i in idx {
+                            let item = s.list[i].clone();
+                            ui.push_id(item.id, |ui| {
+                                egui::Frame::NONE
+                                    .fill(colors::BACKGROUND)
+                                    .corner_radius(6)
+                                    .inner_margin(6)
+                                    .show(ui, |ui| {
+                                        let label = format!(
+                                            "{}{}{}",
+                                            if item.pinned { "📌 " } else { "" },
+                                            if item.favorite { "★ " } else { "" },
+                                            item.name
+                                        );
+                                        if ui
+                                            .selectable_label(false, label)
+                                            .on_hover_text(format!(
+                                                "{}\n{}",
+                                                item.description, item.command
+                                            ))
+                                            .clicked()
+                                        {
+                                            s.editing = Some(item.clone());
+                                            s.edit_tags = item.tags.join(", ");
+                                            s.message.clear();
+                                        }
+                                        if !item.description.is_empty() {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&item.description).small(),
+                                                )
+                                                .truncate(),
+                                            );
+                                        }
+                                        ui.horizontal_wrapped(|ui| {
+                                            if ui.small_button("Copy").clicked() {
+                                                execute = Some((
+                                                    item.command.clone(),
+                                                    SnippetAction::Copy,
+                                                    false,
+                                                ));
+                                            }
+                                            if ui.small_button("Insert").clicked() {
+                                                execute = Some((
+                                                    item.command.clone(),
+                                                    SnippetAction::Insert,
+                                                    false,
+                                                ));
+                                            }
+                                            if ui.small_button("Run").clicked() {
+                                                execute = Some((
+                                                    item.command.clone(),
+                                                    SnippetAction::Run,
+                                                    false,
+                                                ));
+                                            }
+                                        });
+                                        ui.response().context_menu(|ui| {
+                                            if ui.button("Edit").clicked() {
+                                                s.editing = Some(item.clone());
+                                                s.edit_tags = item.tags.join(", ");
+                                                ui.close();
+                                            }
+                                            if ui.button("Copy").clicked() {
+                                                execute = Some((
+                                                    item.command.clone(),
+                                                    SnippetAction::Copy,
+                                                    false,
+                                                ));
+                                                ui.close();
+                                            }
+                                            if ui.button("Insert").clicked() {
+                                                execute = Some((
+                                                    item.command.clone(),
+                                                    SnippetAction::Insert,
+                                                    false,
+                                                ));
+                                                ui.close();
+                                            }
+                                            if ui.button("Run").clicked() {
+                                                execute = Some((
+                                                    item.command.clone(),
+                                                    SnippetAction::Run,
+                                                    false,
+                                                ));
+                                                ui.close();
+                                            }
+                                            ui.separator();
+                                            if ui.button("Duplicate").clicked() {
+                                                let mut copy = item.clone();
+                                                copy.id = snippets::new_id(&s.list);
+                                                copy.name.push_str(" copy");
+                                                copy.pinned = false;
+                                                s.list.push(copy);
+                                                save_list = true;
+                                                ui.close();
+                                            }
+                                            if ui.button("Delete").clicked() {
+                                                s.confirm_delete = Some(item.id);
+                                                ui.close();
+                                            }
+                                        });
+                                    });
+                            });
+                            ui.add_space(4.);
+                        }
+                    });
+            }
+            if let Some(id) = s.confirm_delete {
+                ui.separator();
+                ui.colored_label(Color32::LIGHT_RED, "Delete this snippet permanently?");
+                ui.horizontal(|ui| {
+                    if ui.button("Delete").clicked() {
+                        s.list.retain(|x| x.id != id);
+                        s.confirm_delete = None;
+                        save_list = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        s.confirm_delete = None;
+                    }
+                });
+            }
+            ui.collapsing("Import / Export", |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut s.export_path)
+                        .hint_text("Export JSON path")
+                        .desired_width(ui.available_width()),
+                );
+                if ui.button("Export JSON").clicked() && !s.export_path.trim().is_empty() {
+                    match snippets::export_json(&s.list, std::path::Path::new(s.export_path.trim()))
+                    {
+                        Ok(()) => s.message = format!("Exported {}", s.export_path.trim()),
+                        Err(e) => s.message = format!("Export failed: {e}"),
+                    }
                 }
-                if ui.button("Cancel").clicked() {
-                    s.confirm_delete = None;
+                ui.add(
+                    egui::TextEdit::singleline(&mut s.import_path)
+                        .hint_text("Import JSON path")
+                        .desired_width(ui.available_width()),
+                );
+                if ui.button("Import JSON").clicked() && !s.import_path.trim().is_empty() {
+                    match snippets::import_json(std::path::Path::new(s.import_path.trim())) {
+                        Ok((list, n)) => {
+                            s.list = list;
+                            s.message = format!("Imported {n} snippets");
+                        }
+                        Err(e) => s.message = format!("Import failed: {e}"),
+                    }
                 }
             });
         }
+        if back {
+            s.editing = None;
+            s.message.clear();
+        } else if let Some(e) = editing {
+            if !s.editing.as_ref().is_some_and(|x| x.id == e.id) {
+                s.editing = Some(e);
+            }
+        }
+
         if !s.message.is_empty() {
-            ui.small(&s.message);
+            ui.add(egui::Label::new(RichText::new(&s.message).small()).wrap());
         }
-        // Snapshot current state for pending multi-step dialogs.
         if let Some((command, action, _)) = execute {
             let vars = snippets::variables(&command);
             if vars.is_empty() {
@@ -268,6 +483,12 @@ impl TerminalApp {
                     SnippetAction::Run => "Executed in terminal",
                 }
                 .into();
+                crate::logging::activity(
+                    &self.extras.prefs.activity,
+                    "snippet",
+                    "use",
+                    command.chars().take(60).collect::<String>().as_str(),
+                );
             } else {
                 s.pending = Some(SnippetPending {
                     command,

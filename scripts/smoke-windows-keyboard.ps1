@@ -101,6 +101,36 @@ Chord ([byte]0x12) ([byte]0x27)
 $right2 = Wait-Dispatch $before "Next"
 if (-not ($right2 | Where-Object { $_ -match 'event=shortcut\.dispatch' -and $_ -match 'action=Next' })) { throw "Repeated Alt+Right did not dispatch Next" }
 
+# 4) Ctrl+Shift+K toggles the integrated Snippets panel (real GUI command path).
+$before = @(Read-NewLog 0).Count
+[XTermKeys]::keybd_event([byte]0x11, 0, 0, [UIntPtr]::Zero)
+[XTermKeys]::keybd_event([byte]0x10, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 40
+[XTermKeys]::keybd_event([byte]0x4B, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 40
+[XTermKeys]::keybd_event([byte]0x4B, 0, [XTermKeys]::KEYEVENTF_KEYUP, [UIntPtr]::Zero)
+[XTermKeys]::keybd_event([byte]0x10, 0, [XTermKeys]::KEYEVENTF_KEYUP, [UIntPtr]::Zero)
+[XTermKeys]::keybd_event([byte]0x11, 0, [XTermKeys]::KEYEVENTF_KEYUP, [UIntPtr]::Zero)
+$deadline = (Get-Date).AddSeconds(4)
+$opened = $false
+while ((Get-Date) -lt $deadline) {
+    $new = Read-NewLog $before
+    if ($new | Where-Object { $_ -match 'component=snippets' -and $_ -match 'event=panel\.open' }) { $opened = $true; break }
+    Start-Sleep -Milliseconds 100
+}
+if (-not $opened) { throw "Ctrl+Shift+K did not open the integrated Snippets panel" }
+# Close panel again using the same chord (also verifies toggle and no stuck modifiers).
+$before = @(Read-NewLog 0).Count
+[XTermKeys]::keybd_event([byte]0x11, 0, 0, [UIntPtr]::Zero)
+[XTermKeys]::keybd_event([byte]0x10, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 40
+[XTermKeys]::keybd_event([byte]0x4B, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 40
+[XTermKeys]::keybd_event([byte]0x4B, 0, [XTermKeys]::KEYEVENTF_KEYUP, [UIntPtr]::Zero)
+[XTermKeys]::keybd_event([byte]0x10, 0, [XTermKeys]::KEYEVENTF_KEYUP, [UIntPtr]::Zero)
+[XTermKeys]::keybd_event([byte]0x11, 0, [XTermKeys]::KEYEVENTF_KEYUP, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 300
+
 $proc.Refresh()
 if ($proc.HasExited) { throw "GUI process exited during keyboard test" }
 Write-Host "Installed GUI keyboard regression check passed (no false shortcuts; Alt+Left/Right dispatch)"

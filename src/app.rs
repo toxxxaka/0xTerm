@@ -204,6 +204,7 @@ struct Extras {
     windows: Vec<usize>,
     ssh: connections::Manager,
     snippets: ops::SnippetsUi,
+    snippets_open: bool,
     keys: ops::KeysUi,
     tunnels: ops::TunnelsUi,
     logs: ops::LogsUi,
@@ -445,6 +446,19 @@ impl TerminalApp {
                     tab.tree.split(old, id, a == Right);
                     tab.active = tab.panes.len();
                     tab.panes.push(pane);
+                }
+            }
+            Custom => {
+                self.extras.snippets_open = !self.extras.snippets_open;
+                self.dialog = None;
+                if self.extras.snippets_open {
+                    self.extras.snippets.loaded = false;
+                    crate::logging::system(
+                        "INFO",
+                        "snippets",
+                        "panel.open",
+                        "snippets panel opened",
+                    );
                 }
             }
             Next => {
@@ -815,6 +829,7 @@ impl TerminalApp {
         ctx.input(|i| {
             for event in &i.events {
                 self.extras.keyboard.observe(event);
+
                 if !enabled || action.is_some() {
                     continue;
                 }
@@ -897,6 +912,18 @@ impl TerminalApp {
                 .exact_size(38.)
                 .show(ui, |ui| state.bar(ui, backend, enabled));
             backend.search = state;
+        }
+        if self.extras.snippets_open {
+            let max_w = (ctx.content_rect().width() * 0.55).clamp(280., 560.);
+            let panel = egui::Panel::right("snippets_panel")
+                .resizable(true)
+                .default_size(330.)
+                .size_range(260.0..=max_w);
+            panel.show(ui, |ui| {
+                if let Err(e) = self.snippets_ui(ui) {
+                    self.extras.notice = format!("Snippets: {e:#}");
+                }
+            });
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.inner_margin(4))
@@ -1187,6 +1214,34 @@ mod tests {
         ];
         frame(&ctx, &mut app, alt_left);
         assert_eq!(app.current, 0);
+    }
+    #[test]
+    fn snippets_panel_toggles_without_replacing_terminal() {
+        let ctx = egui::Context::default();
+        let p = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
+        let mut app = TerminalApp {
+            extras: Default::default(),
+            tabs: vec![Tab::new(p)],
+            current: 0,
+            serial: 1,
+            dialog: None,
+            prompt: String::new(),
+            reveal: false,
+            title: String::new(),
+        };
+        app.execute(Custom, &ctx).unwrap();
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.extras.snippets_open);
+        assert!(
+            app.dialog.is_none(),
+            "snippets must be an integrated panel, not a modal dialog"
+        );
+        assert_eq!(app.tabs.len(), 1);
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.extras.snippets_open);
+        app.execute(Custom, &ctx).unwrap();
+        frame(&ctx, &mut app, vec![]);
+        assert!(!app.extras.snippets_open);
     }
     #[test]
     fn management_shortcuts_are_modal() {

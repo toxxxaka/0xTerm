@@ -3,6 +3,20 @@
 All notable changes to 0xTerm are documented here. Versions follow
 `major.minor.patch` and release tags use `v<version>`.
 
+## [1.0.6] - 2026-12-17 (pre-release — physical Windows 11 validation pending)
+
+Stability & usability update: Snippets interface redesign + v1.0.4/v1.0.5 keyboard/scroll fixes.
+
+### Fixed
+
+- **Broken Snippets UI:** replaced oversized modal with resizable integrated right-side panel (260–560 px, terminal remains visible/usable); existing/migrated snippets load immediately with visible errors; empty state shows Create Snippet; list/editor modes with search, favorites, recent, folders, tags, Copy/Insert/Run, context menu duplicate/delete, multiline syntax-highlighted editor, variables dialog, JSON import/export; panel toggle Ctrl+Shift+K.
+- Includes v1.0.4 keyboard hotfix (legacy modifier-only binding sanitization, modifier-only key rejection, exact modifier matching, chronological KeyboardState tracker/focus/AltGr handling, capture/focus cleanup, shortcut diagnostics, installed GUI Win32 keyboard test) and v1.0.5 selection edge auto-scroll.
+- Note: tags v1.0.4/v1.0.5 already existed as earlier pre-releases; this update uses v1.0.6 to avoid overwriting published tags.
+
+### Not implemented (documented limitations)
+
+- Native SFTP manager, bundled OpenSSH distribution, automatic update checker, configuration backup/restore, advanced tab reorder/pin/reopen and deeper adaptive performance modes remain future work; existing SSH/key/tunnel features still rely on installed OpenSSH.
+
 ## [1.0.5] - 2026-12-17 (pre-release — physical Windows 11 validation pending)
 
 Terminal mouse selection auto-scroll update; includes v1.0.4 keyboard hotfix.
