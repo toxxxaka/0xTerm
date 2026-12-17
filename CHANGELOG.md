@@ -48,9 +48,11 @@ Critical Windows startup hotfix.
 
 ### Release status
 
-- v1.0.2 is published as a pre-release (not stable/Latest) until physical
-  Windows 11 user validation passes. v1.0.1 release notes carry a prominent
-  known-issue warning. No Windows performance claim is made.
+- v1.0.2 is published as a downloadable pre-release (not stable/Latest) until
+  physical Windows 11 user validation passes:
+  <https://github.com/toxxxaka/0xTerm/releases/tag/v1.0.2>. v1.0.1 release
+  notes carry a prominent known-issue warning. No Windows performance claim is
+  made.
 
 ## [1.0.1] - 2026-12-17 (released — physical Windows 11 validation pending)
 

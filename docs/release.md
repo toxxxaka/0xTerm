@@ -88,16 +88,22 @@ artifacts are clearly marked in the release notes. See [signing.md](signing.md).
 
 ## Current v1.0.2 hotfix status
 
-Hotfix branch `hotfix/v1.0.2` contains the audit-lock startup fix, diagnostics,
-stable OS error encoding, graceful OpenGL-to-wgpu fallback, `0xTerm.exe`/legacy
-`xterm.exe` naming and real GUI startup smoke coverage. CI run
-[`50052758421`](https://github.com/toxxxaka/0xTerm/actions/runs/50052758421)
-passed the Windows package/smoke job (including the real GUI startup test via
-wgpu fallback after the runner reported OpenGL 1.1) and Linux package job;
-the overall run is marked cancelled only because the unsupported `macos-14`
-runner configuration was cancelled. It is merged to `main` and tagged
-`v1.0.2`; the release workflow publishes **v1.0.2** as a downloadable pre-release
-(`draft: false`, `prerelease: true`, `make_latest: false`) pending physical
-Windows 11 user validation. The v1.0.1 release notes are updated by the
-workflow with a prominent known-issue warning pointing to v1.0.2. See
-[verification.md](verification.md).
+`v1.0.2` was tagged on commit `e0d5053ba173560cddb894766b10e0939806c434`
+(main). Release workflow run
+[`50054505187`](https://github.com/toxxxaka/0xTerm/actions/runs/50054505187)
+passed validate, Windows x86_64 build/package/smoke (including real GUI startup
+via wgpu fallback) and Linux amd64/arm64 jobs; macOS was cancelled because the
+`macos-14-arm64-us-default` runner configuration is unsupported and is
+non-blocking. The publish job created the release and all assets, then exited
+on an invalid PATCH endpoint used to add the v1.0.1 warning; commit `80e14a8`
+fixed the endpoint and added the idempotent maintenance workflow. Maintenance
+run [`50056639960`](https://github.com/toxxxaka/0xTerm/actions/runs/50056639960)
+passed: v1.0.1 now carries the prominent known-issue warning, v1.0.2 metadata
+is `draft: false`, `prerelease: true`, `make_latest: false`, and the published
+installer download checksum matched `SHA256SUMS.txt`.
+
+Published pre-release: <https://github.com/toxxxaka/0xTerm/releases/tag/v1.0.2>
+Installer size 7,591,267 bytes; SHA-256
+`9b31b0ae145aa3ebe3b27fe8d5b654ef71393908992cb7eb2f7fd1d2a22c9d1e`.
+Physical Windows 11 desktop validation is pending user confirmation; promote
+to stable/Latest only after that validation passes.

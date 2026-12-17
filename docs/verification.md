@@ -167,3 +167,44 @@ verification performed from the published assets:
 
 **Physical Windows 11 x64 desktop acceptance validation remains pending and
 will be performed by the user on their own Windows 11 computer.**
+
+
+## Published v1.0.2 release results
+
+Tag `v1.0.2` (release commit `e0d5053ba173560cddb894766b10e0939806c434`)
+triggered the Release workflow run
+[`50054505187`](https://github.com/toxxxaka/0xTerm/actions/runs/50054505187):
+
+| Job | Result | Notes |
+| --- | --- | --- |
+| Validate tag and version | Passed | `v1.0.2` matches workspace version |
+| Windows x86_64 | Passed | Static-CRT release build; Inno Setup/portable build; PE/import/version/ZIP checks; installer/portable/daemon/IPC/upgrade/uninstall/PATH/context-menu and real GUI startup smoke (OpenGL 1.1 runner exercised wgpu fallback) |
+| Linux amd64 / arm64 | Passed | Debian 11 containers; uploaded to workflow only, not attached to Windows-focused release |
+| macOS universal | Cancelled | Runner configuration `macos-14-arm64-us-default` unsupported; preserved non-blocking; unverified |
+| Publish stable release (Windows x64) job | Release/assets created; job exited 1 after creation | The release was created with prerelease/not-Latest metadata and all assets; the subsequent v1.0.1 warning step used an invalid PATCH endpoint (`releases/tags/...`), fixed in commit `80e14a8` / workflow maintenance |
+
+Follow-up maintenance workflow run
+[`50056639960`](https://github.com/toxxxaka/0xTerm/actions/runs/50056639960)
+passed: it patched the v1.0.1 release notes with the prominent known-issue
+warning using the release ID endpoint, verified v1.0.2 metadata
+(`draft: false`, `prerelease: true`, `make_latest: false`), and downloaded the
+published installer plus `SHA256SUMS.txt` and verified the checksum. Local
+download of the published asset /tmp was also verified against `SHA256SUMS.txt`.
+
+Published release (pre-release, not Latest until physical Windows 11
+validation): <https://github.com/toxxxaka/0xTerm/releases/tag/v1.0.2>
+
+- `0xTerm-v1.0.2-windows-x64-setup.exe` — 7,591,267 bytes, SHA-256
+  `9b31b0ae145aa3ebe3b27fe8d5b654ef71393908992cb7eb2f7fd1d2a22c9d1e`
+- `0xTerm-v1.0.2-windows-x64-portable.zip` — 17,613,225 bytes, SHA-256
+  `3ce20c7b7d3a5691b9ed960a3a120d8f12566ec38170f344a19c47ca9a1ac424`
+- `0xTerm-v1.0.2-sbom.cdx.json` — 157 KB reported by GitHub, SHA-256
+  `03598e8b27a78096d087c5a269a4852b04e51ba18f360b92ae9f76d4af0bd6a0`
+- `0xTerm-v1.0.2-benchmark-report.md` — SHA-256
+  `66bc58016531d142ebdf23d212c49305d6647596f7d5671527b1639601d6180a`
+- `SHA256SUMS.txt` — 401 bytes, SHA-256
+  `714e5e45b56f4753c06f675af8f122b193cac366664ac315699e39c78f8d322c`
+
+The v1.0.1 release notes now begin with a prominent known-issue warning
+linking the fix to v1.0.2. **Physical Windows 11 desktop validation remains
+pending user confirmation; v1.0.2 is deliberately a pre-release, not Latest.**
