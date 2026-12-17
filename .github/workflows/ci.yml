@@ -56,6 +56,54 @@ jobs:
       - name: Run workspace tests
         run: cargo test --workspace --locked --target ${{ matrix.target }} -- --test-threads=1
 
+
+  package-windows:
+    name: Windows x64 installer and portable package
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Build release binaries
+        run: cargo build --workspace --release --locked
+      - name: Build installer and portable ZIP with dependency inspection
+        shell: pwsh
+        run: |
+          $toml = Get-Content Cargo.toml -Raw
+          $match = [regex]::Match($toml, '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"')
+          if (-not $match.Success) { throw "workspace.package version not found" }
+          $version = $match.Groups[1].Value
+          ./scripts/package-windows.ps1 -Version $version -Arch x86_64 -BinDir target\release -OutDir dist
+      - name: Validate Windows artifacts, checksums and SBOM
+        shell: pwsh
+        run: |
+          $toml = Get-Content Cargo.toml -Raw
+          $match = [regex]::Match($toml, '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"')
+          if (-not $match.Success) { throw "workspace.package version not found" }
+          $version = $match.Groups[1].Value
+          python scripts/generate-sbom.py --root . --output "dist/0xTerm-v$version-sbom.cdx.json"
+          Get-ChildItem dist -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding ASCII "dist/SHA256SUMS.txt"
+          ./scripts/verify-windows-artifacts.ps1 -Version $version -Dist dist -ArtifactArch x64 -RequireChecksums -RequireSbom
+      - name: Smoke test portable ZIP, installer lifecycle, daemon IPC and optional integrations
+        shell: pwsh
+        run: |
+          $toml = Get-Content Cargo.toml -Raw
+          $match = [regex]::Match($toml, '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"')
+          $version = $match.Groups[1].Value
+          ./scripts/smoke-windows.ps1 -Version $version
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-package-smoke
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
   cross-check:
     name: Check ${{ matrix.target }}
     runs-on: ubuntu-22.04

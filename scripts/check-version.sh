@@ -44,6 +44,10 @@ for template in packaging/windows/0xterm.iss.in packaging/macos/Info.plist.in; d
     exit 1
   }
 done
+grep -q '@ARTIFACT_ARCH@' "$ROOT/packaging/windows/0xterm.iss.in" || {
+  echo "packaging/windows/0xterm.iss.in must contain the @ARTIFACT_ARCH@ placeholder" >&2
+  exit 1
+}
 
 python3 - "$ROOT/Cargo.lock" "$VERSION" <<'PY'
 import re, sys

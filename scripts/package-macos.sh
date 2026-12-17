@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build a macOS .app bundle and DMG for 0xTerm.
 # Usage:
-#   scripts/package-macos.sh --version 1.0.0 --arch-label universal \
+#   scripts/package-macos.sh --version 1.0.1 --arch-label universal \
 #     --arm-bin-dir target/aarch64-apple-darwin/release \
 #     --x86-bin-dir target/x86_64-apple-darwin/release --out-dir dist
 # or --bin-dir target/release for a single-architecture bundle.

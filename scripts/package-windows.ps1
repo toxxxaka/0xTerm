@@ -14,6 +14,11 @@ if (-not [System.IO.Path]::IsPathRooted($OutDir)) { $OutDir = Join-Path $Root $O
 if (-not (Test-Path (Join-Path $BinDir "xterm.exe"))) { throw "Missing $BinDir\xterm.exe" }
 if (-not (Test-Path (Join-Path $BinDir "xtermd.exe"))) { throw "Missing $BinDir\xtermd.exe" }
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must be numeric major.minor.patch: $Version" }
+$Arch = $Arch.ToLowerInvariant()
+switch ($Arch) {
+    { $_ -in @("x86_64", "amd64", "x64") } { $ArtifactArch = "x64" }
+    default { throw "Unsupported Windows architecture: $Arch (x86_64/x64 is the only shipped Windows target)" }
+}
 $NumericVersion = "$Version.0"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
@@ -27,7 +32,7 @@ Copy-Item (Join-Path $Root "LICENSE") (Join-Path $Stage "LICENSE")
 Copy-Item (Join-Path $Root "README.md") (Join-Path $Stage "README.md")
 
 # Portable ZIP: unpack, run xterm.exe, keep config in %APPDATA%\0xTerm.
-$PortableName = "0xTerm-v$Version-windows-$Arch-portable"
+$PortableName = "0xTerm-v$Version-windows-$ArtifactArch-portable"
 $PortableRoot = Join-Path $Root "target\portable\$PortableName"
 if (Test-Path $PortableRoot) { Remove-Item -Recurse -Force $PortableRoot }
 New-Item -ItemType Directory -Force -Path $PortableRoot | Out-Null
@@ -59,6 +64,7 @@ $icon = Join-Path $Root "assets\icons\0xterm.ico"
 $script = $template.Replace("@VERSION_NUMERIC@", $NumericVersion)
 $script = $script.Replace("@VERSION@", $Version)
 $script = $script.Replace("@ARCH@", $Arch)
+$script = $script.Replace("@ARTIFACT_ARCH@", $ArtifactArch)
 $script = $script.Replace("@STAGE_DIR@", $Stage)
 $script = $script.Replace("@OUTPUT_DIR@", $OutDir)
 $script = $script.Replace("@LICENSE_FILE@", $license)
@@ -67,6 +73,11 @@ $iss = Join-Path $Stage "0xterm.iss"
 [System.IO.File]::WriteAllText($iss, $script, [System.Text.UTF8Encoding]::new($false))
 & $Iscc $iss
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-$Setup = Join-Path $OutDir "0xTerm-v$Version-windows-$Arch-setup.exe"
+$Setup = Join-Path $OutDir "0xTerm-v$Version-windows-$ArtifactArch-setup.exe"
 if (-not (Test-Path $Setup)) { throw "Installer was not created: $Setup" }
-Write-Host "Built $Setup"
+# Validate PE architecture, embedded version and the self-contained DLL import
+# chain (static CRT: no vcruntime/msvcp/ucrtbase imports) before declaring the
+# artifacts ready.
+& (Join-Path $PSScriptRoot "verify-windows-artifacts.ps1") -Version $Version -Dist $OutDir -ArtifactArch $ArtifactArch
+if ($LASTEXITCODE -ne 0) { throw "Windows artifact verification failed with exit code $LASTEXITCODE" }
+Write-Host "Built and verified $Setup and $ZipPath"

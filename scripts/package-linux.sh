@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build Linux distribution artifacts for 0xTerm.
 # Usage:
-#   scripts/package-linux.sh --version 1.0.0 --arch amd64 \
+#   scripts/package-linux.sh --version 1.0.1 --arch amd64 \
 #     --bin-dir target/release --out-dir dist \
 #     [--formats deb,rpm,arch,appimage,tar] [--appimagetool PATH]
 set -euo pipefail

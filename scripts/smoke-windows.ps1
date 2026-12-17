@@ -1,0 +1,93 @@
+# Windows portable, installer lifecycle, daemon IPC and optional integration smoke test.
+# Runs on a real Windows host (CI windows-latest; release gate additionally requires a
+# clean Windows 11 machine - see docs/verification.md).
+param([Parameter(Mandatory = $true)][string]$Version)
+
+$ErrorActionPreference = "Stop"
+function Invoke-XtermCli {
+  param([string]$Exe, [string[]]$Arguments)
+  $out = Join-Path (Get-Location) "cli-out.txt"
+  $err = Join-Path (Get-Location) "cli-err.txt"
+  Remove-Item $out, $err -ErrorAction SilentlyContinue
+  $proc = Start-Process -FilePath $Exe -ArgumentList $Arguments -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+  $stdout = if (Test-Path $out) { Get-Content $out -Raw } else { "" }
+  $stderr = if (Test-Path $err) { Get-Content $err -Raw } else { "" }
+  if ($null -eq $stdout) { $stdout = "" }
+  if ($null -eq $stderr) { $stderr = "" }
+  if ($proc.ExitCode -ne 0) { throw "$Exe $Arguments failed with exit $($proc.ExitCode): $stdout $stderr" }
+  return "$stdout$stderr"
+}
+$setup = Join-Path (Get-Location) "dist\0xTerm-v$Version-windows-x64-setup.exe"
+if (!(Test-Path $setup)) { throw "Installer missing: $setup" }
+$zip = Join-Path (Get-Location) "dist\0xTerm-v$Version-windows-x64-portable.zip"
+if (!(Test-Path $zip)) { throw "Portable ZIP missing: $zip" }
+$zipDir = Join-Path (Get-Location) "portable-check"
+if (Test-Path $zipDir) { Remove-Item -Recurse -Force $zipDir }
+Expand-Archive -Path $zip -DestinationPath $zipDir
+$portableDir = Join-Path $zipDir "0xTerm-v$Version-windows-x64-portable"
+foreach ($file in @("xterm.exe", "xtermd.exe", "LICENSE", "README.md")) {
+  if (!(Test-Path (Join-Path $portableDir $file))) { throw "Portable ZIP missing $file" }
+}
+$portableVersion = Invoke-XtermCli (Join-Path $portableDir "xterm.exe") @("--version")
+if ($portableVersion -notmatch "0xTerm $([regex]::Escape($Version))") {
+  throw "Portable xterm --version failed: $portableVersion"
+}
+$sentinelDir = Join-Path $env:APPDATA "0xTerm"
+New-Item -ItemType Directory -Force -Path $sentinelDir | Out-Null
+$sentinel = Join-Path $sentinelDir "upgrade-sentinel.txt"
+Set-Content -Path $sentinel -Value "preserve-me"
+$pathBefore = Get-ItemPropertyValue -Path "HKCU:\Environment" -Name Path -ErrorAction SilentlyContinue
+$p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=install.log" -Wait -PassThru
+if ($p.ExitCode -ne 0) { throw "Silent install failed: $($p.ExitCode)" }
+$app = Join-Path $env:LOCALAPPDATA "Programs\0xTerm"
+$xterm = Join-Path $app "xterm.exe"
+if (!(Test-Path $xterm)) { throw "Installed xterm.exe not found at $app" }
+$versionOut = Invoke-XtermCli $xterm @("--version")
+if ($versionOut -notmatch "0xTerm $([regex]::Escape($Version))") {
+  throw "Installed xterm --version failed: $versionOut"
+}
+$menu = Get-ChildItem (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs") -Recurse -Filter "0xTerm.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $menu) { throw "Start Menu shortcut was not created" }
+$pathAfter = Get-ItemPropertyValue -Path "HKCU:\Environment" -Name Path -ErrorAction SilentlyContinue
+if ($pathAfter -ne $pathBefore) { throw "Installer modified user PATH without consent" }
+# Daemon IPC over loopback TCP with token authentication.
+$runtime = Join-Path $env:LOCALAPPDATA "0xTerm\runtime"
+$daemon = Start-Process -FilePath $xterm -ArgumentList "--daemon" -WindowStyle Hidden -PassThru
+try {
+  $deadline = (Get-Date).AddSeconds(15)
+  while (-not (Get-ChildItem $runtime -Filter "v1-*.endpoint" -ErrorAction SilentlyContinue)) {
+    if ($daemon.HasExited) { throw "Daemon exited early with exit $($daemon.ExitCode)" }
+    if ((Get-Date) -gt $deadline) { throw "Daemon endpoint was not created in $runtime" }
+    Start-Sleep -Milliseconds 100
+  }
+  Invoke-XtermCli $xterm @("--list") | Out-Null
+  Invoke-XtermCli $xterm @("--stop-daemon") | Out-Null
+  if (-not $daemon.WaitForExit(10000)) { throw "Daemon did not stop after --stop-daemon" }
+  if ($daemon.ExitCode -ne 0) { throw "Daemon exited with $($daemon.ExitCode)" }
+} finally {
+  if (-not $daemon.HasExited) { Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue }
+}
+# Upgrade in place must preserve user configuration.
+$p2 = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=upgrade.log" -Wait -PassThru
+if ($p2.ExitCode -ne 0) { throw "Silent upgrade failed: $($p2.ExitCode)" }
+if (!(Test-Path $sentinel)) { throw "Upgrade removed user configuration" }
+$uninstaller = Join-Path $app "unins000.exe"
+if (!(Test-Path $uninstaller)) { throw "Uninstaller missing" }
+$u = Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+if ($u.ExitCode -ne 0) { throw "Silent uninstall failed: $($u.ExitCode)" }
+if (!(Test-Path $sentinel)) { throw "Uninstall removed user configuration" }
+# Optional CLI integration is opt-in and removed on uninstall.
+$p3 = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/TASKS=addtopath,explorercontext","/LOG=path-install.log" -Wait -PassThru
+if ($p3.ExitCode -ne 0) { throw "Silent install with PATH task failed: $($p3.ExitCode)" }
+$pathOptIn = Get-ItemPropertyValue -Path "HKCU:\Environment" -Name Path -ErrorAction SilentlyContinue
+if ($pathOptIn -notlike "*$app*") { throw "Opt-in PATH task did not add application directory" }
+$ctxKey = "HKCU:\Software\Classes\Directory\Background\shell\0xTerm"
+if (-not (Test-Path $ctxKey)) { throw "Opt-in Explorer context menu key was not created" }
+$ctxCmd = Get-ItemPropertyValue -Path "$ctxKey\command" -Name "(default)" -ErrorAction SilentlyContinue
+if ($ctxCmd -notlike "*--cwd*") { throw "Explorer context menu command is incomplete: $ctxCmd" }
+$u2 = Start-Process -FilePath (Join-Path $app "unins000.exe") -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+if ($u2.ExitCode -ne 0) { throw "Silent uninstall after PATH install failed: $($u2.ExitCode)" }
+$pathClean = Get-ItemPropertyValue -Path "HKCU:\Environment" -Name Path -ErrorAction SilentlyContinue
+if ($pathClean -like "*$app*") { throw "Uninstall left application directory in user PATH" }
+if (Test-Path $ctxKey) { throw "Uninstall left Explorer context menu key" }
+Write-Host "Windows portable, installer and daemon checks passed"
