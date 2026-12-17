@@ -1,127 +1,75 @@
-# 0xTerm v@VERSION@ — Critical Windows Startup Hotfix
+# 0xTerm v@VERSION@ — Advanced SSH Workspace & Native Performance Update
 
-**v1.0.2 fixes the Windows startup failure in v1.0.1.** On physical Windows 11,
-v1.0.1 installed successfully but exited on launch with:
+0xTerm v@VERSION@ turns the terminal into a native SSH and infrastructure workspace while keeping the single-binary Rust architecture, fast terminal engine and daemon-owned sessions.
 
-```text
-Error: app creation error: Access is denied. (os error 5)
-```
-
-> **Physical Windows 11 desktop validation is pending.** This hotfix is
-> published as a downloadable **pre-release** (not marked stable or Latest)
-> until you confirm it launches on your physical Windows 11 computer. The
-> root cause is confirmed and directly reproduced by an automated Windows CI
-> test that launches the installed GUI, verifies Win32 window creation, and
-> confirms a live interactive shell pane remains running. Hosted
-> `windows-latest` is Windows Server, not physical Windows 11, so physical
-> desktop confirmation is still disclosed as pending. Windows artifacts are
-> **unsigned**; SmartScreen may warn about an unknown publisher. Verify
-> SHA-256 before running and report issues at
-> <https://github.com/toxxxaka/0xTerm/issues>.
-
-> **v1.0.1 known issue:** Do not use v1.0.1 on Windows. Its release notes now
-> carry a prominent warning with this same startup error.
+> **Pre-release status:** automated Linux and Windows CI (including real installed GUI startup/smoke tests on `windows-latest`) must pass before tagging; physical Windows 11 desktop acceptance remains pending your confirmation, so this release is published as a **pre-release** (not stable/Latest) until you verify it. Windows artifacts are **unsigned**; SmartScreen may warn. Verify SHA-256 before running and report issues at <https://github.com/toxxxaka/0xTerm/issues>. v1.0.2's Windows startup hotfix (audit lock, diagnostics, wgpu fallback, `0xTerm.exe`) is preserved.
 
 ## Download (Windows x64)
 
 | File | Purpose |
 | --- | --- |
-| [`0xTerm-v@VERSION@-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-windows-x64-setup.exe) | **Recommended.** Self-contained offline per-user installer; upgrades v1.0.1 in place and preserves `%APPDATA%\0xTerm` settings |
-| [`0xTerm-v@VERSION@-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-windows-x64-portable.zip) | Portable folder; unpack and run `0xTerm.exe` |
+| [`0xTerm-v@VERSION@-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-windows-x64-setup.exe) | **Recommended.** Self-contained offline per-user installer; upgrades v1.0.1/v1.0.2 preserving `%APPDATA%\0xTerm` settings, snippets, hosts, keys, tunnels, workspaces and prefs |
+| [`0xTerm-v@VERSION@-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-windows-x64-portable.zip) | Portable folder; run `0xTerm.exe` (legacy `xterm.exe` + `xtermd.exe` included) |
 | [`SHA256SUMS.txt`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/SHA256SUMS.txt) | SHA-256 checksums for all attached files |
-| [`0xTerm-v@VERSION@-sbom.cdx.json`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-sbom.cdx.json) | CycloneDX 1.5 SBOM (generated successfully) |
-| [`0xTerm-v@VERSION@-benchmark-report.md`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-benchmark-report.md) | Benchmark report (Linux host only; no Windows performance claim) |
+| [`0xTerm-v@VERSION@-sbom.cdx.json`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-sbom.cdx.json) | CycloneDX 1.5 SBOM |
+| [`0xTerm-v@VERSION@-benchmark-report.md`](https://github.com/toxxxaka/0xTerm/releases/download/v@VERSION@/0xTerm-v@VERSION@-benchmark-report.md) | Measured benchmark report (Linux host; no Windows performance claim) |
 
-## Exact root cause
+## Highlights
 
-During `TerminalApp::new`, creating the initial shell pane calls
-`Request::Spawn`. The daemon's `security::Engine::check` records the spawn in
-`%APPDATA%\0xTerm\audit.jsonl` and acquires `audit.lock` with
-`std::fs::File::lock()` (`LockFileEx` on Windows). On Windows, the lock file
-was opened with `.append(true)` only (`FILE_APPEND_DATA`). `LockFileEx`
-rejects that handle with `ERROR_ACCESS_DENIED` (5), which propagated as:
+### Advanced native snippets manager
+- Create, edit, duplicate, delete snippets with names, descriptions, nested folders, tags, favorites and pins; instant search, recent usage and context menus.
+- Copy, Insert (bracketed paste, no execution) and Run actions for active local or SSH pane; `{{variable}}` / `${variable}` placeholders with input dialog; configurable confirmation for multiline Run.
+- Multiline shell syntax-highlighted editor; JSON import/export; legacy saved commands migrate automatically to `snippets.json`.
+- Quick access: `Ctrl+Shift+K` / sidebar Snippets / command palette / per-row buttons.
 
-`app creation error: Access is denied. (os error 5)`.
+### Advanced SSH host manager
+- Saved name, host/IP, port, user, auth method (key / agent / password), encrypted vault credentials, ProxyJump, timeout, keepalive, startup directory/commands, SetEnv variables, forwards, tags, folders, notes, favorites, recent sorting.
+- Create/edit/duplicate/delete, search/sort/filter, connection test, one-click new tab or split-right/split-down, reconnect, known-host fingerprint display, OpenSSH config import, JSON export (secrets excluded), detailed errors, host-key verification via OpenSSH `StrictHostKeyChecking=ask` (changed keys rejected).
+- SSH password/passphrase input is supplied through `SSH_ASKPASS` from the local vault, never on the command line or logs.
 
-The new regression test `audit_record_creates_locked_log_in_user_directory`
-in `crates/core/src/security.rs` exercises the exact audit-lock path on
-Windows. A separate GUI startup regression test launches the installed
-`0xTerm.exe`, waits for a real Win32 window, confirms the process remains
-running, and checks via the authenticated daemon IPC that an interactive shell
-pane is alive.
+### Native SSH key manager & ssh-copy-id
+- Import existing OpenSSH keys, generate Ed25519 or RSA-3072 via `ssh-keygen` (optional passphrase, stored in DPAPI vault on Windows), view type/fingerprint/public key/associated hosts, copy/export public key, confirmed private-key export, delete records.
+- Graphical public-key deployment: select key + saved host, append to `~/.ssh/authorized_keys` preserving existing entries and avoiding duplicates with `umask 077`/`chmod 600`, then verify authentication with the deployed key and report result.
 
-## Fixes in @VERSION@
+### Port forwarding manager
+- Local `-L`, remote `-R` and SOCKS5 `-D` rules with name, bind address (safe default `127.0.0.1`), listen/destination ports, groups, favorites and auto-reconnect.
+- Daemon-owned background tunnels via new `RunTunnel` IPC: persist after closing the GUI, show status/uptime/errors, start/stop individual rules or groups, detect local port conflicts with actionable errors, exponential reconnect delay.
 
-- **Audit lock fix (`crates/core/src/security.rs`):** Windows opens
-  `audit.lock` read+write for `LockFileEx`; the audit log itself is opened
-  read+append. The lock remains exclusive and audit/log paths and ACLs are
-  unchanged.
-- **Startup diagnostics:** `%LOCALAPPDATA%\0xTerm\logs\startup.log` records
-  stage, subsystem, Windows API operation, raw OS error code and formatted
-  error without logging tokens, credentials, environment dumps or terminal
-  contents. Log rotates at 512 KiB.
-- **Stable error encoding:** Windows OS errors are formatted with
-  `FormatMessageW` in US English plus `(os error N)`, preventing garbled
-  localized Russian/CP866/CP1251 output in redirected PowerShell console
-  encodings.
-- **Graceful fallback:** if shell/process/IPC initialization fails
-  recoverably, the GUI still opens with an offline pane and diagnostic notice;
-  layout publish failure no longer aborts startup. Windows Job Object creation
-  / assignment failures are logged and fall back to direct termination.
-- **Executable naming:** installs the primary `0xTerm.exe` (which satisfies
-  the `0xterm` command name case-insensitively on PATH) plus byte-identical
-  legacy `xterm.exe` and daemon `xtermd.exe`. Start Menu and Explorer context
-  entries use `0xTerm.exe`; `xterm.exe` remains fully compatible.
-- **Upgrade/uninstall:** same Inno Setup AppId/per-user install directory;
-  upgrading v1.0.1 preserves `%APPDATA%\0xTerm` settings. No manual runtime
-  dependencies; static MSVC CRT; installer remains self-contained/offline.
-- All v1.0.1 performance, security and Linux compatibility changes are
-  preserved.
+### Keyboard navigation
+- **Alt+Left / Alt+Right** previous/next tab by default, wrapping first↔last, with **Ctrl+PageUp / Ctrl+PageDown** preserved as secondary bindings.
+- Searchable shortcut editor with multiple bindings per action, conflict detection, per-binding remove, per-action reset, restore defaults, JSON import/export; existing custom bindings preserved via backward-compatible deserialization. App shortcuts are intercepted before shell forwarding.
+
+### Native Windows 11 UX, themes and performance modes
+- Sidebar sections for SSH Hosts, Snippets, SSH Keys, Port Forwarding, Background Tasks, Workspaces, Logs & Diagnostics, Settings.
+- Dark / Light / System theme selection, compact vs comfortable density, consistent dialogs/tooltips/context menus/empty states, responsive modal sizing, DPI-aware native window and existing DWM dark chrome.
+- Performance modes: Automatic (adapts alert polling to AC/battery and Remote Desktop), Maximum (500 ms), Balanced (2 s), Battery Saver (5 s), Compatibility (wgpu renderer preferred). Primary renderer remains OpenGL/glow with automatic wgpu fallback and CPU adapter support; minimized/inactive windows do not busy-repaint.
+
+### Secure local storage
+- Windows credentials (SSH passwords, key passphrases, generated-key passphrases) encrypted with per-user **Windows DPAPI** (`CryptProtectData`) in `secrets.dat`; non-Windows fallback is a documented 0600 user-only file. No accounts, cloud sync or telemetry.
+- Hosts, snippets, keys, tunnels and preferences are atomic JSON files in `%APPDATA%\0xTerm`; imports validate size/fields; export excludes secrets. Private key files remain OpenSSH-formatted (passphrase-protected recommended) in user-scoped paths.
+
+### Permanent logging, optional activity history & diagnostic center
+- Always-on system logs in `%LOCALAPPDATA%\0xTerm\logs\application.log` and `startup.log` (severity, timestamp, component, event, detail, pid/version; UTF-8; 2 MiB/512 KiB rotation with `.previous` backup; redaction of token-like substrings).
+- Optional local activity history (disabled by default) with per-category toggles, searchable viewer, delete/clear/export, retention/storage bounds; independent from system logs.
+- Logs & Diagnostics section: live system logs with search/severity/component filters, copy entry, open log folder, clear, activity controls, and one-click sanitized diagnostic report export (`diagnostic-<timestamp>.txt`) containing version/OS/CPU/settings summary/daemon status/recent redacted logs.
 
 ## Installation (Windows 11 x64)
 
-1. Download the setup `.exe` and `SHA256SUMS.txt`; compare hashes in PowerShell:
+1. Download setup `.exe` and `SHA256SUMS.txt`; verify in PowerShell:
    ```powershell
    Get-FileHash -Algorithm SHA256 .\0xTerm-v@VERSION@-windows-x64-setup.exe
    Get-Content .\SHA256SUMS.txt
    ```
-2. Run `0xTerm-v@VERSION@-windows-x64-setup.exe`. It upgrades an existing
-   per-user v1.0.1 install in `%LOCALAPPDATA%\Programs\0xTerm` without
-   administrator rights and preserves `%APPDATA%\0xTerm` settings.
-3. Launch **0xTerm** from Start Menu/Windows Search or run
-   `"%LOCALAPPDATA%\Programs\0xTerm\0xTerm.exe"`. The `0xterm` command works
-   when the optional PATH task is installed; legacy `xterm.exe` also works.
-4. Optional tasks remain unchecked by default: desktop shortcut, PATH and
-   Explorer "Open in 0xTerm" context menu. No default-terminal registry hacks,
-   shell auto-install or auto-elevation.
+2. Run the installer. It upgrades v1.0.1/v1.0.2 per-user in `%LOCALAPPDATA%\Programs\0xTerm` without admin rights and preserves `%APPDATA%\0xTerm` data. No Rust/VS/SDK/VC++/WebView2/.NET/Python/Node/network prerequisite (static MSVC CRT, bundled wgpu fallback).
+3. Launch **0xTerm** from Start Menu/Search or run `%LOCALAPPDATA%\Programs\0xTerm\0xTerm.exe`; legacy `xterm.exe`, `0xterm` CLI and `xtermd.exe` remain compatible.
+4. Optional tasks remain unchecked: desktop shortcut, PATH, Explorer “Open in 0xTerm”. No default-terminal registry hack, shell auto-install or auto-elevation.
 
-## Verification status
+## Verification and limitations
 
-- **Passed automated Windows checks (GitHub `windows-latest`, Windows Server):**
-  static-CRT release build; PE x64/version/import inspection rejecting dynamic
-  VC++/UCRT imports; installer/portable build; installer lifecycle, upgrade
-  preserving config, uninstall, PATH/context-menu opt-in; daemon IPC; and the
-  new real GUI startup smoke test (installed `0xTerm.exe` launched, Win32
-  window created, process remained running, interactive shell pane running;
-  the runner has only OpenGL 1.1 so this also exercised the wgpu fallback).
-  CI run [`50052758421`](https://github.com/toxxxaka/0xTerm/actions/runs/50052758421) passed the Windows packaging/smoke job, including the real `0xTerm.exe` GUI startup test via OpenGL-to-wgpu fallback; the overall CI run is marked cancelled solely because the unsupported `macos-14` runner matrix job was cancelled. `docs/verification.md` records the details.
-- **Pending physical Windows 11 desktop validation (user):** wizard/SmartScreen,
-  real desktop launch/visual rendering, PowerShell 7 / Windows PowerShell /
-  CMD / WSL / Git Bash / user shells, Unicode/IME, clipboard, resize/DPI,
-  tabs/panes, detach/reattach/restart, persistence, upgrade/uninstall, and
-  GPU/Remote Desktop/VM behavior. Because this is pending, v1.0.2 is a
-  pre-release and is **not** marked Latest/stable.
-- **Linux x86_64:** local formatting, Clippy, tests and benchmarks; CI Linux
-  package build/verification preserved. **macOS:** test matrix cancelled and
-  non-blocking; not verified, no macOS artifact attached.
+- Automated Windows CI (`windows-latest`, Windows Server): release build, static-CRT PE/import inspection, installer + portable build, smoke lifecycle/upgrade/uninstall/IPC and **real installed GUI startup test** (window creation, process alive, live interactive shell pane) via wgpu fallback when OpenGL 1.1 is unavailable. Linux CI builds/packages preserve compatibility; macOS test matrix is preserved but cancelled upstream runner config and non-blocking.
+- **Pending physical Windows 11 desktop acceptance by the user**: visual layout/density/themes, real OpenGL/wgpu rendering, PowerShell/CMD/WSL/Git Bash sessions, SSH to real servers, key generation/deployment, tunnels against real infrastructure, clipboard/IME/high-DPI/multi-monitor/RDP/power behavior. This release is therefore a pre-release, not Latest/stable.
+- Windows artifacts unsigned. No Windows performance numbers claimed; benchmark report is Linux-host measurements. No automatic updater, tray icon, Windows toast notifications or ARM64 builds. System logs are local only; activity history is off by default. No SSH config evaluation (`-F none`); ProxyJump/agent/auth depend on installed OpenSSH; saved password askpass behavior depends on OpenSSH client. Container profiles Linux-host only. OpenSSH `ssh-keygen`/`ssh` must exist for key/tunnel/deploy features (not auto-installed).
 
-## Limitations and integrity
+## Integrity
 
-Unsigned Windows artifacts; SmartScreen may warn. No telemetry, ads, accounts,
-auto-updater, tray icon, Windows native toast notifications, Windows ARM64,
-or custom DXGI/Direct3D device-loss recovery. Benchmarks are Linux-only; no
-Windows performance claim. Tasks/schedules/session snapshots do not restore
-processes or memory.
-
-Verify `SHA256SUMS.txt` (`Get-FileHash` on Windows or `sha256sum -c`).
-Full changelog: `CHANGELOG.md` (`[1.0.2]` entry).
+Verify `SHA256SUMS.txt` (`sha256sum -c` or `Get-FileHash`). SBOM `0xTerm-v@VERSION@-sbom.cdx.json`; changelog in `CHANGELOG.md` (`[1.0.3]`). Logs locations: `%LOCALAPPDATA%\0xTerm\logs\{application,startup}.log`; diagnostic reports saved there too.

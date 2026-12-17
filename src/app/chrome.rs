@@ -10,6 +10,7 @@ pub(super) fn hooks(ctx: &egui::Context, p: &Preferences) {
     p.bindings.publish(ctx);
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("scrollback"), p.appearance.scrollback));
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("disable_hooks"), !p.appearance.hooks));
+    crate::app::management::set_performance_mode(p.appearance.performance);
 }
 
 fn glyph(ui: &Ui, a: Action, center: egui::Pos2, color: Color32) {
@@ -192,8 +193,8 @@ impl TerminalApp {
                 .show(ui, |ui| {
                     ScrollArea::vertical().show(ui, |ui| {
                         for a in [
-                            Palette, Projects, Spaces, Find, Blocks, Tasks, Custom, Ssh, Isolate,
-                            Profiles, Broadcast, Save, Daemon, Settings,
+                            Palette, Projects, Spaces, Find, Blocks, Tasks, Ssh, Custom, Keys,
+                            Tunnels, Logs, Isolate, Profiles, Broadcast, Save, Daemon, Settings,
                         ] {
                             icon_button(ui, a, action)
                         }
@@ -244,14 +245,17 @@ impl TerminalApp {
                                     button(ui, Spaces, "Управление…", false, action);
                                     section(ui, "ИНСТРУМЕНТЫ");
                                     for (a, text) in [
+                                        (Ssh, "SSH Hosts"),
+                                        (Custom, "Snippets"),
+                                        (Keys, "SSH Keys"),
+                                        (Tunnels, "Port Forwarding"),
                                         (Find, "Поиск по выводу"),
                                         (Blocks, "Command Blocks"),
-                                        (Tasks, "Фоновые задачи"),
-                                        (Custom, "Мои команды"),
-                                        (Ssh, "SSH и туннели"),
-                                        (Isolate, "Контейнеры"),
-                                        (Profiles, "Оболочки"),
-                                        (Broadcast, "Трансляция"),
+                                        (Tasks, "Background Tasks"),
+                                        (Logs, "Logs & Diagnostics"),
+                                        (Isolate, "Containers"),
+                                        (Profiles, "Shells"),
+                                        (Broadcast, "Broadcast"),
                                     ] {
                                         let active = match a {
                                             Find => self.tab().pane().backend.search.open,
@@ -478,19 +482,38 @@ impl TerminalApp {
                         ui.add(egui::Slider::new(&mut a.font,8..=32).text("Размер шрифта"));
                         ui.checkbox(&mut a.sidebar,"Боковая панель");
                         ui.checkbox(&mut a.status,"Строка состояния");
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("UI theme");
+                            ui.selectable_value(&mut a.theme_mode, session::ThemeMode::Dark, "Dark");
+                            ui.selectable_value(&mut a.theme_mode, session::ThemeMode::System, "System");
+                            ui.selectable_value(&mut a.theme_mode, session::ThemeMode::Light, "Light");
+                            ui.label("Density");
+                            ui.selectable_value(&mut a.density, session::Density::Comfortable, "Comfortable");
+                            ui.selectable_value(&mut a.density, session::Density::Compact, "Compact");
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Performance");
+                            egui::ComboBox::from_id_salt("perf-mode").selected_text(format!("{:?}", a.performance)).show_ui(ui, |ui| {
+                                for m in [session::PerformanceMode::Automatic, session::PerformanceMode::Maximum, session::PerformanceMode::Balanced, session::PerformanceMode::BatterySaver, session::PerformanceMode::Compatibility] {
+                                    ui.selectable_value(&mut a.performance, m, format!("{m:?}"));
+                                }
+                            });
+                        });
+                        ui.small("Automatic adapts alert polling to battery/Remote Desktop; Compatibility prefers wgpu; Battery Saver slows background polling to reduce wakeups.");
                     }
                     1=>{
                         section(ui,"ВВОД И ИСТОРИЯ");
                         ui.add(egui::Slider::new(&mut a.scrollback,100..=10000).logarithmic(true).text("Строк истории в новых панелях"));
                         ui.checkbox(&mut a.confirm,"Подтверждать каждую вставку");
                         ui.checkbox(&mut a.hooks,"Маркеры Command Blocks для Bash, Zsh, Fish и PowerShell");
+                        ui.checkbox(&mut a.snippet_confirm,"Confirm snippet Run when multiline");
                         ui.small("Команды и вывод видны в истории панели. При переподключении блоки собираются заново из буфера демона.");
                         section(ui,"ОТКРЫТЬ ПОСЛЕ СОХРАНЕНИЯ");
-                        for (a,label) in [(Prompt,"Настроить приглашение"),(Profiles,"Профили оболочек"),(Custom,"Мои команды")]{
+                        for (a,label) in [(Prompt,"Настроить приглашение"),(Profiles,"Профили оболочек"),(Custom,"Сниппеты")]{
                             if ui.link(label).clicked(){next=Some(a);save=true}
                         }
                     }
-                    _=>pref.bindings.editor(ui,&mut self.extras.capture,&mut d.error),
+                    _=>pref.bindings.editor(ui, &mut self.extras.capture, &mut d.error, &mut self.extras.shortcut_search, &mut self.extras.shortcut_import),
                 }
             });
             ui.separator();
@@ -505,6 +528,11 @@ impl TerminalApp {
             match self.save_prefs(self.extras.draft.clone()) {
                 Ok(()) => {
                     hooks(ctx, &self.extras.prefs);
+                    super::configure_style(
+                        ctx,
+                        self.extras.prefs.appearance.theme_mode,
+                        self.extras.prefs.appearance.density,
+                    );
                     return next;
                 }
                 Err(e) => d.error = e.to_string(),

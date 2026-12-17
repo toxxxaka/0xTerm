@@ -121,8 +121,26 @@ impl Pane {
         } else {
             origin.clone()
         };
+        let mut env = env.clone();
+        if let Profile::Ssh { id, .. } = profile {
+            if let Ok(connection) = crate::ssh::find(id) {
+                let secret = if !connection.password.is_empty() {
+                    Some(&connection.password)
+                } else if !connection.passphrase.is_empty() {
+                    Some(&connection.passphrase)
+                } else {
+                    None
+                };
+                if let (Some(secret), Ok(exe)) = (secret, std::env::current_exe()) {
+                    env.insert("SSH_ASKPASS".into(), exe.to_string_lossy().into_owned());
+                    env.insert("SSH_ASKPASS_REQUIRE".into(), "force".into());
+                    env.insert("DISPLAY".into(), "0xterm".into());
+                    env.insert("XTERM_ASKPASS_SECRET".into(), secret.clone());
+                }
+            }
+        }
         let (backend, events) =
-            TerminalBackend::new(terminal_size, context, command_args, prompt, &host, env)?;
+            TerminalBackend::new(terminal_size, context, command_args, prompt, &host, &env)?;
 
         Ok(Self::build(
             id,
@@ -376,6 +394,24 @@ impl Pane {
         None
     }
 
+    /// Insert a snippet command into the terminal; when `execute` is true a
+    /// carriage return is sent after the (optionally bracketed) payload.
+    pub fn snippet_input(&mut self, text: &str, execute: bool) {
+        if self.process_status.is_some() || text.is_empty() {
+            return;
+        }
+        let bracketed = self.backend.mode().contains(TermMode::BRACKETED_PASTE);
+        let mut payload = crate::input::paste_payload(text, bracketed);
+        if execute {
+            payload.push(b'\r');
+        }
+        self.backend.scroll_to_bottom();
+        if let Err(error) = self.backend.write(&payload) {
+            self.io_error = Some(format!("PTY write error: {error}"));
+        } else {
+            self.io_error = None;
+        }
+    }
     pub fn send_paste(&mut self, text: &str) {
         let bracketed = self.backend.mode().contains(TermMode::BRACKETED_PASTE);
         self.backend.scroll_to_bottom();

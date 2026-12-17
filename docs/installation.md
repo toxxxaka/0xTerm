@@ -1,18 +1,18 @@
 # Installation
 
-0xTerm **v1.0.2** is distributed through GitHub Releases. Each release includes
+0xTerm **v1.0.3** is distributed through GitHub Releases. Each release includes
 `SHA256SUMS.txt` and a CycloneDX SBOM. Verify downloads before installing.
 The Windows artifacts for this release are:
 
 | Artifact | Purpose |
 | --- | --- |
-| `0xTerm-v1.0.2-windows-x64-setup.exe` | Self-contained offline Windows 11/10 x64 installer |
-| `0xTerm-v1.0.2-windows-x64-portable.zip` | Portable Windows x64 folder (no installation) |
+| `0xTerm-v1.0.3-windows-x64-setup.exe` | Self-contained offline Windows 11/10 x64 installer |
+| `0xTerm-v1.0.3-windows-x64-portable.zip` | Portable Windows x64 folder (no installation) |
 
-> **Release status:** v1.0.2 is a downloadable pre-release hotfix (not marked
+> **Release status:** v1.0.3 is a downloadable pre-release hotfix (not marked
 > stable/Latest) until physical Windows 11 validation is confirmed. **Do not
 > use v1.0.1 on Windows:** it fails to launch with `app creation error: Access
-> is denied. (os error 5)`. v1.0.2 fixes the audit-lock root cause and upgrades
+> is denied. (os error 5)`. v1.0.3 fixes the audit-lock root cause and upgrades
 > v1.0.1 in place while preserving `%APPDATA%\0xTerm` settings. Physical
 > Windows 11 acceptance validation is pending user testing; see
 > [verification.md](verification.md).
@@ -20,7 +20,7 @@ The Windows artifacts for this release are:
 Verify downloads (PowerShell):
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\0xTerm-v1.0.2-windows-x64-setup.exe
+Get-FileHash -Algorithm SHA256 .\0xTerm-v1.0.3-windows-x64-setup.exe
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -38,7 +38,7 @@ release the architecture label is `x64` (the build target is MSVC
 
 **End-user installation (no developer tools required):**
 
-1. Download `0xTerm-v1.0.2-windows-x64-setup.exe` and `SHA256SUMS.txt`.
+1. Download `0xTerm-v1.0.3-windows-x64-setup.exe` and `SHA256SUMS.txt`.
 2. Compare the SHA-256 hash with `SHA256SUMS.txt`.
 3. Run the installer and follow the wizard. The default installation is
    per-user and does **not** require administrator rights:
@@ -74,13 +74,13 @@ Installer options:
 Silent install:
 
 ```powershell
-.\0xTerm-v1.0.2-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+.\0xTerm-v1.0.3-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
 Select optional integrations explicitly:
 
 ```powershell
-.\0xTerm-v1.0.2-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=addtopath,explorercontext
+.\0xTerm-v1.0.3-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=addtopath,explorercontext
 ```
 
 Silent uninstall:
@@ -92,8 +92,8 @@ Silent uninstall:
 Configuration and session data live in `%APPDATA%\0xTerm`; runtime IPC
 state lives in `%LOCALAPPDATA%\0xTerm\runtime`. Both are preserved across
 upgrades and uninstall. The portable ZIP
-(`0xTerm-v1.0.2-windows-x64-portable.zip`) unpacks to
-`0xTerm-v1.0.2-windows-x64-portable/` containing `0xTerm.exe`, `xterm.exe`,
+(`0xTerm-v1.0.3-windows-x64-portable.zip`) unpacks to
+`0xTerm-v1.0.3-windows-x64-portable/` containing `0xTerm.exe`, `xterm.exe`,
 `xtermd.exe`, `LICENSE` and `README.md`; unpack anywhere and run `0xTerm.exe`.
 The legacy `xterm.exe` alias is byte-identical; `0xterm` CLI resolves to
 `0xTerm.exe` case-insensitively when the install directory is on PATH.
@@ -113,13 +113,13 @@ available.
 
 Linux packages are built and verified by CI in Debian 11 containers for
 platform regression coverage, but Linux and macOS artifacts are not attached
-to the Windows-focused v1.0.2 hotfix release. No stale v1.0.0 or broken v1.0.1
-Windows artifacts are attached to v1.0.2.
+to the Windows-focused v1.0.3 hotfix release. No stale v1.0.0 or broken v1.0.1
+Windows artifacts are attached to v1.0.3.
 
 ### Debian / Ubuntu / Kali / Linux Mint
 
 ```sh
-sudo apt install ./0xTerm-v1.0.2-linux-amd64.deb
+sudo apt install ./0xTerm-v1.0.3-linux-amd64.deb
 ```
 
 ARM64 systems use the `arm64` package. The package installs:
@@ -141,13 +141,13 @@ same conflict is declared in the RPM and Arch packages).
 ### Fedora / RHEL / Rocky / Alma / openSUSE
 
 ```sh
-sudo dnf install ./0xTerm-v1.0.2-linux-amd64.rpm
+sudo dnf install ./0xTerm-v1.0.3-linux-amd64.rpm
 ```
 
 or on openSUSE:
 
 ```sh
-sudo zypper install ./0xTerm-v1.0.2-linux-amd64.rpm
+sudo zypper install ./0xTerm-v1.0.3-linux-amd64.rpm
 ```
 
 The RPM declares the required glibc/libgcc shared-library capabilities
@@ -157,27 +157,27 @@ openSUSE Leap 15.4+ or Tumbleweed).
 ### Arch Linux / Manjaro
 
 ```sh
-sudo pacman -U ./0xTerm-v1.0.2-linux-amd64.pkg.tar.zst
+sudo pacman -U ./0xTerm-v1.0.3-linux-amd64.pkg.tar.zst
 ```
 
 ### AppImage
 
 ```sh
-chmod +x 0xTerm-v1.0.2-linux-amd64.AppImage
-./0xTerm-v1.0.2-linux-amd64.AppImage
+chmod +x 0xTerm-v1.0.3-linux-amd64.AppImage
+./0xTerm-v1.0.3-linux-amd64.AppImage
 ```
 
 If FUSE 2 is unavailable:
 
 ```sh
-./0xTerm-v1.0.2-linux-amd64.AppImage --appimage-extract-and-run
+./0xTerm-v1.0.3-linux-amd64.AppImage --appimage-extract-and-run
 ```
 
 ### Portable tarball
 
 ```sh
-tar -xzf 0xTerm-v1.0.2-linux-amd64.tar.gz
-./0xTerm-v1.0.2-linux-amd64/bin/xterm
+tar -xzf 0xTerm-v1.0.3-linux-amd64.tar.gz
+./0xTerm-v1.0.3-linux-amd64/bin/xterm
 ```
 
 ## macOS 11+
@@ -211,16 +211,16 @@ settings.
 
 ## Verifying a release
 
-1. Check that the tag matches `Cargo.toml` (`v1.0.2` ↔ `1.0.2`) with
-   `scripts/check-version.sh v1.0.2`.
+1. Check that the tag matches `Cargo.toml` (`v1.0.3` ↔ `1.0.3`) with
+   `scripts/check-version.sh v1.0.3`.
 2. Verify downloaded files with `SHA256SUMS.txt`.
-3. Review the attached CycloneDX SBOM (`0xTerm-v1.0.2-sbom.cdx.json`) and
-   benchmark report (`0xTerm-v1.0.2-benchmark-report.md`, also
+3. Review the attached CycloneDX SBOM (`0xTerm-v1.0.3-sbom.cdx.json`) and
+   benchmark report (`0xTerm-v1.0.3-benchmark-report.md`, also
    [performance.md](performance.md)).
 4. Optionally verify GitHub build provenance for Linux artifacts:
 
    ```sh
-   gh attestation verify 0xTerm-v1.0.2-linux-amd64.deb --repo toxxxaka/0xTerm
+   gh attestation verify 0xTerm-v1.0.3-linux-amd64.deb --repo toxxxaka/0xTerm
    ```
 
 See [verification.md](verification.md) for actual executed checks and release

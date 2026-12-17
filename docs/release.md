@@ -77,8 +77,8 @@ Triggered by pushing `v*` tags:
 
 Artifacts attached to the v1.0.2 hotfix release:
 
-- `0xTerm-v1.0.2-windows-x64-setup.exe`
-- `0xTerm-v1.0.2-windows-x64-portable.zip`
+- `0xTerm-v1.0.3-windows-x64-setup.exe`
+- `0xTerm-v1.0.3-windows-x64-portable.zip`
 - `0xTerm-v1.0.2-sbom.cdx.json`
 - `0xTerm-v1.0.2-benchmark-report.md`
 - `SHA256SUMS.txt`
@@ -107,3 +107,8 @@ Installer size 7,591,267 bytes; SHA-256
 `9b31b0ae145aa3ebe3b27fe8d5b654ef71393908992cb7eb2f7fd1d2a22c9d1e`.
 Physical Windows 11 desktop validation is pending user confirmation; promote
 to stable/Latest only after that validation passes.
+
+
+## v1.0.3 release plan
+
+`feat/v1.0.3` implements the advanced SSH workspace, snippets, keys, tunnels, logging/activity, diagnostics, themes and performance modes while preserving the v1.0.2 Windows startup hotfix. After local and CI validation (Windows package/GUI smoke included), the branch is integrated into `main`, tagged `v1.0.3`, and published as a **pre-release** (`draft: false`, `prerelease: true`, `make_latest: false`) until physical Windows 11 user acceptance passes. Title: `0xTerm v1.0.3 — Advanced SSH Workspace & Native Performance Update`.

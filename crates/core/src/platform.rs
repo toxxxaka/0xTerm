@@ -212,6 +212,120 @@ pub fn log_diagnostic(event: &str, detail: &str) {
     );
 }
 
+/// Append a redacted structured system log entry to `application.log`.
+/// Sensitive substrings are replaced before writing; callers still must never
+/// pass credentials, tokens or terminal contents.
+pub fn log_system(component: &str, severity: &str, event: &str, detail: &str) {
+    static SYS_LOCK: Mutex<()> = Mutex::new(());
+    let Ok(root) = log_root() else { return };
+    let Ok(_guard) = SYS_LOCK.lock() else { return };
+    let _ = std::fs::create_dir_all(&root);
+    let path = root.join("application.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 2 * 1024 * 1024) {
+        let previous = root.join("application.previous.log");
+        let _ = std::fs::remove_file(&previous);
+        let _ = std::fs::rename(&path, &previous);
+    }
+    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) else {
+        return;
+    };
+    let clean = |s: &str| {
+        crate::security::redact_text(s)
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(2048)
+            .collect::<String>()
+    };
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let _ = writeln!(
+        file,
+        "time={seconds} pid={} version={} severity={} component={} event={} detail={}",
+        std::process::id(),
+        env!("CARGO_PKG_VERSION"),
+        clean(severity),
+        clean(component),
+        clean(event),
+        clean(detail)
+    );
+}
+
+/// True when the host is running on battery power (Windows / Linux sysfs).
+/// Returns `None` when the signal is unavailable.
+pub fn on_battery() -> Option<bool> {
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        struct SystemPowerStatus {
+            ac_line_status: u8,
+            battery_flag: u8,
+            battery_life_percent: u8,
+            system_status_flag: u8,
+            battery_life_time: u32,
+            battery_full_life_time: u32,
+            reserved: u8,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetSystemPowerStatus(status: *mut SystemPowerStatus) -> i32;
+        }
+        let mut status: SystemPowerStatus = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetSystemPowerStatus(&mut status) };
+        if ok == 0 {
+            return None;
+        }
+        match status.ac_line_status {
+            0 => Some(true),
+            1 => Some(false),
+            _ => None,
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let dir = std::fs::read_dir("/sys/class/power_supply").ok()?;
+        for entry in dir.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let ty = std::fs::read_to_string(entry.path().join("type")).ok()?;
+            if ty.trim() == "Battery" {
+                let status = std::fs::read_to_string(entry.path().join("status")).ok()?;
+                let status = status.trim();
+                if status == "Discharging" {
+                    return Some(true);
+                }
+                if status == "Charging" || status == "Full" {
+                    return Some(false);
+                }
+            }
+            let _ = name;
+        }
+        None
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// True when running inside a Windows Remote Desktop session.
+pub fn is_remote_session() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetSystemMetrics(index: i32) -> i32;
+        }
+        const SM_REMOTESESSION: i32 = 0x1000;
+        unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        env::var_os("SSH_CONNECTION").is_some() && env::var_os("DISPLAY").is_some()
+    }
+}
+
 /// Format a Windows OS error with a stable English message and raw error code
 /// so redirected PowerShell output cannot garble localized (for example
 /// Russian CP866/CP1251) system text. Non-Windows platforms keep their normal

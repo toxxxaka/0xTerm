@@ -582,6 +582,11 @@ impl Server {
                     .launch(spec, cmd.into_builder(), true, false)
                     .map(Reply::Pane)
             }
+            Request::RunTunnel(name, cmd) => {
+                return self
+                    .launch_external(&name, cmd.into_builder())
+                    .map(Reply::Pane)
+            }
             Request::Schedule(spec, cmd) => self.schedule(spec, cmd.into_builder())?,
             Request::Schedules => {
                 return Ok(Reply::Schedules(

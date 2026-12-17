@@ -3,6 +3,40 @@
 All notable changes to 0xTerm are documented here. Versions follow
 `major.minor.patch` and release tags use `v<version>`.
 
+## [1.0.3] - 2026-12-17 (pre-release — physical Windows 11 validation pending)
+
+Advanced SSH workspace, native UX, logging and performance update.
+
+### Added
+
+- **Native snippets manager** (`src/snippets.rs`, `src/app/ops.rs`): folders, tags, favorites/pins, recent, instant search, duplicate/delete, context menus, JSON import/export, multiline syntax-highlighted editor, `{{var}}`/`${var}` parameter dialog, configurable multiline Run confirmation, Copy/Insert/Run actions for local and SSH panes, migration of legacy saved commands.
+- **Advanced SSH host manager**: ProxyJump, auth method (key/agent/password), DPAPI vault credentials, timeout/keepalive, startup directory/commands, SetEnv variables, tags/folders/notes/favorites, search/sort/recent, duplicate, connection test, split/right/down launch, known-host fingerprint display, OpenSSH config import, secret-free JSON export, SSH_ASKPASS password/passphrase injection.
+- **SSH key manager** (`src/sshkeys.rs`): import OpenSSH keys, generate Ed25519/RSA-3072 (optional passphrase), fingerprints/public key/associated hosts, copy/export public key, confirmed private export, graphical ssh-copy-id deployment preserving authorized_keys entries and avoiding duplicates with safe permissions, verification pass.
+- **Port forwarding manager** (`src/tunnels.rs`): local/remote/SOCKS5 rules, bind address, groups, favorites, auto-reconnect, port conflict detection, daemon-owned `Request::RunTunnel` background processes, status/uptime/errors, start/stop individual and group rules.
+- **Shortcuts**: Alt+Left/Alt+Right default tab navigation with wrap, Ctrl+PageUp/Down secondary; multiple bindings per action, conflict detection, search editor, JSON import/export, backward-compatible preference deserialization, per-binding remove, per-action reset, restore defaults.
+- **Secure local vault** (`src/vault.rs`): Windows per-user DPAPI encryption for passwords/passphrases; 0600 fallback on Unix (documented).
+- **System logging, activity history and diagnostic center** (`src/logging.rs`, Logs section): always-on redacted application/startup logs with rotation and severity/component/event fields; optional local activity history disabled by default with category controls, delete/clear/export; searchable log viewer; one-click sanitized diagnostic report.
+- **UI**: Dark/Light/System themes, Compact/Comfortable density, performance modes Automatic/Maximum/Balanced/Battery Saver/Compatibility, new sidebar sections, settings controls, Windows power/remote-session detection.
+- **Tunnels/daemon IPC**: `Request::RunTunnel` starts arbitrary external processes (OpenSSH) without shell wrapping; tunnel lifecycle remains daemon-owned.
+
+### Changed
+
+- Workspace version bumped to `1.0.3`; Windows artifacts `0xTerm-v1.0.3-windows-x64-setup.exe` / portable ZIP with static CRT, `0xTerm.exe` + legacy `xterm.exe` + `xtermd.exe`.
+- Preference schema extended with defaults preserving existing settings (theme mode dark, comfortable density, automatic performance, activity logging off, snippet confirm on).
+- Log/redaction messages switched to English stable text; Windows OS errors remain stable English + raw code.
+
+### Fixed / hardened
+
+- Preserved v1.0.2 Windows startup hotfix (DPAPI-safe style audit lock read+write fix, startup diagnostics, wgpu graphics fallback).
+- SSH argument construction validates ProxyJump, env var names, startup paths/commands, bind addresses and forwards; no shell evaluation for local SSH args.
+- Tunnels validate bind/destination and reject local port conflicts before spawning.
+- Snippet imports bounded to 4 MiB and validated; public key deployment validates single-line OpenSSH key and quotes remote safely.
+- Activity history and system logs independent; credentials/tokens never logged and report output sanitized.
+
+### Release status
+
+Automated local and CI checks (including real installed GUI startup smoke on `windows-latest`) must pass before tagging; physical Windows 11 desktop validation is pending user acceptance, so v1.0.3 is published as a **pre-release** (not stable/Latest). No Windows performance claim; benchmarks remain Linux-host measurements.
+
 ## [1.0.2] - 2026-12-17 (pre-release — physical Windows 11 validation pending)
 
 Critical Windows startup hotfix.

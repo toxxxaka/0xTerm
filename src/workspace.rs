@@ -32,6 +32,9 @@ pub enum Action {
     Close,
     CloseTab,
     Palette,
+    Keys,
+    Tunnels,
+    Logs,
 }
 use Action::*;
 pub const COMMANDS: &[(Action, &str, &str, Key)] = &[
@@ -47,8 +50,8 @@ pub const COMMANDS: &[(Action, &str, &str, Key)] = &[
     (Right, "Разделить справа", "Ctrl+Shift+D", Key::D),
     (Down, "Разделить снизу", "Ctrl+Shift+E", Key::E),
     (Focus, "Следующая панель", "Ctrl+Shift+O", Key::O),
-    (Next, "Следующая вкладка", "Ctrl+PgDn", Key::PageDown),
-    (Prev, "Предыдущая вкладка", "Ctrl+PgUp", Key::PageUp),
+    (Next, "Следующая вкладка", "Alt+Right", Key::ArrowRight),
+    (Prev, "Предыдущая вкладка", "Alt+Left", Key::ArrowLeft),
     (Rename, "Переименовать вкладку", "Ctrl+Shift+R", Key::R),
     (Label, "Переименовать панель", "Ctrl+Shift+L", Key::L),
     (
@@ -57,14 +60,14 @@ pub const COMMANDS: &[(Action, &str, &str, Key)] = &[
         "Ctrl+Shift+U",
         Key::U,
     ),
-    (Ssh, "SSH · подключения и туннели", "Ctrl+Shift+J", Key::J),
+    (Ssh, "SSH · hosts and connections", "Ctrl+Shift+J", Key::J),
     (Save, "Сохранить сессию", "Ctrl+Shift+S", Key::S),
     (Forget, "Забыть сохранённую сессию", "Ctrl+Shift+Y", Key::Y),
     (Profiles, "Новая вкладка · оболочки", "Ctrl+Shift+N", Key::N),
     (Isolate, "Контейнер · изоляция", "Ctrl+Shift+I", Key::I),
     (Scheme, "Темы терминала", "Ctrl+Shift+H", Key::H),
     (Broadcast, "Трансляция ввода", "Ctrl+Shift+B", Key::B),
-    (Custom, "Мои команды", "Ctrl+Shift+K", Key::K),
+    (Custom, "Snippets", "Ctrl+Shift+K", Key::K),
     (Copy, "Копировать", "Ctrl+Shift+C", Key::C),
     (Paste, "Вставить", "Ctrl+Shift+V", Key::V),
     (Close, "Закрыть панель", "Ctrl+Shift+W", Key::W),
@@ -76,6 +79,14 @@ pub const COMMANDS: &[(Action, &str, &str, Key)] = &[
         Key::F12,
     ),
     (Palette, "Палитра команд", "Ctrl+Shift+P", Key::P),
+    (Keys, "SSH-ключи", "Ctrl+Shift+F8", Key::F8),
+    (
+        Tunnels,
+        "Проброс портов и туннели",
+        "Ctrl+Shift+F6",
+        Key::F6,
+    ),
+    (Logs, "Журналы и диагностика", "Ctrl+Shift+F7", Key::F7),
 ];
 #[cfg(test)]
 use egui::Modifiers;

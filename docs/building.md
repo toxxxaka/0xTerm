@@ -58,17 +58,17 @@ Build on Windows with Rust 1.100.1, Inno Setup 6.3+ and PowerShell:
 
 ```powershell
 cargo build --workspace --release --locked
-pwsh ./scripts/package-windows.ps1 -Version 1.0.2 -Arch x86_64 -BinDir target\release -OutDir dist
+pwsh ./scripts/package-windows.ps1 -Version 1.0.3 -Arch x86_64 -BinDir target\release -OutDir dist
 ```
 
 The script:
 
 1. Stages `xterm.exe`, `xtermd.exe`, `LICENSE` and `README.md`.
-2. Builds `0xTerm-v1.0.2-windows-x64-portable.zip` (folder
-   `0xTerm-v1.0.2-windows-x64-portable`).
+2. Builds `0xTerm-v1.0.3-windows-x64-portable.zip` (folder
+   `0xTerm-v1.0.3-windows-x64-portable`).
 3. Renders `packaging/windows/0xterm.iss.in`, runs `ISCC.exe`, and builds the
    per-user, no-admin Inno Setup installer
-   `0xTerm-v1.0.2-windows-x64-setup.exe`.
+   `0xTerm-v1.0.3-windows-x64-setup.exe`.
 4. Calls `scripts/verify-windows-artifacts.ps1`, which parses the PE headers
    itself (no `dumpbin` needed), checks x64 PE32+, rejects dynamic CRT/VC++
    runtime imports, checks embedded version metadata and validates the ZIP
@@ -78,10 +78,10 @@ The script:
 Additional verification:
 
 ```powershell
-python scripts/generate-sbom.py --root . --output dist/0xTerm-v1.0.2-sbom.cdx.json
+python scripts/generate-sbom.py --root . --output dist/0xTerm-v1.0.3-sbom.cdx.json
 # generate SHA256SUMS.txt for all files in dist/ (see release workflow)
-pwsh ./scripts/verify-windows-artifacts.ps1 -Version 1.0.2 -Dist dist -ArtifactArch x64 -RequireChecksums -RequireSbom
-pwsh ./scripts/smoke-windows.ps1 -Version 1.0.2
+pwsh ./scripts/verify-windows-artifacts.ps1 -Version 1.0.3 -Dist dist -ArtifactArch x64 -RequireChecksums -RequireSbom
+pwsh ./scripts/smoke-windows.ps1 -Version 1.0.3
 ```
 
 `smoke-windows.ps1` exercises the portable ZIP, `--version`, silent per-user
@@ -106,7 +106,7 @@ pane through daemon IPC. `xtermd.exe` does not embed resources.
 
 ```sh
 scripts/package-linux.sh \
-  --version 1.0.2 \
+  --version 1.0.3 \
   --arch amd64 \
   --bin-dir target/release \
   --out-dir dist \
@@ -126,7 +126,7 @@ scripts/package-linux.sh \
 
 ```sh
 scripts/verify-linux-artifacts.sh \
-  --version 1.0.2 --arch amd64 --dist dist \
+  --version 1.0.3 --arch amd64 --dist dist \
   --formats deb,rpm,arch,appimage,tar
 ```
 
@@ -136,7 +136,7 @@ scripts/verify-linux-artifacts.sh \
 rustup target add x86_64-apple-darwin aarch64-apple-darwin
 cargo build --workspace --release --locked --target aarch64-apple-darwin
 cargo build --workspace --release --locked --target x86_64-apple-darwin
-scripts/package-macos.sh --version 1.0.2 --arch-label universal \
+scripts/package-macos.sh --version 1.0.3 --arch-label universal \
   --arm-bin-dir target/aarch64-apple-darwin/release \
   --x86-bin-dir target/x86_64-apple-darwin/release \
   --out-dir dist
@@ -150,7 +150,7 @@ creates a compressed DMG with an `Applications` symlink.
 
 ```sh
 python3 scripts/generate-icons.py
-python3 scripts/generate-sbom.py --root . --output dist/0xTerm-v1.0.2-sbom.cdx.json
+python3 scripts/generate-sbom.py --root . --output dist/0xTerm-v1.0.3-sbom.cdx.json
 ```
 
 Icons are generated deterministically (PNG 16–1024, SVG, ICO, ICNS). The SBOM

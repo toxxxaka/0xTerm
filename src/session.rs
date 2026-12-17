@@ -17,6 +17,80 @@ pub struct Preferences {
     pub appearance: Appearance,
     pub theme: crate::colors::Scheme,
     pub commands: Vec<(String, String)>,
+    pub activity: ActivitySettings,
+}
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    #[default]
+    Comfortable,
+    Compact,
+}
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PerformanceMode {
+    #[default]
+    Automatic,
+    Maximum,
+    Balanced,
+    BatterySaver,
+    Compatibility,
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct ActivitySettings {
+    pub enabled: bool,
+    pub launches: bool,
+    pub navigation: bool,
+    pub ssh: bool,
+    pub snippets: bool,
+    pub hosts: bool,
+    pub keys: bool,
+    pub tunnels: bool,
+    pub configuration: bool,
+    pub workspaces: bool,
+    pub retention_days: u32,
+}
+impl Default for ActivitySettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            launches: true,
+            navigation: true,
+            ssh: true,
+            snippets: true,
+            hosts: true,
+            keys: true,
+            tunnels: true,
+            configuration: true,
+            workspaces: true,
+            retention_days: 30,
+        }
+    }
+}
+impl ActivitySettings {
+    pub fn allows(&self, category: &str) -> bool {
+        match category {
+            "launch" => self.launches,
+            "navigation" => self.navigation,
+            "ssh" => self.ssh,
+            "snippet" => self.snippets,
+            "host" => self.hosts,
+            "key" => self.keys,
+            "tunnel" => self.tunnels,
+            "config" => self.configuration,
+            "workspace" => self.workspaces,
+            _ => false,
+        }
+    }
 }
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -27,6 +101,10 @@ pub struct Appearance {
     pub scrollback: usize,
     pub confirm: bool,
     pub hooks: bool,
+    pub theme_mode: ThemeMode,
+    pub density: Density,
+    pub performance: PerformanceMode,
+    pub snippet_confirm: bool,
 }
 impl Default for Appearance {
     fn default() -> Self {
@@ -37,6 +115,10 @@ impl Default for Appearance {
             scrollback: 10000,
             confirm: false,
             hooks: true,
+            theme_mode: ThemeMode::Dark,
+            density: Density::Comfortable,
+            performance: PerformanceMode::Automatic,
+            snippet_confirm: true,
         }
     }
 }

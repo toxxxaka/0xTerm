@@ -55,6 +55,49 @@ fn validate(spec: &TaskSpec) -> Result<()> {
     Ok(())
 }
 impl Server {
+    /// Start a daemon-owned external process (for example an SSH tunnel)
+    /// without wrapping it in a shell script.
+    pub(super) fn launch_external(&mut self, name: &str, cmd: CommandBuilder) -> Result<Info> {
+        ensure!(
+            !name.trim().is_empty() && name.len() <= 80 && !name.chars().any(char::is_control),
+            "Некорректное имя туннеля"
+        );
+        ensure!(self.tasks.len() < 64, "Лимит 64 фоновых процессов");
+        let line = cmd
+            .get_argv()
+            .iter()
+            .map(|v| v.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.security
+            .check(xterm_core::security::Event::Process, &line)?;
+        self.serial += 1;
+        let started = Instant::now();
+        let process = Process::spawn(
+            self.serial,
+            cmd,
+            TerminalSize::new(120, 32),
+            name.to_string(),
+        )?;
+        let info = process.info();
+        let spec = TaskSpec {
+            name: name.to_string(),
+            command: String::new(),
+            cwd: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
+        };
+        self.tasks.insert(
+            info.id,
+            Task {
+                spec,
+                desktop: false,
+                scheduled: false,
+                reported: true,
+                process,
+                started,
+            },
+        );
+        Ok(info)
+    }
     pub(super) fn launch(
         &mut self,
         spec: TaskSpec,

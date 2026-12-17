@@ -1,6 +1,36 @@
 use super::*;
 use crate::{ipc, terminal::TerminalBackend};
 use anyhow::bail;
+use std::sync::atomic::{AtomicU8, Ordering};
+static PERFORMANCE: AtomicU8 = AtomicU8::new(0);
+pub(super) fn set_performance_mode(mode: crate::session::PerformanceMode) {
+    let value = match mode {
+        crate::session::PerformanceMode::Automatic => 0,
+        crate::session::PerformanceMode::Maximum => 1,
+        crate::session::PerformanceMode::Balanced => 2,
+        crate::session::PerformanceMode::BatterySaver => 3,
+        crate::session::PerformanceMode::Compatibility => 4,
+    };
+    PERFORMANCE.store(value, Ordering::Relaxed);
+}
+fn poll_interval() -> Duration {
+    let battery = xterm_core::platform::on_battery() == Some(true);
+    let remote = xterm_core::platform::is_remote_session();
+    let ms = match PERFORMANCE.load(Ordering::Relaxed) {
+        1 => 500u64,
+        2 => 2000,
+        3 => 5000,
+        4 => 3000,
+        _ => {
+            if battery || remote {
+                4000
+            } else {
+                1500
+            }
+        }
+    };
+    Duration::from_millis(ms)
+}
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -20,7 +50,7 @@ pub(super) fn alerts(ctx: egui::Context) -> std::sync::mpsc::Receiver<String> {
                 ctx.request_repaint();
             }
         }
-        std::thread::sleep(Duration::from_secs(1));
+        std::thread::sleep(poll_interval());
     });
     rx
 }

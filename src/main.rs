@@ -5,6 +5,7 @@ mod blocks;
 mod colors;
 mod input;
 mod ipc;
+mod logging;
 mod mouse;
 mod pane;
 #[cfg(test)]
@@ -17,8 +18,12 @@ mod search;
 mod session;
 mod shells;
 mod shortcuts;
+mod snippets;
 mod ssh;
+mod sshkeys;
 mod terminal;
+mod tunnels;
+mod vault;
 #[cfg(target_os = "windows")]
 mod windows;
 mod workspace;
@@ -30,6 +35,12 @@ use xterm_core::{Endpoint, Request};
 
 fn main() {
     xterm_core::platform::log_diagnostic("client", "process start");
+    crate::logging::system(
+        "INFO",
+        "startup",
+        "process.start",
+        &format!("version {}", env!("CARGO_PKG_VERSION")),
+    );
     if let Err(error) = run() {
         let message = xterm_core::platform::format_error(&error);
         xterm_core::platform::log_diagnostic("fatal", &message);
@@ -50,6 +61,13 @@ fn run() -> Result<()> {
         Some("--help" | "-h" | "--version" | "-V" | "--list" | "--stop-daemon" | "--cwd")
     ) {
         xterm_core::platform::attach_parent_console();
+    }
+    if option == Some("--askpass") {
+        println!(
+            "{}",
+            std::env::var("XTERM_ASKPASS_SECRET").unwrap_or_default()
+        );
+        return Ok(());
     }
     if option == Some("--daemon") {
         return xterm_daemon::run();
@@ -181,25 +199,7 @@ fn run() -> Result<()> {
             );
             let mut fallback = options;
             fallback.renderer = eframe::Renderer::Wgpu;
-            if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) =
-                &mut fallback.wgpu_options.wgpu_setup
-            {
-                setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, surface| {
-                    adapters
-                        .iter()
-                        .filter(|adapter| {
-                            surface.is_none_or(|surface| adapter.is_surface_supported(surface))
-                        })
-                        .min_by_key(|adapter| {
-                            u8::from(matches!(
-                                adapter.get_info().device_type,
-                                eframe::wgpu::DeviceType::Cpu
-                            ))
-                        })
-                        .cloned()
-                        .ok_or_else(|| "no compatible wgpu adapter found".to_owned())
-                }));
-            }
+            configure_wgpu_fallback(&mut fallback);
             launch_gui(fallback, args, project)
         }
         Err(error) => Err(error),
@@ -211,6 +211,26 @@ fn run() -> Result<()> {
             xterm_core::platform::log_diagnostic("graphics.run_native", &message);
             Err(anyhow::anyhow!(message))
         }
+    }
+}
+
+fn configure_wgpu_fallback(options: &mut eframe::NativeOptions) {
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, surface| {
+            adapters
+                .iter()
+                .filter(|adapter| {
+                    surface.is_none_or(|surface| adapter.is_surface_supported(surface))
+                })
+                .min_by_key(|adapter| {
+                    u8::from(matches!(
+                        adapter.get_info().device_type,
+                        eframe::wgpu::DeviceType::Cpu
+                    ))
+                })
+                .cloned()
+                .ok_or_else(|| "no compatible wgpu adapter found".to_owned())
+        }));
     }
 }
 

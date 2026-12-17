@@ -1,6 +1,7 @@
 mod chrome;
 mod connections;
 mod management;
+mod ops;
 mod projects;
 mod spaces;
 mod storage;
@@ -17,24 +18,50 @@ use std::ffi::OsString;
 use Action::*;
 
 const DEFAULT_FONT_SIZE: f32 = 15.;
-fn configure_style(context: &egui::Context) {
-    context.set_theme(Theme::Dark);
-    let mut style = (*context.style_of(Theme::Dark)).clone();
-    style.visuals.panel_fill = Color32::from_rgb(24, 27, 36);
-    style.visuals.window_fill = Color32::from_rgb(28, 32, 44);
-    style.visuals.selection.bg_fill = Color32::from_rgb(54, 73, 118);
-    style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(40, 46, 62);
-    style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(40, 46, 62);
-    style.visuals.widgets.noninteractive.bg_stroke.color = Color32::from_rgb(44, 49, 65);
-    style.visuals.widgets.noninteractive.fg_stroke.color = colors::FOREGROUND;
-    style.spacing.button_padding = egui::vec2(8., 4.);
-    style.spacing.window_margin = egui::Margin::same(16);
-    style.visuals.extreme_bg_color = colors::BACKGROUND;
-    style.visuals.hyperlink_color = Color32::from_rgb(129, 161, 193);
-    style
-        .text_styles
-        .insert(TextStyle::Monospace, FontId::monospace(DEFAULT_FONT_SIZE));
-    context.set_style_of(Theme::Dark, style);
+pub(super) fn configure_style(
+    context: &egui::Context,
+    mode: session::ThemeMode,
+    density: session::Density,
+) {
+    use egui::ThemePreference;
+    context.set_theme(match mode {
+        session::ThemeMode::Dark => ThemePreference::Dark,
+        session::ThemeMode::Light => ThemePreference::Light,
+        session::ThemeMode::System => ThemePreference::System,
+    });
+    for (theme, dark) in [(Theme::Dark, true), (Theme::Light, false)] {
+        let mut style = (*context.style_of(theme)).clone();
+        if dark {
+            style.visuals.panel_fill = Color32::from_rgb(24, 27, 36);
+            style.visuals.window_fill = Color32::from_rgb(28, 32, 44);
+            style.visuals.selection.bg_fill = Color32::from_rgb(54, 73, 118);
+            style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(40, 46, 62);
+            style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(40, 46, 62);
+            style.visuals.widgets.noninteractive.bg_stroke.color = Color32::from_rgb(44, 49, 65);
+            style.visuals.widgets.noninteractive.fg_stroke.color = colors::FOREGROUND;
+            style.visuals.extreme_bg_color = colors::BACKGROUND;
+            style.visuals.hyperlink_color = Color32::from_rgb(129, 161, 193);
+        } else {
+            style.visuals.panel_fill = Color32::from_rgb(240, 243, 248);
+            style.visuals.window_fill = Color32::from_rgb(250, 251, 253);
+            style.visuals.selection.bg_fill = Color32::from_rgb(180, 205, 240);
+            style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(225, 230, 238);
+            style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(225, 230, 238);
+            style.visuals.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(35, 42, 55);
+            style.visuals.extreme_bg_color = Color32::from_rgb(255, 255, 255);
+            style.visuals.hyperlink_color = Color32::from_rgb(36, 92, 170);
+        }
+        let compact = density == session::Density::Compact;
+        style.spacing.button_padding =
+            egui::vec2(if compact { 6. } else { 8. }, if compact { 2. } else { 4. });
+        style.spacing.item_spacing =
+            egui::vec2(if compact { 5. } else { 8. }, if compact { 3. } else { 4. });
+        style.spacing.window_margin = egui::Margin::same(if compact { 10 } else { 16 });
+        style
+            .text_styles
+            .insert(TextStyle::Monospace, FontId::monospace(DEFAULT_FONT_SIZE));
+        context.set_style_of(theme, style);
+    }
 }
 struct Tab {
     name: String,
@@ -164,6 +191,8 @@ impl Tab {
 struct Extras {
     projects: projects::ProjectsUi,
     capture: Option<Action>,
+    shortcut_search: String,
+    shortcut_import: String,
     alerts: Option<std::sync::mpsc::Receiver<String>>,
     blocks: bool,
     draft: Preferences,
@@ -174,9 +203,14 @@ struct Extras {
     live: bool,
     windows: Vec<usize>,
     ssh: connections::Manager,
+    snippets: ops::SnippetsUi,
+    keys: ops::KeysUi,
+    tunnels: ops::TunnelsUi,
+    logs: ops::LogsUi,
     layout: Option<Box<storage::LiveLayout>>,
 }
 struct Dialog {
+    #[allow(dead_code)]
     extra: String,
     targets: Vec<usize>,
     windows: bool,
@@ -202,7 +236,21 @@ impl TerminalApp {
         xterm_core::platform::log_diagnostic("app", "creating terminal workspace");
         #[cfg(target_os = "windows")]
         crate::windows::apply_to_creation_context(cc);
-        configure_style(ctx);
+        let boot_prefs = session::read::<session::Preferences>(session::PREFS)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        configure_style(
+            ctx,
+            boot_prefs.appearance.theme_mode,
+            boot_prefs.appearance.density,
+        );
+        crate::logging::system(
+            "INFO",
+            "startup",
+            "app.create",
+            "creating terminal workspace",
+        );
         let result = crate::prompt::load();
         let prompt = result.as_ref().cloned().unwrap_or_default();
         let (infos, live) = crate::ipc::list().context("query daemon state")?;
@@ -221,6 +269,29 @@ impl TerminalApp {
             Ok(Some(prefs)) => extras.prefs = prefs,
             Err(e) => extras.notice = e.to_string(),
             _ => {}
+        }
+        if !extras.prefs.commands.is_empty() {
+            match crate::snippets::migrate_legacy(&extras.prefs.commands) {
+                Ok(n) if n > 0 => {
+                    let mut prefs = extras.prefs.clone();
+                    prefs.commands.clear();
+                    let _ = crate::session::write(crate::session::PREFS, &prefs);
+                    extras.prefs = prefs;
+                    crate::logging::system(
+                        "INFO",
+                        "config",
+                        "snippets.migrated",
+                        &format!("migrated {n} legacy commands"),
+                    );
+                }
+                Ok(_) => {}
+                Err(e) => crate::logging::system(
+                    "WARN",
+                    "config",
+                    "snippets.migration_failed",
+                    &format!("{e:#}"),
+                ),
+            }
         }
         chrome::hooks(ctx, &extras.prefs);
         let pane = if !infos.is_empty() || matches!(state, Ok(Some(_))) {
@@ -289,7 +360,13 @@ impl TerminalApp {
             xterm_core::platform::log_diagnostic("layout.publish", &message);
             app.extras.notice = format!("Не удалось сохранить раскладку: {message}");
         }
-        xterm_core::platform::log_diagnostic("app", "workspace ready");
+        crate::logging::system("INFO", "startup", "workspace.ready", "workspace ready");
+        crate::logging::activity(
+            &app.extras.prefs.activity,
+            "launch",
+            "app.start",
+            &format!("version {}", env!("CARGO_PKG_VERSION")),
+        );
         Ok(app)
     }
     fn tab(&mut self) -> &mut Tab {
@@ -358,8 +435,24 @@ impl TerminalApp {
                     tab.panes.push(pane);
                 }
             }
-            Next => self.current = (self.current + 1) % self.tabs.len(),
-            Prev => self.current = (self.current + self.tabs.len() - 1) % self.tabs.len(),
+            Next => {
+                self.current = (self.current + 1) % self.tabs.len();
+                crate::logging::activity(
+                    &self.extras.prefs.activity,
+                    "navigation",
+                    "tab.next",
+                    &format!("tab={}", self.current),
+                );
+            }
+            Prev => {
+                self.current = (self.current + self.tabs.len() - 1) % self.tabs.len();
+                crate::logging::activity(
+                    &self.extras.prefs.activity,
+                    "navigation",
+                    "tab.prev",
+                    &format!("tab={}", self.current),
+                );
+            }
             Focus => {
                 let tab = self.tab();
                 tab.active = (tab.active + 1) % tab.panes.len();

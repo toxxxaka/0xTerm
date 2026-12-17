@@ -32,10 +32,14 @@ pub fn sensitive(s: &str) -> bool {
 }
 pub fn redact(s: &str) -> &str {
     if sensitive(s) {
-        "[скрыто · возможный секрет]"
+        "[redacted · possible secret]"
     } else {
         s
     }
+}
+/// Replace every secret-like substring for log/diagnostic output.
+pub fn redact_text(s: &str) -> String {
+    SECRET.replace_all(s, "[redacted]").into_owned()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

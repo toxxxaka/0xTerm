@@ -56,12 +56,12 @@ impl TerminalApp {
     pub(super) fn tool_dialog(&mut self, ctx: &egui::Context, mut d: Dialog) {
         let response =
             egui::Modal::new(egui::Id::unique(("tools", d.kind as u8))).show(ctx, |ui| {
-                ui.set_width(if matches!(d.kind, Tasks | Daemon | Projects) {
-                    690_f32.min(ctx.content_rect().width() - 48.)
-                } else if d.kind == Ssh {
-                    560_f32.min(ctx.content_rect().width() - 48.)
-                } else {
-                    410.
+                ui.set_width(match d.kind {
+                    Tasks | Daemon | Projects | Custom | Keys | Tunnels | Logs => {
+                        820_f32.min(ctx.content_rect().width() - 48.)
+                    }
+                    Ssh => 680_f32.min(ctx.content_rect().width() - 48.),
+                    _ => 410.,
                 });
                 ui.heading(COMMANDS.iter().find(|c| c.0 == d.kind).unwrap().1);
                 let result = self.tool_contents(ui, &mut d);
@@ -88,6 +88,22 @@ impl TerminalApp {
             Spaces => return self.spaces_ui(ui, d),
             Tasks | Daemon => return self.manage(ui, d.kind),
             Ssh => return self.connections(ui),
+            Custom => {
+                self.snippets_ui(ui)?;
+                return Ok(false);
+            }
+            Keys => {
+                self.keys_ui(ui)?;
+                return Ok(false);
+            }
+            Tunnels => {
+                self.tunnels_ui(ui)?;
+                return Ok(false);
+            }
+            Logs => {
+                self.logs_ui(ui, d)?;
+                return Ok(false);
+            }
             Profiles => {
                 ui.label("Запускается установленная на компьютере оболочка.");
                 for (profile, name) in Profile::choices() {
@@ -205,61 +221,6 @@ impl TerminalApp {
                     }
                     self.extras.live = true;
                     return Ok(true);
-                }
-            }
-            Custom => {
-                ui.label("Сниппеты сохраняются открытым текстом. Вставка без Enter.");
-                let mut prefs = self.extras.prefs.clone();
-                let mut remove = None;
-                let mut insert = None;
-                egui::ScrollArea::vertical()
-                    .max_height(170.)
-                    .show(ui, |ui| {
-                        for (i, (name, cmd)) in prefs.commands.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                if ui.small_button("Вставить").clicked() {
-                                    insert = Some(cmd.clone());
-                                }
-                                if ui.small_button("×").clicked() {
-                                    remove = Some(i);
-                                }
-                                if ui
-                                    .selectable_label(false, name)
-                                    .on_hover_text(cmd)
-                                    .clicked()
-                                {
-                                    d.text = name.clone();
-                                    d.extra = cmd.clone();
-                                }
-                            });
-                        }
-                    });
-                if let Some(cmd) = insert {
-                    self.tab().pane().pending = Some(cmd);
-                    return Ok(true);
-                }
-                if let Some(i) = remove {
-                    prefs.commands.remove(i);
-                    self.save_prefs(prefs)?;
-                    return Ok(false);
-                }
-                ui.add(egui::TextEdit::singleline(&mut d.text).hint_text("Название"));
-                ui.add(egui::TextEdit::singleline(&mut d.extra).hint_text("Команда"));
-                if ui.button("Сохранить по имени").clicked() {
-                    ensure!(
-                        !d.text.trim().is_empty()
-                            && !d.extra.trim().is_empty()
-                            && !d.extra.chars().any(char::is_control),
-                        "Введите имя и однострочную команду"
-                    );
-                    prefs.commands.retain(|c| c.0 != d.text.trim());
-                    prefs
-                        .commands
-                        .push((d.text.trim().to_owned(), d.extra.clone()));
-                    self.save_prefs(prefs)?;
-                    d.text.clear();
-                    d.extra.clear();
-                    d.error.clear();
                 }
             }
             Forget => {

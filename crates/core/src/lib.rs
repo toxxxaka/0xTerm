@@ -165,6 +165,7 @@ pub enum Request {
     CancelSchedule(u64),
     Notifications,
     RunNotified(TaskSpec, CommandSpec),
+    RunTunnel(String, CommandSpec),
 }
 #[derive(Serialize, Deserialize)]
 pub enum Reply {
