@@ -208,3 +208,19 @@ validation): <https://github.com/toxxxaka/0xTerm/releases/tag/v1.0.2>
 The v1.0.1 release notes now begin with a prominent known-issue warning
 linking the fix to v1.0.2. **Physical Windows 11 desktop validation remains
 pending user confirmation; v1.0.2 is deliberately a pre-release, not Latest.**
+
+
+## v1.0.3 advanced SSH workspace release results
+
+- Local: `cargo fmt`, Clippy (Linux + Windows targets, `-D warnings`), 54 workspace tests/checks passed locally including snippets/variables/import parsing, SSH OpenSSH config import/auth args, SSH key public-key validation, tunnel validation/port conflicts, shortcut full-chord capture/modifier filtering/default uniqueness, vault roundtrip, logging/OS error formatting, audit lock, daemon lifecycle.
+- CI run [`50067635312`](https://github.com/toxxxaka/0xTerm/actions/runs/50067635312) on commit `9ca8383`: Linux package build/extract/CLI passed; Windows x64 package job passed (release build, PE/import/dependency checks, installer/portable, checksums/SBOM, smoke lifecycle/upgrade/uninstall/IPC and real installed GUI startup + interactive shell pane via wgpu fallback); Linux/Windows tests, lint and cross-checks passed. Overall run shows cancelled only because the GitHub `macos-14-arm64-us-default` runner is unsupported (macOS preserved, non-blocking, unverified).
+- Release workflow run [`50069660949`](https://github.com/toxxxaka/0xTerm/actions/runs/50069660949) on tag `v1.0.3` (commit `c6eb86877ab5daf6c1d66d2feccf899ddc83417d`): validate, Windows x86_64, Linux amd64/arm64 and publish passed; macOS cancelled (unsupported runner config, non-blocking). Overall status cancelled only for that macOS job.
+- Published pre-release: <https://github.com/toxxxaka/0xTerm/releases/tag/v1.0.3> — title `0xTerm v1.0.3 — Advanced SSH Workspace & Native Performance Update`, `draft: false`, `prerelease: true`, not marked Latest.
+- Published assets verified by publish job and local download:
+  - `0xTerm-v1.0.3-windows-x64-setup.exe` — 7,766,296 bytes, SHA-256 `67d4b47c982339bb89f597891d3d511f41c8a712e8f77653fc4df51b50606f09` (downloaded and hash matched `SHA256SUMS.txt`)
+  - `0xTerm-v1.0.3-windows-x64-portable.zip` — 18,203,873 bytes, SHA-256 `117857617c8086f1dcfa075e2404164f605f57487619eba58d946ffef4d58110`
+  - `0xTerm-v1.0.3-sbom.cdx.json` — SHA-256 `b634be4f117e0627d195b1cbaa516ce301f788ecba4bf9a0e99e3f630bd74a61`
+  - `0xTerm-v1.0.3-benchmark-report.md` — SHA-256 `66bc58016531d142ebdf23d212c49305d6647596f7d5671527b1639601d6180a`
+  - `SHA256SUMS.txt` — 401 bytes, SHA-256 `ba00f4d77bb37b23da929c4183c2409a01a03fe021ab15a268e815045b2c84fb`
+- Local logs: `%LOCALAPPDATA%\0xTerm\logs\startup.log` and `application.log`; optional activity in `activity.jsonl` (off by default); diagnostic reports in same directory.
+- **Physical Windows 11 desktop acceptance validation remains pending user confirmation; v1.0.3 is therefore a pre-release, not stable/Latest.** No Windows performance numbers are claimed.
