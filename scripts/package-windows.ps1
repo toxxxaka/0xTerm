@@ -64,7 +64,8 @@ $PortableName = "0xTerm-v$Version-windows-$ArtifactArch-portable"
 $PortableRoot = Join-Path $Root "target\portable\$PortableName"
 if (Test-Path $PortableRoot) { Remove-Item -Recurse -Force $PortableRoot }
 New-Item -ItemType Directory -Force -Path $PortableRoot | Out-Null
-Copy-Item (Join-Path $Stage "*") $PortableRoot
+# -Recurse обязателен: без него Copy-Item не переносит подкаталоги (OpenSSH\).
+Copy-Item (Join-Path $Stage "*") $PortableRoot -Recurse -Force
 $ZipPath = Join-Path $OutDir "$PortableName.zip"
 if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
 Compress-Archive -Path $PortableRoot -DestinationPath $ZipPath -CompressionLevel Optimal

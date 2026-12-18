@@ -319,6 +319,8 @@ mod keyboard_accessibility {
 
     /// Enter подтверждает диалог вставки: фокус на «Вставить», нажатие
     /// Enter возвращает текст и не вводит перевод строки.
+    /// (PTY-панель с /bin/cat — см. cfg; логика диалога платформонезависима.)
+    #[cfg(unix)]
     #[test]
     fn paste_confirm_enter_confirms_and_focuses_primary() {
         let ctx = egui::Context::default();
@@ -358,6 +360,7 @@ mod keyboard_accessibility {
     }
 
     /// Escape отменяет подтверждение вставки — текст не вставляется.
+    #[cfg(unix)]
     #[test]
     fn paste_confirm_escape_cancels() {
         let ctx = egui::Context::default();
