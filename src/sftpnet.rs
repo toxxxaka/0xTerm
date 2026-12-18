@@ -291,11 +291,28 @@ impl Client {
                 ensure!(result.success(), "Сервер отклонил ключ {}", path);
             }
             Auth::Agent => {
-                let mut agent = russh::keys::agent::client::AgentClient::connect_env()
+                // Unix: агент через SSH_AUTH_SOCK (Unix-сокет).
+                // Windows: сначала официальный OpenSSH Agent (именованный
+                // канал), затем Pageant.
+                #[cfg(unix)]
+                let agent_result = russh::keys::agent::client::AgentClient::connect_env()
                     .await
                     .map_err(|_| {
                         anyhow!("SSH-агент недоступен (SSH_AUTH_SOCK не задан или сокет закрыт)")
-                    })?;
+                    });
+                #[cfg(windows)]
+                let agent_result =
+                    match russh::keys::agent::client::AgentClient::connect_named_pipe(
+                        r"\\.\pipe\openssh-ssh-agent",
+                    )
+                    .await
+                    {
+                        Ok(agent) => Ok(agent),
+                        Err(_) => {
+                            Ok(russh::keys::agent::client::AgentClient::connect_pageant().await)
+                        }
+                    };
+                let mut agent = agent_result?;
                 let identities = agent
                     .request_identities()
                     .await
