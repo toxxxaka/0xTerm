@@ -293,50 +293,35 @@ impl Client {
             Auth::Agent => {
                 // Unix: агент через SSH_AUTH_SOCK (Unix-сокет).
                 // Windows: сначала официальный OpenSSH Agent (именованный
-                // канал), затем Pageant.
+                // канал), затем Pageant. Типы потоков различаются, поэтому
+                // каждая платформа использует свой поток аутентификации.
                 #[cfg(unix)]
-                let agent_result = russh::keys::agent::client::AgentClient::connect_env()
-                    .await
-                    .map_err(|_| {
-                        anyhow!("SSH-агент недоступен (SSH_AUTH_SOCK не задан или сокет закрыт)")
-                    });
+                {
+                    let mut agent = russh::keys::agent::client::AgentClient::connect_env()
+                        .await
+                        .map_err(|_| {
+                            anyhow!(
+                                "SSH-агент недоступен (SSH_AUTH_SOCK не задан или сокет закрыт)"
+                            )
+                        })?;
+                    agent_auth_flow(&mut agent, &mut session, params).await?;
+                }
                 #[cfg(windows)]
-                let agent_result =
-                    match russh::keys::agent::client::AgentClient::connect_named_pipe(
-                        r"\\.\pipe\openssh-ssh-agent",
-                    )
-                    .await
+                {
+                    let pipe_path = "\\.\\pipe\\openssh-ssh-agent";
+                    match russh::keys::agent::client::AgentClient::connect_named_pipe(pipe_path)
+                        .await
                     {
-                        Ok(agent) => Ok(agent),
+                        Ok(mut agent) => {
+                            agent_auth_flow(&mut agent, &mut session, params).await?;
+                        }
                         Err(_) => {
-                            Ok(russh::keys::agent::client::AgentClient::connect_pageant().await)
+                            let mut agent =
+                                russh::keys::agent::client::AgentClient::connect_pageant().await;
+                            agent_auth_flow(&mut agent, &mut session, params).await?;
                         }
-                    };
-                let mut agent = agent_result?;
-                let identities = agent
-                    .request_identities()
-                    .await
-                    .map_err(|e| anyhow!("Агент не отдал ключи: {}", error_text(&e)))?;
-                ensure!(!identities.is_empty(), "В SSH-агенте нет ключей");
-                let mut authenticated = false;
-                let mut last_error = String::new();
-                for identity in identities {
-                    let result = session
-                        .authenticate_publickey_with(params.user.trim(), identity, None, &mut agent)
-                        .await;
-                    match result {
-                        Ok(answer) if answer.success() => {
-                            authenticated = true;
-                            break;
-                        }
-                        Ok(_) => continue,
-                        Err(e) => last_error = error_text(&e),
                     }
                 }
-                ensure!(
-                    authenticated,
-                    "Ни один ключ агента не подошёл: {last_error}"
-                );
             }
         }
         // Открыть SFTP.
@@ -664,6 +649,36 @@ impl Client {
             .disconnect(russh::Disconnect::ByApplication, "bye", "en")
             .await;
     }
+}
+
+/// Аутентификация через SSH-агент: перебор ключей агента.
+/// Generic поверх конкретного типа потока (Unix-сокет / именованный канал /
+/// Pageant).
+async fn agent_auth_flow<S>(
+    agent: &mut russh::keys::agent::client::AgentClient<S>,
+    session: &mut russh::client::Handle<impl Handler>,
+    params: &ConnectParams,
+) -> Result<()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let identities = agent
+        .request_identities()
+        .await
+        .map_err(|e| anyhow!("Агент не отдал ключи: {}", error_text(&e)))?;
+    ensure!(!identities.is_empty(), "В SSH-агенте нет ключей");
+    let mut last_error = String::from("нет попыток");
+    for identity in identities {
+        match session
+            .authenticate_publickey_with(params.user.trim(), identity, None, agent)
+            .await
+        {
+            Ok(answer) if answer.success() => return Ok(()),
+            Ok(_) => continue,
+            Err(e) => last_error = error_text(&e),
+        }
+    }
+    bail!("Ни один ключ агента не подошёл: {last_error}")
 }
 
 fn system_time_to_secs(t: std::time::SystemTime) -> u64 {
