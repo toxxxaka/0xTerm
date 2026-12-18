@@ -58,7 +58,6 @@ if ($OpenSSHBundle) {
     $OpenSSHFiles = "Source: `"$SshStage\*`"; DestDir: `"{app}\OpenSSH`"; Flags: ignoreversion recursesubdirs createallsubdirs"
     Write-Host "Bundled OpenSSH client tools into $SshStage"
 }
-}
 
 # Portable ZIP: unpack, run xterm.exe, keep config in %APPDATA%\0xTerm.
 $PortableName = "0xTerm-v$Version-windows-$ArtifactArch-portable"
