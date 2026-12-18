@@ -116,6 +116,11 @@ jobs:
       - name: Install Inno Setup 6
         shell: pwsh
         run: choco install innosetup -y --no-progress
+      - name: Install NASM (required by the ring crate on Windows MSVC)
+        shell: pwsh
+        run: |
+          choco install nasm -y --no-progress
+          echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Bundle pinned Win32-OpenSSH client tools
         shell: pwsh
         run: |
