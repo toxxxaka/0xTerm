@@ -44,13 +44,11 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-          - os: macos-14
-            target: aarch64-apple-darwin
+        # macOS-14 was removed from the matrix: the runner queued for hours
+        # (no macOS minutes on this plan) and made otherwise-successful CI
+        # runs appear cancelled; a job-level `if` on matrix also fails
+        # GitHub workflow startup validation. Re-add macOS deliberately.
     runs-on: ${{ matrix.os }}
-    # macOS runners are not part of this repository's CI validation: the
-    # macOS-14 leg previously queued for hours and made otherwise-successful
-    # workflows appear cancelled. Remove this `if` to opt back in.
-    if: matrix.os != 'macos-14'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install pinned Rust toolchain and target
