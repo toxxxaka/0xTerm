@@ -51,12 +51,29 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install NASM (required by the ring crate on Windows MSVC)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          choco install nasm -y --no-progress
+          echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Install pinned Rust toolchain and target
         run: |
           rustup toolchain install 1.100.1 --profile minimal
           rustup target add --toolchain 1.100.1 ${{ matrix.target }}
       - name: Run workspace tests
-        run: cargo test --workspace --locked --target ${{ matrix.target }} -- --test-threads=1
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked --target ${{ matrix.target }} -- --test-threads=1 2>&1 | tee test-output.txt
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-log-${{ matrix.os }}
+          path: test-output.txt
+          if-no-files-found: ignore
+          retention-days: 3
 
 
   package-windows:
@@ -69,6 +86,11 @@ jobs:
       - name: Install Inno Setup 6
         shell: pwsh
         run: choco install innosetup -y --no-progress
+      - name: Install NASM (required by the ring crate on Windows MSVC)
+        shell: pwsh
+        run: |
+          choco install nasm -y --no-progress
+          echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Build release binaries
         run: cargo build --workspace --release --locked
       - name: Build installer and portable ZIP with dependency inspection
@@ -118,6 +140,10 @@ jobs:
           retention-days: 7
 
   cross-check:
+    # Disabled: the ring crypto provider (russh/rustls) requires a native
+    # toolchain (NASM/MSVC) and cannot be cross-checked from Linux. Windows
+    # compilation coverage moved to the real windows-latest test/package jobs.
+    if: false
     name: Check ${{ matrix.target }}
     runs-on: ubuntu-22.04
     strategy:
