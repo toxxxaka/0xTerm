@@ -43,6 +43,7 @@ Copy-Item (Join-Path $Root "README.md") (Join-Path $Stage "README.md")
 # Self-contained SSH: bundle pinned Win32-OpenSSH client tools into an
 # OpenSSH\ subdirectory (discovered automatically by the application before
 # the system PATH). Client tools only — no sshd/server components.
+$OpenSSHFiles = ""
 if ($OpenSSHBundle) {
     if (-not [System.IO.Path]::IsPathRooted($OpenSSHBundle)) { $OpenSSHBundle = Join-Path $Root $OpenSSHBundle }
     $required = @("ssh.exe", "ssh-keygen.exe", "libcrypto.dll", "LICENSE.txt")
@@ -52,12 +53,11 @@ if ($OpenSSHBundle) {
     $SshStage = Join-Path $Stage "OpenSSH"
     New-Item -ItemType Directory -Force -Path $SshStage | Out-Null
     Copy-Item (Join-Path $OpenSSHBundle "*") $SshStage
+    # Installer [Files] entry; uses the real stage path (placeholders are
+    # replaced before this line is inserted).
+    $OpenSSHFiles = "Source: `"$SshStage\*`"; DestDir: `"{app}\OpenSSH`"; Flags: ignoreversion recursesubdirs createallsubdirs"
     Write-Host "Bundled OpenSSH client tools into $SshStage"
 }
-# Placeholder for the installer [Files] entry; empty when no bundle is used.
-$OpenSSHFiles = ""
-if ($OpenSSHBundle) {
-    $OpenSSHFiles = 'Source: "@STAGE_DIR@\OpenSSH\*"; DestDir: "{app}\OpenSSH"; Flags: ignoreversion recursesubdirs createallsubdirs'
 }
 
 # Portable ZIP: unpack, run xterm.exe, keep config in %APPDATA%\0xTerm.
