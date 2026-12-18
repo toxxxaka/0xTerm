@@ -62,6 +62,11 @@ pub(super) fn configure_style(
         style.spacing.item_spacing =
             egui::vec2(if compact { 5. } else { 8. }, if compact { 3. } else { 4. });
         style.spacing.window_margin = egui::Margin::same(if compact { 10 } else { 16 });
+        // Клавиатурная доступность: явная рамка фокуса в цвете темы,
+        // одинаковая для светлой и тёмной тем (у focused-виджетов egui
+        // применяет активный стиль).
+        let focus_stroke = egui::Stroke::new(1.6, colors::CURSOR);
+        style.visuals.widgets.active.bg_stroke = focus_stroke;
         style
             .text_styles
             .insert(TextStyle::Monospace, FontId::monospace(DEFAULT_FONT_SIZE));
@@ -269,6 +274,8 @@ struct Extras {
     closed: Vec<ClosedTab>,
     /// Недавние выборы в палитре (глобальный поиск).
     palette_recent: Vec<String>,
+    /// В кадре был открыт модальный диалог — вернуть фокус терминалу.
+    dialog_was_open: bool,
 }
 struct Dialog {
     #[allow(dead_code)]
@@ -1337,6 +1344,16 @@ impl TerminalApp {
             }
             ctx.request_repaint();
         }
+        // Клавиатурная доступность: когда модальный диалог (или подтверждение
+        // вставки) закрылся, клавиатура возвращается терминалу — ни один
+        // виджет не удерживает фокус.
+        let dialog_open_now = self.dialog.is_some() || self.tab().pane().pending.is_some();
+        if self.extras.dialog_was_open && !dialog_open_now {
+            if let Some(focused) = ctx.memory(|m| m.focused()) {
+                ctx.memory_mut(|m| m.surrender_focus(focused));
+            }
+        }
+        self.extras.dialog_was_open = dialog_open_now;
         if self.extras.manager.quitting {
             return;
         }

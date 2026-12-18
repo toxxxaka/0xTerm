@@ -99,6 +99,14 @@ struct ConflictBatch {
     sources: Vec<String>,
 }
 
+/// Ожидающее подтверждения удаление (необратимое действие).
+#[derive(Clone)]
+pub struct DeleteTarget {
+    pub path: String,
+    pub is_dir: bool,
+    pub remote: bool,
+}
+
 pub(super) struct Manager {
     pub connected: Option<String>,
     cmd: Option<tokio::sync::mpsc::UnboundedSender<Cmd>>,
@@ -122,6 +130,9 @@ pub(super) struct Manager {
     /// Диалог переименования: (удалённое?, путь, текущее имя).
     rename: Option<(bool, String, String)>,
     rename_text: String,
+    /// Ожидающее подтверждения удаление.
+    confirm_delete: Option<DeleteTarget>,
+    delete_focus_done: bool,
     /// Свойства выбранного файла (монопольно).
     properties: Option<String>,
 }
@@ -130,6 +141,8 @@ impl Default for Manager {
     fn default() -> Self {
         Self {
             connected: None,
+            confirm_delete: None,
+            delete_focus_done: false,
             cmd: None,
             events: None,
             worker: None,
@@ -589,6 +602,88 @@ async fn run_download(
         .map_err(|e| format!("{e:#}"))
 }
 
+/// Подтверждение необратимого удаления (локального и удалённого).
+/// Фокус — на безопасной кнопке «Отмена»: случайный Enter не удаляет файл.
+fn delete_confirm_dialog(app: &mut TerminalApp, ui: &mut Ui) {
+    let Some(target) = app.extras.sftp_manager.confirm_delete.clone() else {
+        return;
+    };
+    let mut confirmed = false;
+    let mut cancelled = false;
+    egui::Modal::new(egui::Id::unique((
+        "sftp-confirm-delete",
+        target.path.clone(),
+    )))
+    .show(ui.ctx(), |ui| {
+        ui.set_width(390.);
+        ui.heading(if target.remote {
+            "Удалить на сервере?"
+        } else {
+            "Удалить локально?"
+        });
+        ui.label(format!(
+            "{} будет удалён{} без возможности восстановления.",
+            target.path,
+            if target.is_dir {
+                " со всем содержимым"
+            } else {
+                ""
+            }
+        ));
+        ui.horizontal(|ui| {
+            let cancel = ui.button("Отмена (Esc)");
+            if cancel.clicked() {
+                ui.close();
+                cancelled = true;
+            }
+            if !app.extras.sftp_manager.delete_focus_done {
+                cancel.request_focus();
+                app.extras.sftp_manager.delete_focus_done = true;
+            }
+            if ui
+                .button(RichText::new("Удалить").color(Color32::LIGHT_RED))
+                .clicked()
+            {
+                ui.close();
+                confirmed = true;
+            }
+        });
+    });
+    if confirmed {
+        app.extras.sftp_manager.confirm_delete = None;
+        app.extras.sftp_manager.delete_focus_done = false;
+        if target.remote {
+            app.extras
+                .sftp_manager
+                .send(Cmd::Delete(target.path.clone(), target.is_dir));
+        } else {
+            let path = std::path::PathBuf::from(&target.path);
+            let result = if target.is_dir {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            let m = &mut app.extras.sftp_manager;
+            match result {
+                Ok(()) => {
+                    m.message = format!("Удалено: {}", target.path);
+                    m.refresh_local();
+                }
+                Err(e) => m.message = format!("Не удалось удалить: {e}"),
+            }
+        }
+        crate::logging::system(
+            "INFO",
+            "sftp",
+            "delete.confirmed",
+            &format!("remote={} dir={}", target.remote, target.is_dir),
+        );
+    } else if cancelled {
+        app.extras.sftp_manager.confirm_delete = None;
+        app.extras.sftp_manager.delete_focus_done = false;
+    }
+}
+
 pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
     app.extras.sftp_manager.poll();
 
@@ -684,6 +779,7 @@ pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
         queue_panel(app, ui);
         rename_dialog(app, ui);
         conflict_dialog(app, ui);
+        delete_confirm_dialog(app, ui);
     }
     Ok(false)
 }
@@ -812,18 +908,12 @@ fn local_entry_menu(m: &mut Manager, ui: &mut Ui, name: &str, path: &Path, is_di
     }
     if ui.button("Удалить").clicked() {
         ui.close();
-        let result = if is_dir {
-            std::fs::remove_dir_all(path)
-        } else {
-            std::fs::remove_file(path)
-        };
-        match result {
-            Ok(()) => {
-                m.message = format!("Удалено: {}", path.display());
-                m.refresh_local();
-            }
-            Err(e) => m.message = format!("Не удалось удалить: {e}"),
-        }
+        // Необратимое действие — через подтверждение.
+        m.confirm_delete = Some(DeleteTarget {
+            path: path.display().to_string(),
+            is_dir,
+            remote: false,
+        });
     }
     if ui.button("Свойства").clicked() {
         ui.close();
@@ -949,7 +1039,7 @@ fn remote_panel(app: &mut TerminalApp, ui: &mut Ui, width: f32) -> Result<()> {
 
 /// true — обновить список.
 fn remote_entry_menu(m: &mut Manager, ui: &mut Ui, e: &RemoteEntry, path: &str) -> bool {
-    let mut refresh = false;
+    let refresh = false;
     ui.menu_button("⋯", |ui| {
         if ui.button("Копировать путь").clicked() {
             ui.close();
@@ -968,8 +1058,12 @@ fn remote_entry_menu(m: &mut Manager, ui: &mut Ui, e: &RemoteEntry, path: &str) 
         }
         if ui.button("Удалить").clicked() {
             ui.close();
-            m.send(Cmd::Delete(path.to_owned(), e.is_dir));
-            refresh = true;
+            // Необратимое действие — через подтверждение.
+            m.confirm_delete = Some(DeleteTarget {
+                path: path.to_owned(),
+                is_dir: e.is_dir,
+                remote: true,
+            });
         }
         if ui.button("Свойства").clicked() {
             ui.close();

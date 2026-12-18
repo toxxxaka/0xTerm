@@ -66,6 +66,9 @@ pub(super) struct Manager {
     /// Целевой контейнер для одноразового exec и текст команды.
     exec_target: Option<String>,
     exec_command: String,
+    /// Ожидает подтверждения удаления (необратимое действие).
+    pending_delete: Option<String>,
+    delete_focus_done: bool,
     /// Контейнер, созданный в фоне: открыть панель после завершения задачи.
     pending_open: Option<(Engine, String)>,
     search: String,
@@ -208,6 +211,7 @@ pub(super) fn containers_ui(app: &mut TerminalApp, ui: &mut Ui, _d: &mut Dialog)
         View::Images => images_list(app, ui)?,
         View::Create => create_form(app, ui)?,
     }
+    delete_confirm_dialog(app, ui);
     Ok(false)
 }
 
@@ -268,6 +272,54 @@ fn view_switch(m: &mut Manager, ui: &mut Ui) {
             }
         });
     });
+}
+
+/// Подтверждение необратимого удаления контейнера. Фокус — на безопасной
+/// кнопке «Отмена»: случайный Enter не удаляет контейнер.
+fn delete_confirm_dialog(app: &mut TerminalApp, ui: &mut Ui) {
+    let Some(id) = app.extras.containers.pending_delete.clone() else {
+        return;
+    };
+    let engine = app.extras.containers.detected();
+    let mut confirmed = false;
+    egui::Modal::new(egui::Id::unique(("confirm-container-delete", id.clone()))).show(
+        ui.ctx(),
+        |ui| {
+            ui.set_width(390.);
+            ui.heading("Удалить контейнер?");
+            ui.label(format!(
+                "Контейнер {} будет удалён вместе со всеми его данными. Действие необратимо.",
+                &id[..id.len().min(12)]
+            ));
+            ui.horizontal(|ui| {
+                let cancel = ui.button("Отмена (Esc)");
+                if cancel.clicked() {
+                    ui.close();
+                }
+                if !app.extras.containers.delete_focus_done {
+                    cancel.request_focus();
+                    app.extras.containers.delete_focus_done = true;
+                }
+                if ui
+                    .button(RichText::new("Удалить").color(Color32::LIGHT_RED))
+                    .clicked()
+                {
+                    ui.close();
+                    confirmed = true;
+                }
+            });
+        },
+    );
+    if confirmed {
+        app.extras.containers.pending_delete = None;
+        app.extras.containers.delete_focus_done = false;
+        app.extras
+            .containers
+            .start(Job::Action(id.clone()), move || {
+                containers::simple(engine, "rm", &id)?;
+                Ok("Удалён".into())
+            });
+    }
 }
 
 fn containers_list(app: &mut TerminalApp, ui: &mut Ui) -> Result<()> {
@@ -397,13 +449,10 @@ fn containers_list(app: &mut TerminalApp, ui: &mut Ui) -> Result<()> {
                                         )
                                         .clicked()
                                     {
-                                        app.extras.containers.start(
-                                            Job::Action(id.clone()),
-                                            move || {
-                                                containers::simple(engine, "rm", &id)?;
-                                                Ok("Удалён".into())
-                                            },
-                                        );
+                                        // Необратимое действие: требуется явное
+                                        // подтверждение отдельным диалогом.
+                                        app.extras.containers.pending_delete = Some(id);
+                                        app.extras.containers.delete_focus_done = false;
                                     }
                                 });
                             });

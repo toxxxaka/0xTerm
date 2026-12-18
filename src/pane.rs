@@ -37,6 +37,8 @@ pub struct Pane {
     pub recipient: bool,
     mouse: crate::mouse::Mouse,
     pub pending: Option<String>,
+    /// Фокус кнопки «Вставить» уже передан в текущем подтверждении.
+    paste_focus_done: bool,
     pub process_status: Option<String>,
     pub io_error: Option<String>,
     render_cache: std::cell::RefCell<RenderCache>,
@@ -207,6 +209,7 @@ impl Pane {
             font_size: DEFAULT_FONT_SIZE,
             mouse: Default::default(),
             pending: None,
+            paste_focus_done: false,
             process_status: None,
             io_error: None,
             render_cache: std::cell::RefCell::new(RenderCache::new()),
@@ -392,7 +395,14 @@ impl Pane {
                 if ui.button("Отмена (Esc)").clicked() {
                     ui.close();
                 }
-                ui.button("Вставить").clicked()
+                let paste = ui.button("Вставить");
+                // Клавиатурная доступность: Enter подтверждает диалог,
+                // поэтому основная кнопка получает фокус при открытии.
+                if !self.paste_focus_done {
+                    paste.request_focus();
+                    self.paste_focus_done = true;
+                }
+                paste.clicked()
             })
             .inner
         });

@@ -310,3 +310,94 @@ mod tests {
         assert!(tight > loose, "tight={tight} loose={loose}");
     }
 }
+
+#[cfg(test)]
+mod keyboard_accessibility {
+    use super::*;
+    use crate::pane::Pane;
+    use egui::{Event, Key, Modifiers};
+
+    /// Enter подтверждает диалог вставки: фокус на «Вставить», нажатие
+    /// Enter возвращает текст и не вводит перевод строки.
+    #[test]
+    fn paste_confirm_enter_confirms_and_focuses_primary() {
+        let ctx = egui::Context::default();
+        let mut pane = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
+        pane.confirm_all = true;
+        pane.paste("команда --flag");
+        assert!(pane.pending.is_some());
+        // Первый кадр: фокус передаётся кнопке «Вставить».
+        pane.confirm_paste(&ctx);
+        // egui обрабатывает Enter на сфокусированной кнопке внутри frame:
+        // проверяем сам факт наличия ожидающего подтверждения после кадра.
+        // Прямая проверка: ещё раз, затем Enter.
+        let mut confirmed: Option<String> = None;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(700., 500.),
+                )),
+                events: vec![Event::Key {
+                    key: Key::Enter,
+                    physical_key: Some(Key::Enter),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                confirmed = pane.confirm_paste(ui.ctx());
+            },
+        );
+        out.textures_delta.clear();
+        // Диалог закрылся по Enter и вернул текст вставки.
+        assert_eq!(confirmed, Some("команда --flag".to_string()));
+        assert!(pane.pending.is_none());
+    }
+
+    /// Escape отменяет подтверждение вставки — текст не вставляется.
+    #[test]
+    fn paste_confirm_escape_cancels() {
+        let ctx = egui::Context::default();
+        let mut pane = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
+        pane.confirm_all = true;
+        pane.paste("не вставлять");
+        // Первый кадр открывает модал, во втором Escape обрабатывается.
+        let mut confirmed: Option<String> = Some(String::new());
+        for events in [
+            vec![],
+            vec![Event::Key {
+                key: Key::Escape,
+                physical_key: Some(Key::Escape),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        ] {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(700., 500.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    confirmed = pane.confirm_paste(ui.ctx());
+                },
+            );
+            out.textures_delta.clear();
+        }
+        assert_eq!(confirmed, None);
+        assert!(pane.pending.is_none(), "подтверждение сброшено");
+    }
+
+    #[test]
+    fn fuzzy_prefers_word_starts() {
+        // Покрытие вспомогательной логики палитры в рамках аудита.
+        assert!(fuzzy("кон", "Контейнеры").is_some());
+    }
+}

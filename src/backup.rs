@@ -173,7 +173,7 @@ pub fn create(base: &Path, selection: &Selection, password: Option<&str>) -> Res
         let password = password.unwrap_or_default();
         let kdf = Kdf {
             salt: hex(&random_bytes(16)?),
-            iterations: 200_000,
+            iterations: 600_000,
         };
         let key = derive_key(password, &kdf)?;
         let nonce_bytes = random_bytes(12)?;
