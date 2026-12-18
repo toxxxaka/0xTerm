@@ -4,7 +4,12 @@ param(
     [string]$Arch = "x86_64",
     [string]$BinDir = "target\release",
     [string]$OutDir = "dist",
-    [string]$Iscc = ""
+    [string]$Iscc = "",
+    # Directory with bundled Win32-OpenSSH client tools (ssh.exe,
+    # ssh-keygen.exe, ssh-add.exe, ssh-agent.exe, libcrypto.dll, LICENSE.txt).
+    # When provided, the package is self-contained: no manual OpenSSH
+    # installation is required for SSH/SFTP functionality.
+    [string]$OpenSSHBundle = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,6 +39,26 @@ foreach ($file in @("xterm.exe", "xtermd.exe")) {
 Copy-Item (Join-Path $Stage "xterm.exe") (Join-Path $Stage "0xTerm.exe")
 Copy-Item (Join-Path $Root "LICENSE") (Join-Path $Stage "LICENSE")
 Copy-Item (Join-Path $Root "README.md") (Join-Path $Stage "README.md")
+
+# Self-contained SSH: bundle pinned Win32-OpenSSH client tools into an
+# OpenSSH\ subdirectory (discovered automatically by the application before
+# the system PATH). Client tools only — no sshd/server components.
+if ($OpenSSHBundle) {
+    if (-not [System.IO.Path]::IsPathRooted($OpenSSHBundle)) { $OpenSSHBundle = Join-Path $Root $OpenSSHBundle }
+    $required = @("ssh.exe", "ssh-keygen.exe", "libcrypto.dll", "LICENSE.txt")
+    foreach ($file in $required) {
+        if (-not (Test-Path (Join-Path $OpenSSHBundle $file))) { throw "OpenSSH bundle is missing $file" }
+    }
+    $SshStage = Join-Path $Stage "OpenSSH"
+    New-Item -ItemType Directory -Force -Path $SshStage | Out-Null
+    Copy-Item (Join-Path $OpenSSHBundle "*") $SshStage
+    Write-Host "Bundled OpenSSH client tools into $SshStage"
+}
+# Placeholder for the installer [Files] entry; empty when no bundle is used.
+$OpenSSHFiles = ""
+if ($OpenSSHBundle) {
+    $OpenSSHFiles = 'Source: "@STAGE_DIR@\OpenSSH\*"; DestDir: "{app}\OpenSSH"; Flags: ignoreversion recursesubdirs createallsubdirs'
+}
 
 # Portable ZIP: unpack, run xterm.exe, keep config in %APPDATA%\0xTerm.
 $PortableName = "0xTerm-v$Version-windows-$ArtifactArch-portable"
@@ -71,6 +96,7 @@ $script = $script.Replace("@ARCH@", $Arch)
 $script = $script.Replace("@ARTIFACT_ARCH@", $ArtifactArch)
 $script = $script.Replace("@STAGE_DIR@", $Stage)
 $script = $script.Replace("@OUTPUT_DIR@", $OutDir)
+$script = $script.Replace("@OPENSSH_FILES@", $OpenSSHFiles)
 $script = $script.Replace("@LICENSE_FILE@", $license)
 $script = $script.Replace("@ICON_FILE@", $icon)
 $iss = Join-Path $Stage "0xterm.iss"

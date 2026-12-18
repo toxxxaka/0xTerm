@@ -8,7 +8,16 @@ const TILE: Color32 = Color32::from_rgb(39, 47, 68);
 
 pub(super) fn hooks(ctx: &egui::Context, p: &Preferences) {
     p.bindings.publish(ctx);
-    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("scrollback"), p.appearance.scrollback));
+    // Battery Saver сокращает историю ТОЛЬКО новых панелей и только по
+    // явной настройке пользователя — существующая история не усекается.
+    let scrollback = if p.appearance.performance == crate::session::PerformanceMode::BatterySaver
+        && p.appearance.battery_saver_scrollback
+    {
+        p.appearance.scrollback.min(2000)
+    } else {
+        p.appearance.scrollback
+    };
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("scrollback"), scrollback));
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("disable_hooks"), !p.appearance.hooks));
     crate::app::management::set_performance_mode(p.appearance.performance);
 }
@@ -500,6 +509,9 @@ impl TerminalApp {
                             });
                         });
                         ui.small("Automatic adapts alert polling to battery/Remote Desktop; Compatibility prefers wgpu; Battery Saver slows background polling to reduce wakeups.");
+                        if a.performance == session::PerformanceMode::BatterySaver {
+                            ui.checkbox(&mut a.battery_saver_scrollback, "Battery Saver: limit history of NEW panes to 2000 lines (existing history is never truncated)");
+                        }
                     }
                     1=>{
                         section(ui,"ВВОД И ИСТОРИЯ");

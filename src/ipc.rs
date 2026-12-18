@@ -52,52 +52,110 @@ pub fn ensure_running(endpoint: &Endpoint, require_live: bool) -> Result<()> {
             bail!("Нет работающего демона xTerm: {e}");
         }
         xterm_core::platform::log_diagnostic("ipc", "daemon not running; starting detached daemon");
-        use std::process::{Command, Stdio};
-        let exe = std::env::current_exe()?;
-        let mut cmd = Command::new(exe);
-        cmd.arg("--daemon")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            cmd.current_dir("/");
-            // Leave the launching terminal's session before exec.
-            unsafe {
-                cmd.pre_exec(xterm_core::detach);
+        match spawn_daemon(endpoint) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                // Демон мог остаться от аварийного завершения предыдущей
+                // сессии: сокет не отвечает, а flock занят. Такой устаревший
+                // замок безопасно сбросить — иначе запуск заблокирован
+                // навсегда.
+                if break_stale_lock(endpoint) {
+                    xterm_core::platform::log_diagnostic(
+                        "ipc",
+                        "stale daemon lock broken; retrying",
+                    );
+                    spawn_daemon(endpoint).context(error)
+                } else {
+                    Err(error)
+                }
             }
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            if let Some(dir) = std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
-            {
-                cmd.current_dir(dir);
-            }
-            // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: the daemon has no
-            // console and keeps running after the GUI window closes.
-            cmd.creation_flags(0x0000_0008 | 0x0000_0200);
-        }
-        let mut child = cmd.spawn().context("spawn xterm daemon process")?;
-        for _ in 0..150 {
-            if endpoint.connect().is_ok() {
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-                xterm_core::platform::log_diagnostic("ipc", "daemon endpoint ready");
-                return Ok(());
-            }
-            if let Some(status) = child.try_wait()? {
-                bail!("Демон xTerm завершился: {status}");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        bail!("Демон xTerm не ответил");
+    } else {
+        Ok(())
     }
-    Ok(())
+}
+
+/// Сбросить устаревший замок демона. Вызывается только когда сокет не
+/// отвечает: сначала повторные попытки подключения (~1 с — демону может
+/// требоваться время на привязку), затем проверка flock и удаление файлов
+/// замка и сокета. Живой демон с отвечающим сокетом никогда не затрагивается.
+fn break_stale_lock(endpoint: &Endpoint) -> bool {
+    // Окно на медленный старт: если демон между нашими попытками поднялся,
+    // замок не трогаем.
+    for _ in 0..5 {
+        if endpoint.connect().is_ok() {
+            return false; // демон жив
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    if endpoint.connect().is_ok() {
+        return false;
+    }
+    let lock_path = endpoint.0.with_extension("daemon");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(false)
+        .open(&lock_path)
+        .ok()
+        .and_then(|f| f.try_lock().err())
+        .is_some();
+    if held {
+        // Удаление файла замка создаёт новый inode: flock пропавшего
+        // процесса больше не мешает.
+        let _ = std::fs::remove_file(&lock_path);
+        let _ = std::fs::remove_file(&endpoint.0);
+        true
+    } else {
+        false
+    }
+}
+
+fn spawn_daemon(endpoint: &Endpoint) -> Result<()> {
+    use std::process::{Command, Stdio};
+    let exe = std::env::current_exe()?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("--daemon")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.current_dir("/");
+        // Leave the launching terminal's session before exec.
+        unsafe {
+            cmd.pre_exec(xterm_core::detach);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        if let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+        {
+            cmd.current_dir(dir);
+        }
+        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: the daemon has no
+        // console and keeps running after the GUI window closes.
+        cmd.creation_flags(0x0000_0008 | 0x0000_0200);
+    }
+    let mut child = cmd.spawn().context("spawn xterm daemon process")?;
+    for _ in 0..150 {
+        if endpoint.connect().is_ok() {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            xterm_core::platform::log_diagnostic("ipc", "daemon endpoint ready");
+            return Ok(());
+        }
+        if let Some(status) = child.try_wait()? {
+            bail!("Демон xTerm завершился: {status}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    bail!("Демон xTerm не ответил")
 }
 
 pub fn dashboard() -> Result<xterm_core::Dashboard> {

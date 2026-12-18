@@ -30,6 +30,8 @@ impl TerminalApp {
                 active: t.active,
                 tree: t.tree.clone(),
                 panes,
+                pinned: t.pinned,
+                color: t.color,
             });
         }
         let state = Session {
@@ -73,12 +75,9 @@ impl TerminalApp {
                 pane.font_size = p.font;
                 panes.push(pane);
             }
-            tabs.push(Tab {
-                name: t.name,
-                active: t.active,
-                tree: t.tree,
-                panes,
-            });
+            tabs.push(Tab::rebuild(
+                t.name, t.active, t.tree, panes, t.pinned, t.color,
+            ));
         }
         self.tabs = tabs;
         self.unpack_spaces(state.spaces);
@@ -135,6 +134,8 @@ impl LiveLayout {
                     || old.active != t.active
                     || old.tree != t.tree
                     || old.panes.len() != t.panes.len()
+                    || old.pinned != t.pinned
+                    || old.color != t.color
                 {
                     return false;
                 }
@@ -237,12 +238,9 @@ impl TerminalApp {
                     pane.name = p.name;
                     panes.push(pane);
                 }
-                self.tabs.push(Tab {
-                    panes,
-                    name: t.name,
-                    active: t.active,
-                    tree: t.tree,
-                });
+                self.tabs.push(Tab::rebuild(
+                    t.name, t.active, t.tree, panes, t.pinned, t.color,
+                ));
             }
             self.unpack_spaces(live.state.spaces);
             let spaces = &mut self.extras.spaces;

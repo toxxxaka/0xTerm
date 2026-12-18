@@ -25,7 +25,7 @@ impl TerminalApp {
         self.extras.prefs = prefs;
         Ok(())
     }
-    fn open_profile(&mut self, ctx: &egui::Context, profile: Profile) -> Result<()> {
+    pub(super) fn open_profile(&mut self, ctx: &egui::Context, profile: Profile) -> Result<()> {
         let cwd = if profile.isolated() {
             "/".into()
         } else {
@@ -57,9 +57,12 @@ impl TerminalApp {
         let response =
             egui::Modal::new(egui::Id::unique(("tools", d.kind as u8))).show(ctx, |ui| {
                 ui.set_width(match d.kind {
-                    Tasks | Daemon | Projects | Custom | Keys | Tunnels | Logs => {
+                    Tasks | Daemon | Projects | Custom | Keys | Tunnels | Logs | Containers => {
                         820_f32.min(ctx.content_rect().width() - 48.)
                     }
+                    Backup => 620_f32.min(ctx.content_rect().width() - 48.),
+                    Update => 620_f32.min(ctx.content_rect().width() - 48.),
+                    Sftp => 980_f32.min(ctx.content_rect().width() - 48.),
                     Ssh => 680_f32.min(ctx.content_rect().width() - 48.),
                     _ => 410.,
                 });
@@ -80,6 +83,8 @@ impl TerminalApp {
             self.dialog = Some(d);
         } else if matches!(d.kind, Tasks | Daemon) {
             self.extras.manager.clear();
+        } else if d.kind == Containers {
+            self.extras.containers.clear();
         }
     }
     fn tool_contents(&mut self, ui: &mut Ui, d: &mut Dialog) -> Result<bool> {
@@ -88,6 +93,10 @@ impl TerminalApp {
             Spaces => return self.spaces_ui(ui, d),
             Tasks | Daemon => return self.manage(ui, d.kind),
             Ssh => return self.connections(ui),
+            Containers => return super::containers_ui::containers_ui(self, ui, d),
+            Backup => return super::backup_ui::backup_ui(self, ui),
+            Update => return super::updates_ui::update_ui(self, ui),
+            Sftp => return super::sftp::sftp_ui(self, ui),
             Custom => {
                 self.snippets_ui(ui)?;
                 return Ok(false);
@@ -138,6 +147,52 @@ impl TerminalApp {
                         return Ok(true);
                     }
                 }
+            }
+            TabColor => {
+                ui.label("Цвет подчёркивания вкладки. Несколько вкладок могут иметь один цвет.");
+                ui.horizontal_wrapped(|ui| {
+                    let current = self.tab().color;
+                    for (name, rgb) in [
+                        ("Без цвета", None),
+                        ("Мята", Some(0x61FFB0)),
+                        ("Голубой", Some(0x61A8FF)),
+                        ("Жёлтый", Some(0xFFD861)),
+                        ("Розовый", Some(0xFF61B0)),
+                        ("Оранжевый", Some(0xFF9F61)),
+                        ("Сиреневый", Some(0xB061FF)),
+                    ] {
+                        let color = rgb
+                            .map(|c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8));
+                        let swatch = |ui: &mut egui::Ui| -> egui::Response {
+                            let (rect, r) =
+                                ui.allocate_exact_size(egui::vec2(64., 30.), egui::Sense::click());
+                            ui.painter()
+                                .rect_filled(rect, 6., color.unwrap_or(chrome::MINT));
+                            if color.is_none() {
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    6,
+                                    egui::Stroke::new(1., Color32::GRAY),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            r
+                        };
+                        let selected = current == rgb.map(|c| c & 0xFFFFFF);
+                        let r = swatch(ui).on_hover_text(name);
+                        if r.clicked() {
+                            self.tab().color = rgb;
+                        }
+                        if selected {
+                            ui.painter().rect_stroke(
+                                r.rect,
+                                6,
+                                egui::Stroke::new(2., Color32::WHITE),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                    }
+                });
             }
             Scheme => {
                 for scheme in [

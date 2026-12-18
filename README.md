@@ -5,7 +5,7 @@ PTY daemon owns shells, background tasks, schedules and SSH tunnels so they
 keep running after the graphical window closes. The client is built with
 `eframe`/`egui`; terminal emulation uses `alacritty_terminal`.
 
-**v1.0.6 — Critical Windows Startup Hotfix** fixes the v1.0.1 Windows startup
+**v1.0.7 — Complete Administration Workspace & Performance Update** fixes the v1.0.1 Windows startup
 failure while preserving the v1.0.1 Windows performance work, security controls,
 Linux compatibility and existing user settings.
 
@@ -17,11 +17,11 @@ Linux compatibility and existing user settings.
 
 | File | Description |
 | --- | --- |
-| [`0xTerm-v1.0.6-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.6/0xTerm-v1.0.6-windows-x64-setup.exe) | Self-contained offline per-user installer (no admin required) |
-| [`0xTerm-v1.0.6-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.6/0xTerm-v1.0.6-windows-x64-portable.zip) | Portable folder; unpack and run `0xTerm.exe` (legacy `xterm.exe` also included) |
-| `SHA256SUMS.txt`, `0xTerm-v1.0.6-sbom.cdx.json`, `0xTerm-v1.0.6-benchmark-report.md` | Checksums, CycloneDX SBOM and benchmark report (attached to the release) |
+| [`0xTerm-v1.0.7-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.7/0xTerm-v1.0.7-windows-x64-setup.exe) | Self-contained offline per-user installer (no admin required; bundles OpenSSH client tools) |
+| [`0xTerm-v1.0.7-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.7/0xTerm-v1.0.7-windows-x64-portable.zip) | Portable folder; unpack and run `0xTerm.exe` (legacy `xterm.exe` also included) |
+| `SHA256SUMS.txt`, `0xTerm-v1.0.7-sbom.cdx.json`, `0xTerm-v1.0.7-benchmark-report.md` | Checksums, CycloneDX SBOM and benchmark report (attached to the release) |
 
-> **v1.0.6 is a downloadable pre-release pending physical Windows 11
+> **v1.0.7 is a downloadable pre-release pending physical Windows 11
 > validation by the user.** It is not marked stable/Latest until that check
 > is confirmed. Automated Windows packaging/import/dependency inspection,
 > installer/portable/daemon smoke tests, security tests and a real GUI startup
@@ -71,7 +71,7 @@ uninstall, checksums and troubleshooting.
 - **Background tasks and scheduler** with output capture, run history, pause/
   resume, desktop notifications (Linux and macOS), and `--list` reporting.
   Windows task processes are managed with Job Objects.
-- **SSH profiles and tunnels** using the system OpenSSH client.
+- **SSH profiles and tunnels**; on Windows the package bundles pinned Win32-OpenSSH client tools (self-contained, no manual installation); SFTP is fully native (russh).
 - **Profiles** for Bash, Zsh, Fish, PowerShell 7, Windows PowerShell, CMD,
   `sh`, SSH and container sessions (Podman/Docker with a local Linux image).
 - Windows native shell integration: DWM dark chrome, Windows 11 rounded
@@ -154,10 +154,12 @@ directory. Configuration writes are atomic temp-file replacements.
 ## Measured performance (Linux only in this cycle)
 
 The benchmark report in [docs/performance.md](docs/performance.md) contains
-v1.0.0 baseline and v1.0.6 medians on an Intel Core i7-3630QM Linux host:
-steady cached 120×40 frame construction+tessellation for empty / 33-char /
-108-char rows improved from 55.4 / 125.7 / 266.9 µs to **12.2 / 53.0 /
-110.9 µs**; forced rebuild (streaming path) measured 61.7 / 131.7 / 252.4 µs.
+v1.0.0 baseline, v1.0.6 medians and the v1.0.7 wakeup-coalescing measurements
+on an Intel Core i7-3630QM Linux host: steady cached 120×40 frame
+construction+tessellation for empty / 33-char / 108-char rows improved from
+55.4 / 125.7 / 266.9 µs to **12.2 / 53.0 / 110.9 µs** in v1.0.6 and further to
+**9.7 / 47.1 / 108.3 µs** in v1.0.7; the forced rebuild (streaming) path
+improved to 47.3 / 122.0 / 248.3 µs (empty grid −23.6% time vs v1.0.6).
 Backing buffers are reused and static frames replay cached shapes. No Windows
 performance numbers are claimed until measured on Windows 11.
 
@@ -178,7 +180,7 @@ cargo fmt --all -- --check
 Windows packaging (on Windows):
 
 ```powershell
-pwsh scripts/package-windows.ps1 -Version 1.0.6 -Arch x86_64 -BinDir target\release -OutDir dist
+pwsh scripts/package-windows.ps1 -Version 1.0.7 -Arch x86_64 -BinDir target\release -OutDir dist -OpenSSHBundle target\openssh-bundle
 ```
 
 See [docs/building.md](docs/building.md) for full details, static CRT
@@ -191,7 +193,7 @@ Do not commit generated binaries to the repository.
   install, silent modes, upgrade/uninstall, config paths, troubleshooting.
 - [docs/compatibility.md](docs/compatibility.md) — supported OS versions,
   shells, runtime requirements and limitations.
-- [docs/performance.md](docs/performance.md) — v1.0.6 benchmark report,
+- [docs/performance.md](docs/performance.md) — v1.0.7 benchmark report,
   baseline comparison and hardware.
 - [docs/building.md](docs/building.md) — developer build and packaging.
 - [docs/release.md](docs/release.md) — versioning, CI/release gates.

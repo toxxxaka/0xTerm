@@ -1,8 +1,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod backup;
 mod blocks;
 mod colors;
+mod containers;
+mod exec;
 mod input;
 mod ipc;
 mod keyboard;
@@ -17,6 +20,7 @@ mod prompt;
 mod render;
 mod search;
 mod session;
+mod sftpnet;
 mod shells;
 mod shortcuts;
 mod snippets;
@@ -24,6 +28,7 @@ mod ssh;
 mod sshkeys;
 mod terminal;
 mod tunnels;
+mod updates;
 mod vault;
 #[cfg(target_os = "windows")]
 mod windows;

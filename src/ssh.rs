@@ -427,7 +427,8 @@ impl Connection {
         } else {
             format!("[{}]:{}", self.host, self.port)
         };
-        let out = std::process::Command::new("ssh-keygen")
+        let keygen = crate::exec::cached("ssh-keygen").ok()?;
+        let out = std::process::Command::new(&keygen)
             .args(["-F", &key, "-l"])
             .output()
             .ok()?;
@@ -503,15 +504,16 @@ fn apply_askpass_std(cmd: &mut std::process::Command, c: &Connection) {
     }
 }
 pub fn run_ssh_command(c: &Connection, extra_after_host: Option<&str>) -> Result<String> {
-    let mut args = c.arguments(Mode::Shell)?;
-    if args.len() > 1 {
-        args.remove(0);
-    }
+    let args = c.arguments(Mode::Shell)?;
+    // arguments() начинается с литерала "ssh"; выкидываем его.
+    let mut owned: Vec<OsString> = args.into_iter().skip(1).collect();
     if let Some(extra) = extra_after_host {
-        args.push(extra.into());
+        owned.push(extra.into());
     }
-    let mut cmd = std::process::Command::new("ssh");
-    cmd.args(args);
+    let ssh = crate::exec::cached("ssh")
+        .map_err(|e| anyhow::anyhow!("{e:#}. Установите OpenSSH-клиент для этой операции"))?;
+    let mut cmd = std::process::Command::new(&ssh);
+    cmd.args(&owned);
     apply_askpass_std(&mut cmd, c);
     let out = cmd.output().context("launch ssh")?;
     let text = format!(

@@ -35,6 +35,17 @@ pub enum Action {
     Keys,
     Tunnels,
     Logs,
+    Containers,
+    Duplicate,
+    PinTab,
+    TabColor,
+    CloseOthers,
+    CloseLeft,
+    CloseRight,
+    Reopen,
+    Backup,
+    Update,
+    Sftp,
 }
 use Action::*;
 pub const COMMANDS: &[(Action, &str, &str, Key)] = &[
@@ -87,6 +98,32 @@ pub const COMMANDS: &[(Action, &str, &str, Key)] = &[
         Key::F6,
     ),
     (Logs, "Журналы и диагностика", "Ctrl+Shift+F7", Key::F7),
+    (Containers, "Контейнеры", "Ctrl+Shift+F9", Key::F9),
+    (Duplicate, "Дублировать вкладку", "Ctrl+Shift+G", Key::G),
+    (PinTab, "Закрепить вкладку", "Ctrl+Shift+X", Key::X),
+    (TabColor, "Цвет вкладки", "Ctrl+Alt+O", Key::O),
+    (
+        CloseOthers,
+        "Закрыть другие вкладки",
+        "Ctrl+Shift+F10",
+        Key::F10,
+    ),
+    (CloseLeft, "Закрыть вкладки слева", "Ctrl+Shift+F1", Key::F1),
+    (
+        CloseRight,
+        "Закрыть вкладки справа",
+        "Ctrl+Shift+F11",
+        Key::F11,
+    ),
+    (Reopen, "Вернуть закрытую вкладку", "Ctrl+Shift+Z", Key::Z),
+    (
+        Backup,
+        "Резервные копии и восстановление",
+        "Ctrl+Alt+B",
+        Key::B,
+    ),
+    (Update, "Проверить обновления", "Ctrl+Alt+U", Key::U),
+    (Sftp, "SFTP · файлы по SSH", "Ctrl+Alt+S", Key::S),
 ];
 #[cfg(test)]
 use egui::Modifiers;

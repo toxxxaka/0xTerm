@@ -28,6 +28,14 @@ $portableDir = Join-Path $zipDir "0xTerm-v$Version-windows-x64-portable"
 foreach ($file in @("0xTerm.exe", "xterm.exe", "xtermd.exe", "LICENSE", "README.md")) {
   if (!(Test-Path (Join-Path $portableDir $file))) { throw "Portable ZIP missing $file" }
 }
+# Self-contained SSH: bundled OpenSSH client tools must be present and runnable.
+foreach ($file in @("OpenSSH\ssh.exe", "OpenSSH\ssh-keygen.exe", "OpenSSH\libcrypto.dll", "OpenSSH\LICENSE.txt")) {
+  if (!(Test-Path (Join-Path $portableDir $file))) { throw "Portable ZIP missing bundled OpenSSH tool: $file" }
+}
+$bundledSsh = Join-Path $portableDir "OpenSSH\ssh.exe"
+$bundledVersion = & $bundledSsh "-V" 2>&1
+Write-Host "Bundled OpenSSH version: $bundledVersion"
+if ("$bundledVersion" -notmatch "OpenSSH") { throw "Bundled ssh.exe did not report an OpenSSH version: $bundledVersion" }
 $portableVersion = Invoke-XtermCli (Join-Path $portableDir "0xTerm.exe") @("--version")
 if ($portableVersion -notmatch "0xTerm $([regex]::Escape($Version))") {
   throw "Portable 0xTerm.exe --version failed: $portableVersion"
@@ -48,6 +56,9 @@ $xterm = Join-Path $app "0xTerm.exe"
 $legacy = Join-Path $app "xterm.exe"
 if (!(Test-Path $xterm)) { throw "Installed 0xTerm.exe not found at $app" }
 if (!(Test-Path $legacy)) { throw "Installed legacy xterm.exe not found at $app" }
+# Bundled OpenSSH must be installed alongside the application.
+if (!(Test-Path (Join-Path $app "OpenSSH\ssh.exe"))) { throw "Installed bundled OpenSSH ssh.exe not found at $app" }
+if (!(Test-Path (Join-Path $app "OpenSSH\ssh-keygen.exe"))) { throw "Installed bundled OpenSSH ssh-keygen.exe not found at $app" }
 $versionOut = Invoke-XtermCli $xterm @("--version")
 if ($versionOut -notmatch "0xTerm $([regex]::Escape($Version))") {
   throw "Installed 0xTerm.exe --version failed: $versionOut"

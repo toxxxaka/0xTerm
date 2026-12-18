@@ -18,6 +18,42 @@ pub struct Preferences {
     pub theme: crate::colors::Scheme,
     pub commands: Vec<(String, String)>,
     pub activity: ActivitySettings,
+    pub backup: BackupSettings,
+    pub updates: UpdateSettings,
+}
+/// Проверка обновлений: только уведомление, без загрузки и установки.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct UpdateSettings {
+    pub auto: bool,
+    pub every_hours: u32,
+    pub channel: crate::updates::Channel,
+}
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            auto: true,
+            every_hours: 24,
+            channel: crate::updates::Channel::Stable,
+        }
+    }
+}
+/// Автоматические локальные копии конфигурации.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct BackupSettings {
+    pub auto: bool,
+    pub every_days: u32,
+    pub keep: u32,
+}
+impl Default for BackupSettings {
+    fn default() -> Self {
+        Self {
+            auto: false,
+            every_days: 7,
+            keep: 5,
+        }
+    }
 }
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
@@ -105,6 +141,9 @@ pub struct Appearance {
     pub density: Density,
     pub performance: PerformanceMode,
     pub snippet_confirm: bool,
+    /// Battery Saver: ограничивать историю НОВЫХ панелей (по умолчанию
+    /// выключено — существующая история никогда не усекается молча).
+    pub battery_saver_scrollback: bool,
 }
 impl Default for Appearance {
     fn default() -> Self {
@@ -119,6 +158,7 @@ impl Default for Appearance {
             density: Density::Comfortable,
             performance: PerformanceMode::Automatic,
             snippet_confirm: true,
+            battery_saver_scrollback: false,
         }
     }
 }
@@ -142,6 +182,11 @@ pub struct SavedTab {
     pub active: usize,
     pub tree: Tree,
     pub panes: Vec<SavedPane>,
+    #[serde(default)]
+    pub pinned: bool,
+    /// Цвет вкладки как 0x00RRGGBB; None — стандартный цвет.
+    #[serde(default)]
+    pub color: Option<u32>,
 }
 #[derive(Serialize, Deserialize)]
 pub struct SavedPane {

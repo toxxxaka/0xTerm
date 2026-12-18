@@ -163,6 +163,10 @@ impl TerminalApp {
                 active: 0,
                 tree,
                 panes: vec![],
+                pinned: false,
+                color: None,
+                activity: false,
+                last_rev: Default::default(),
             });
             for (id, name, profile, path) in list {
                 let result = Pane::project(ctx, id, profile, path, &self.prompt, &p.env);

@@ -3,6 +3,43 @@
 All notable changes to 0xTerm are documented here. Versions follow
 `major.minor.patch` and release tags use `v<version>`.
 
+## [1.0.7] - 2026-12-18 (pre-release — physical Windows 11 validation pending)
+
+Complete administration workspace update: native SFTP, container manager, backup/restore, update checker, advanced tabs, global palette and self-contained Windows SSH.
+
+### Added
+
+- **Native SFTP file manager** (`src/sftpnet.rs`, `src/app/sftp.rs`): integrated two-pane local/remote browser on russh + russh-sftp (no external OpenSSH binaries). Password/key/agent authentication, encrypted private keys, TOFU host-fingerprint store with changed-key rejection, recursive uploads/downloads with progress/speed/ETA, transfer queue with configurable parallelism (1–4), cancellation, retry, conflict resolution, drag-and-drop uploads, hidden files, filtering, Unix permissions, properties, remote path copy, "open terminal here", public-key deployment to `authorized_keys`.
+- **Container manager** (`src/containers.rs`, `src/app/containers_ui.rs`): Docker and Podman discovery with daemon/socket status, container/image listing, start/stop/restart/remove, logs, inspect with resource statistics, one-shot exec, image pull, full create form (ports, volumes, env, network) and the previous hardened quick-create isolation profile. All engine operations run on background threads — the UI never blocks.
+- **Configuration backup and restore** (`src/backup.rs`, `src/app/backup_ui.rs`): versioned JSON archive with SHA-256 integrity, optional password encryption (ChaCha20-Poly1305 + PBKDF2-HMAC-SHA256, 200 000 iterations); secrets are only stored inside encrypted archives; selective restore with preview; scheduled local backups with retention.
+- **Update availability checker** (`src/updates.rs`, `src/app/updates_ui.rs`): official GitHub releases API, stable/pre-release channels, release notes and download links, manual check, optional automatic checks with configurable frequency, offline/rate-limit/timeout handling, never blocks startup.
+- **Advanced tab management**: drag-and-drop reordering, pinned tabs (protected from mass close), tab colors, duplication, recently-closed history with reopen, close other/left/right, background activity indicator, pin/color persisted in sessions.
+- **Global command palette** (`src/app/palette.rs`): fuzzy search across actions, open tabs (direct switching), SSH hosts (quick connect), snippets (insertion), workspaces, shell profiles; recent items and keyboard navigation.
+- **Centralized executable discovery** (`src/exec.rs`): bundled-tools-first resolution (installer `OpenSSH\` directory), then PATH, then platform system directories; categorized, actionable launch-failure diagnostics. Container engines, `ssh` and `ssh-keygen` all resolve through it, and the daemon receives absolute paths.
+- **Self-contained Windows SSH**: the Windows package now bundles pinned Win32-OpenSSH client tools (`ssh.exe`, `ssh-keygen.exe`, `ssh-add.exe`, `ssh-agent.exe`, BSD license included) under `OpenSSH\` — no manual OpenSSH installation required for interactive SSH, keys, tunnels and ProxyJump; SFTP is fully native.
+- **Daemon stale-lock recovery** (`src/ipc.rs`): a daemon lock orphaned by a crashed session no longer permanently blocks startup; recovery only fires when the IPC socket does not answer after retries.
+
+### Fixed
+
+- **Docker "No such file or directory (os error 2)"**: the container dialog resolved `docker` only against the GUI process PATH, which desktop launchers strip. All executable resolution now goes through the centralized discovery with explicit error categories (not found / permission denied / invalid path / socket unavailable).
+- **Stale daemon lock** could permanently block startup after a crashed session.
+
+### Performance
+
+- Output wakeup coalescing in terminal reader threads (repaint requests faster than 4 ms are merged with a trailing repaint); minimized windows limit themselves to ~4 wakeups/s while sessions keep running.
+- Measured on the reference Linux host: empty-grid rebuild frame 61.9 µs → 47.3 µs (−23.6% time); no regressions in echo latency, flood throughput or memory. Full data in `docs/performance.md`.
+- Battery Saver history limit for new panes is now an explicit opt-in setting; existing scrollback is never truncated silently.
+
+### Security
+
+- Backup secrets exist only inside password-encrypted archives; SSH host fingerprints are verified TOFU with hard failure on mismatch; container image/port/volume/name inputs are validated and never passed through a shell; configuration writes remain 0600 atomic.
+
+### Known limitations
+
+- Published as a downloadable pre-release pending physical Windows 11 desktop acceptance.
+- macOS build is opt-in (repository variable) and is not part of this release's validation claims.
+- Docker/Podman functionality was not exercised against a live engine in the development sandbox; verification on the owner's Kali installation is required.
+
 ## [1.0.6] - 2026-12-17 (pre-release — physical Windows 11 validation pending)
 
 Stability & usability update: Snippets interface redesign + v1.0.4/v1.0.5 keyboard/scroll fixes.

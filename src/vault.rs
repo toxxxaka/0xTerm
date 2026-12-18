@@ -181,6 +181,31 @@ pub fn delete_secret(key: &str) -> Result<()> {
     map.remove(key);
     store_all(&map)
 }
+
+/// Все секреты в открытом виде — только для зашифрованной резервной копии.
+pub fn export_all() -> Result<BTreeMap<String, String>> {
+    let map = load_all()?;
+    let mut out = BTreeMap::new();
+    for (key, _) in map {
+        if let Some(plain) = get_secret(&key) {
+            out.insert(key, plain);
+        }
+    }
+    Ok(out)
+}
+
+/// Импорт секретов из резервной копии: значения защищаются хранилищем
+/// текущей платформы.
+pub fn import_all(map: &BTreeMap<String, String>) -> Result<()> {
+    for (key, value) in map {
+        if value.is_empty() {
+            delete_secret(key)?;
+        } else {
+            set_secret(key, value)?;
+        }
+    }
+    Ok(())
+}
 pub fn vault_kind() -> &'static str {
     if cfg!(windows) {
         "Windows DPAPI (per-user)"

@@ -22,7 +22,7 @@ pub fn save(text: &str) -> Result<()> {
     validate(text)?;
     crate::session::atomic(&path()?, text.as_bytes())
 }
-fn validate(text: &str) -> Result<()> {
+pub(crate) fn validate(text: &str) -> Result<()> {
     ensure!(
         text.chars().count() <= 100 && !text.chars().any(|c| c.is_control() || matches!(c, '$' | '\\' | '\u{200b}' | '\u{60}' | '!' | '%')),
         "До 100 символов, без управляющих символов, $, обратных кавычек, обратной косой черты, ! и %"

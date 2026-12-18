@@ -1,9 +1,8 @@
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
-    process::Command,
 };
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -19,10 +18,9 @@ impl Engine {
         }
     }
     fn run(self, args: &[&str]) -> Result<String> {
-        let out = Command::new(self.bin())
-            .args(args)
-            .output()
-            .with_context(|| format!("Не удалось запустить {}", self.bin()))?;
+        let program = crate::exec::cached(self.bin())?;
+        let owned: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        let out = crate::exec::run(&program, &owned)?;
         ensure!(
             out.status.success(),
             "{}: {}",
@@ -204,9 +202,12 @@ impl Profile {
                 if state == "1 false" {
                     engine.run(&["start", id])?;
                 }
+                // Передаём демону абсолютный путь: PATH демона не обязан
+                // совпадать с PATH GUI-процесса.
+                let program = crate::exec::cached(engine.bin())?;
                 return Ok((
                     vec![
-                        engine.bin().into(),
+                        program.into_os_string(),
                         "exec".into(),
                         "-it".into(),
                         "-w".into(),

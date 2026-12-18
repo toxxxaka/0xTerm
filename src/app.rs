@@ -1,11 +1,16 @@
+mod backup_ui;
 mod chrome;
 mod connections;
+mod containers_ui;
 mod management;
 mod ops;
+mod palette;
 mod projects;
+mod sftp;
 mod spaces;
 mod storage;
 mod tools;
+mod updates_ui;
 use crate::workspace::{self, Action, Tree, COMMANDS};
 use crate::{colors, pane::Pane};
 use crate::{
@@ -68,6 +73,13 @@ struct Tab {
     panes: Vec<Pane>,
     active: usize,
     tree: Tree,
+    /// Закреплённая вкладка: защищена от массового закрытия.
+    pinned: bool,
+    /// Пользовательский цвет (0x00RRGGBB); None — стандартный.
+    color: Option<u32>,
+    /// Фоновая активность (появился вывод в неактивной вкладке).
+    activity: bool,
+    last_rev: std::collections::BTreeMap<usize, u64>,
 }
 impl Tab {
     fn new(p: Pane) -> Self {
@@ -76,6 +88,29 @@ impl Tab {
             tree: Tree::Leaf(p.id),
             panes: vec![p],
             active: 0,
+            pinned: false,
+            color: None,
+            activity: false,
+            last_rev: Default::default(),
+        }
+    }
+    fn rebuild(
+        name: String,
+        active: usize,
+        tree: Tree,
+        panes: Vec<Pane>,
+        pinned: bool,
+        color: Option<u32>,
+    ) -> Self {
+        Self {
+            name,
+            panes,
+            active,
+            tree,
+            pinned,
+            color,
+            activity: false,
+            last_rev: Default::default(),
         }
     }
     fn pane(&mut self) -> &mut Pane {
@@ -187,6 +222,20 @@ impl Tab {
     }
 }
 
+/// Снимок закрытой вкладки для повторного открытия.
+/// Сеансы панелей завершены при закрытии: reopen запускает замену
+/// (replacement shell), а не подключение к живому демону.
+struct ClosedPane {
+    profile: Profile,
+    cwd: std::path::PathBuf,
+}
+struct ClosedTab {
+    name: String,
+    pinned: bool,
+    color: Option<u32>,
+    panes: Vec<ClosedPane>,
+}
+
 #[derive(Default)]
 struct Extras {
     projects: projects::ProjectsUi,
@@ -198,6 +247,12 @@ struct Extras {
     draft: Preferences,
     spaces: spaces::Collection,
     manager: management::Manager,
+    containers: containers_ui::Manager,
+    backup: backup_ui::Manager,
+    updates: updates_ui::Manager,
+    sftp_manager: sftp::Manager,
+    /// Уведомления автопроверки обновлений.
+    update_notices: Option<std::sync::mpsc::Receiver<String>>,
     prefs: Preferences,
     notice: String,
     live: bool,
@@ -210,6 +265,10 @@ struct Extras {
     logs: ops::LogsUi,
     keyboard: crate::keyboard::KeyboardState,
     layout: Option<Box<storage::LiveLayout>>,
+    /// История закрытых вкладок (последние 10).
+    closed: Vec<ClosedTab>,
+    /// Недавние выборы в палитре (глобальный поиск).
+    palette_recent: Vec<String>,
 }
 struct Dialog {
     #[allow(dead_code)]
@@ -221,6 +280,8 @@ struct Dialog {
     index: usize,
     first: bool,
     error: String,
+    /// Выбранное действие палитры (глобальный поиск).
+    palette_selected: Option<Action>,
 }
 pub struct TerminalApp {
     extras: Extras,
@@ -368,6 +429,26 @@ impl TerminalApp {
             app.execute(Tasks, ctx)?;
         }
         app.extras.alerts = Some(management::alerts(ctx.clone()));
+        // Автопроверка обновлений — асинхронно, уведомления в UI.
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            app.extras.update_notices = Some(rx);
+            updates_ui::schedule_auto_check(tx, app.extras.prefs.updates);
+        }
+        // Автоматическая резервная копия — в фоне, ошибки только в логе.
+        let auto_backup = app.extras.prefs.backup.clone();
+        if auto_backup.auto {
+            std::thread::Builder::new()
+                .name("xterm-autobackup".into())
+                .spawn(move || {
+                    if let Err(e) =
+                        crate::backup::auto_backup(auto_backup.every_days, auto_backup.keep)
+                    {
+                        crate::logging::system("WARN", "backup", "auto.failed", &format!("{e:#}"));
+                    }
+                })
+                .ok();
+        }
         if let Err(error) = app.publish() {
             let message = xterm_core::platform::format_error(&error);
             xterm_core::platform::log_diagnostic("layout.publish", &message);
@@ -384,6 +465,119 @@ impl TerminalApp {
     }
     fn tab(&mut self) -> &mut Tab {
         &mut self.tabs[self.current]
+    }
+    /// Снимок вкладки для истории закрытых и дублирования.
+    fn snapshot_tab(&self, index: usize) -> ClosedTab {
+        let t = &self.tabs[index];
+        ClosedTab {
+            name: t.name.clone(),
+            pinned: t.pinned,
+            color: t.color,
+            panes: t
+                .panes
+                .iter()
+                .map(|p| ClosedPane {
+                    profile: p.profile.clone(),
+                    cwd: p.cwd().unwrap_or_else(|_| p.origin.clone()),
+                })
+                .collect(),
+        }
+    }
+    /// Открыть вкладку из снимка, запуская новые процессы-замены.
+    fn reopen(
+        &mut self,
+        ctx: &egui::Context,
+        snapshot: ClosedTab,
+        replacement: bool,
+    ) -> Result<()> {
+        if snapshot.panes.is_empty() {
+            return Ok(());
+        }
+        let mut panes = Vec::new();
+        let mut ids = Vec::new();
+        let mut tree = Tree::Leaf(0);
+        for (i, p) in snapshot.panes.iter().enumerate() {
+            self.serial += 1;
+            let cwd = if p.cwd.is_dir() {
+                p.cwd.clone()
+            } else {
+                std::env::current_dir()?
+            };
+            let pane = match Pane::launch(
+                ctx,
+                self.serial,
+                p.profile.clone(),
+                cwd.clone(),
+                &self.prompt,
+                false,
+            ) {
+                Ok(pane) => pane,
+                Err(error) => {
+                    let message = xterm_core::platform::format_error(&error);
+                    Pane::offline(ctx, self.serial, p.profile.clone(), cwd, message)
+                }
+            };
+            ids.push(self.serial);
+            if i == 0 {
+                tree = Tree::Leaf(self.serial);
+            } else {
+                tree.split(ids[i - 1], self.serial, true);
+            }
+            panes.push(pane);
+        }
+        self.current = self.tabs.len();
+        self.tabs.push(Tab::rebuild(
+            snapshot.name,
+            0,
+            tree,
+            panes,
+            snapshot.pinned,
+            snapshot.color,
+        ));
+        self.reveal = true;
+        if replacement {
+            self.extras.notice =
+                "Открыта замена закрытой вкладки: прежний сеанс был завершён".into();
+        }
+        Ok(())
+    }
+    /// Закрыть диапазон вкладок (0 — другие, 1 — слева, 2 — справа).
+    /// Закреплённые вкладки не закрываются.
+    fn close_range(&mut self, mode: u8, ctx: &egui::Context) {
+        self.stop_live();
+        let cur = self.current;
+        let to_close: Vec<usize> = (0..self.tabs.len())
+            .filter(|&i| {
+                i != cur
+                    && !self.tabs[i].pinned
+                    && match mode {
+                        1 => i < cur,
+                        2 => i > cur,
+                        _ => true,
+                    }
+            })
+            .collect();
+        if to_close.is_empty() {
+            return;
+        }
+        for &i in &to_close {
+            let snapshot = self.snapshot_tab(i);
+            self.extras.closed.push(snapshot);
+            for pane in &mut self.tabs[i].panes {
+                if let Err(e) = pane.backend.terminate() {
+                    self.extras.notice = e.to_string();
+                    return;
+                }
+            }
+        }
+        for &i in to_close.iter().rev() {
+            self.tabs.remove(i);
+        }
+        let before = to_close.iter().filter(|&&i| i < cur).count();
+        self.current = (cur - before).min(self.tabs.len() - 1);
+        self.extras.closed.truncate(10);
+        self.reveal = true;
+        let _ = ctx;
     }
     fn execute(&mut self, a: Action, ctx: &egui::Context) -> Result<()> {
         match a {
@@ -410,6 +604,7 @@ impl TerminalApp {
                     index: 0,
                     first: true,
                     error: String::new(),
+                    palette_selected: None,
                 });
             }
             Save => {
@@ -483,6 +678,49 @@ impl TerminalApp {
                 let tab = self.tab();
                 tab.active = (tab.active + 1) % tab.panes.len();
             }
+            Duplicate => {
+                let snapshot = self.snapshot_tab(self.current);
+                self.reopen(ctx, snapshot, false)?;
+            }
+            PinTab => {
+                let pinned;
+                {
+                    let tab = self.tab();
+                    tab.pinned ^= true;
+                    pinned = tab.pinned;
+                }
+                crate::logging::activity(
+                    &self.extras.prefs.activity,
+                    "navigation",
+                    "tab.pin",
+                    &format!("tab={} pinned={pinned}", self.current),
+                );
+            }
+            Reopen => match self.extras.closed.pop() {
+                Some(snapshot) => self.reopen(ctx, snapshot, true)?,
+                None => self.extras.notice = "Нет закрытых вкладок".into(),
+            },
+            CloseOthers | CloseLeft | CloseRight => {
+                let mode = match a {
+                    CloseLeft => 1,
+                    CloseRight => 2,
+                    _ => 0,
+                };
+                self.close_range(mode, ctx);
+            }
+            TabColor => {
+                self.dialog = Some(Dialog {
+                    kind: a,
+                    extra: String::new(),
+                    text: String::new(),
+                    targets: vec![],
+                    windows: false,
+                    index: 0,
+                    first: true,
+                    error: String::new(),
+                    palette_selected: None,
+                });
+            }
             Copy => {
                 if let Some(text) = self
                     .tab()
@@ -508,6 +746,10 @@ impl TerminalApp {
                             .or_else(|_| std::env::current_dir())?
                     };
                     self.extras.manager.open(dir);
+                }
+                if a == Containers {
+                    // Обновляем статусы движков при каждом открытии.
+                    self.extras.containers = containers_ui::Manager::default();
                 }
                 if a == Projects {
                     let p = self.tab().pane();
@@ -539,6 +781,7 @@ impl TerminalApp {
                     index: 0,
                     first: true,
                     error: String::new(),
+                    palette_selected: None,
                 });
             }
         }
@@ -564,6 +807,9 @@ impl TerminalApp {
             tab.tree.remove(pane.id);
             tab.active = tab.active.min(tab.panes.len() - 1);
         } else if self.tabs.len() > 1 {
+            let snapshot = self.snapshot_tab(self.current);
+            self.extras.closed.push(snapshot);
+            self.extras.closed.truncate(10);
             self.tabs.remove(self.current);
             self.current = self.current.min(self.tabs.len() - 1);
         } else if !self.extras.spaces.others.is_empty() {
@@ -582,25 +828,54 @@ impl TerminalApp {
                 }
                 ui.separator();
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let compact = self.extras.prefs.appearance.density == session::Density::Compact;
                     egui::ScrollArea::horizontal().show(ui, |ui| {
+                        let mut drag_source: Option<usize> = None;
+                        let mut rects = Vec::new();
                         for (i, t) in self.tabs.iter().enumerate() {
                             let active = i == self.current;
-                            let label = if t.panes.len() > 1 {
-                                format!("{}   ·   {}", t.name, t.panes.len())
-                            } else {
-                                t.name.clone()
-                            };
+                            let mut label = String::new();
+                            if t.activity && !active {
+                                label.push('•');
+                            }
+                            if t.pinned {
+                                label.push('\u{1F4CC}');
+                            }
+                            if t.panes
+                                .iter()
+                                .any(|p| matches!(p.profile, Profile::Ssh { .. }))
+                            {
+                                label.push_str("⇄ ");
+                            }
+                            label.push_str(&t.name);
+                            if t.panes.len() > 1 {
+                                label = format!("{label} · {}", t.panes.len());
+                            }
                             let r = ui
                                 .add(
                                     egui::Button::new(RichText::new(label).size(14.))
                                         .selected(active)
                                         .frame(active)
-                                        .min_size(egui::vec2(102., 30.)),
+                                        .min_size(egui::vec2(
+                                            if compact { 80. } else { 102. },
+                                            30.,
+                                        )),
                                 )
                                 .on_hover_text(format!(
-                                    "{}    ·    Двойной щелчок для переименования",
-                                    t.name
+                                    "{}    ·    Двойной щелчок для переименования{}",
+                                    t.name,
+                                    if t.pinned {
+                                        "    ·    закреплена"
+                                    } else {
+                                        ""
+                                    }
                                 ));
+                            let accent = t
+                                .color
+                                .map(|c| {
+                                    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+                                })
+                                .unwrap_or(chrome::MINT);
                             if active {
                                 let bottom = r.rect.left_bottom();
                                 ui.painter().line_segment(
@@ -608,10 +883,19 @@ impl TerminalApp {
                                         bottom + egui::vec2(6., 0.),
                                         r.rect.right_bottom() - egui::vec2(6., 0.),
                                     ],
-                                    egui::Stroke::new(2., chrome::MINT),
+                                    egui::Stroke::new(2., accent),
+                                );
+                            } else if t.color.is_some() {
+                                let bottom = r.rect.left_bottom();
+                                ui.painter().line_segment(
+                                    [
+                                        bottom + egui::vec2(6., 0.),
+                                        r.rect.right_bottom() - egui::vec2(6., 0.),
+                                    ],
+                                    egui::Stroke::new(2., accent.gamma_multiply(0.4)),
                                 );
                             }
-                            if self.reveal && i == self.current {
+                            if self.reveal && active {
                                 r.scroll_to_me(None);
                             }
                             if r.clicked() || r.secondary_clicked() || r.middle_clicked() {
@@ -623,11 +907,97 @@ impl TerminalApp {
                             if r.middle_clicked() {
                                 *action = Some(CloseTab);
                             }
-                            r.context_menu(|ui| workspace::menu(ui, true, action));
+                            if r.dragged() {
+                                drag_source = Some(i);
+                            }
+                            rects.push(r.rect);
+                            r.context_menu(|ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::new("Дублировать")
+                                            .shortcut_text(crate::shortcuts::hint(ui, Duplicate)),
+                                    )
+                                    .clicked()
+                                {
+                                    *action = Some(Duplicate);
+                                    ui.close();
+                                }
+                                if ui
+                                    .button(if t.pinned {
+                                        "Открепить"
+                                    } else {
+                                        "Закрепить"
+                                    })
+                                    .clicked()
+                                {
+                                    *action = Some(PinTab);
+                                    ui.close();
+                                }
+                                if ui.button("Цвет…").clicked() {
+                                    *action = Some(TabColor);
+                                    ui.close();
+                                }
+                                ui.separator();
+                                if ui
+                                    .add(
+                                        egui::Button::new("Закрыть другие")
+                                            .shortcut_text(crate::shortcuts::hint(ui, CloseOthers)),
+                                    )
+                                    .clicked()
+                                {
+                                    *action = Some(CloseOthers);
+                                    ui.close();
+                                }
+                                if ui.button("Закрыть слева").clicked() {
+                                    *action = Some(CloseLeft);
+                                    ui.close();
+                                }
+                                if ui.button("Закрыть справа").clicked() {
+                                    *action = Some(CloseRight);
+                                    ui.close();
+                                }
+                                ui.separator();
+                                if ui
+                                    .add(
+                                        egui::Button::new("Вернуть закрытую")
+                                            .shortcut_text(crate::shortcuts::hint(ui, Reopen)),
+                                    )
+                                    .clicked()
+                                {
+                                    *action = Some(Reopen);
+                                    ui.close();
+                                }
+                                ui.separator();
+                                workspace::menu(ui, true, action);
+                            });
+                        }
+                        // Drag-and-drop переупорядочивание вкладок.
+                        if let Some(src) = drag_source {
+                            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                                for (j, rect) in rects.iter().enumerate() {
+                                    if j != src && rect.contains(pos) {
+                                        let tab = self.tabs.remove(src);
+                                        self.tabs.insert(j, tab);
+                                        if src == self.current {
+                                            self.current = j;
+                                        } else if src < self.current && j >= self.current {
+                                            self.current -= 1;
+                                        } else if src > self.current && j <= self.current {
+                                            self.current += 1;
+                                        }
+                                        ui.ctx().request_repaint();
+                                        break;
+                                    }
+                                }
+                            }
                         }
                     });
                 });
             });
+            // Сброс индикатора активности активной вкладки.
+            if let Some(t) = self.tabs.get_mut(self.current) {
+                t.activity = false;
+            }
             self.reveal = false;
         });
     }
@@ -649,11 +1019,16 @@ impl TerminalApp {
                 | Custom
                 | Forget
                 | Ssh
+                | Containers
+                | Backup
+                | Update
+                | Sftp
+                | TabColor
         ) {
             self.tool_dialog(ctx, d);
             return None;
         }
-        let mut selected = None;
+        let selected = None;
         let mut apply = false;
         let modal = egui::Modal::new(egui::Id::unique(("commands", d.kind as u8)));
         let dialog = modal.show(ctx, |ui| {
@@ -693,36 +1068,9 @@ impl TerminalApp {
                     d.index = 0;
                 }
                 if d.kind == Palette {
-                    let q = d.text.trim().to_lowercase();
-                    let items: Vec<_> = COMMANDS
-                        .iter()
-                        .filter(|(a, title, _, _)| *a != Palette && format!("{title} {}",self.extras.prefs.bindings.label(*a)).to_lowercase().contains(&q))
-                        .collect();
-                    if items.is_empty() {
-                        ui.label("Нет совпадений");
-                        return;
-                    }
-                    let n = items.len();
-                    if ui.input(|i| i.key_pressed(Key::ArrowUp)) {
-                        d.index = (d.index + n - 1) % n;
-                    }
-                    if ui.input(|i| i.key_pressed(Key::ArrowDown)) {
-                        d.index = (d.index + 1) % n;
-                    }
-                    if ui.input(|i| i.key_pressed(Key::Enter)) {
-                        selected = Some(items[d.index].0);
-                    }
-                    egui::ScrollArea::vertical().max_height(330.).show(ui, |ui| {
-                        for (i, &&(a, title, _, _)) in items.iter().enumerate() {
-                            let r = ui.add_sized([ui.available_width(), 24.], egui::Button::new(title).shortcut_text(self.extras.prefs.bindings.label(a)).selected(i == d.index));
-                            if i == d.index && ui.input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp)) {
-                                r.scroll_to_me(None);
-                            }
-                            if r.clicked() {
-                                selected = Some(a);
-                            }
-                        }
-                    });
+                    // Глобальный поиск: действия, вкладки, SSH-хосты,
+                    // сниппеты, пространства, оболочки (fuzzy + недавние).
+                    palette::palette_ui(self, ui, &mut d);
                     return;
                 }
                 apply = ui.input(|i| i.key_pressed(Key::Enter));
@@ -738,6 +1086,9 @@ impl TerminalApp {
             });
         });
         d.first = false;
+        if let Some(action) = d.palette_selected.take() {
+            return Some(action);
+        }
         if dialog.should_close() {
             return None;
         }
@@ -779,13 +1130,7 @@ impl TerminalApp {
         if self.extras.manager.quitting {
             return;
         }
-        for t in self.tabs.iter_mut().chain(
-            self.extras
-                .spaces
-                .others
-                .iter_mut()
-                .flat_map(|s| &mut s.tabs),
-        ) {
+        for (ti, t) in self.tabs.iter_mut().enumerate() {
             for p in &mut t.panes {
                 let appearance = &self.extras.prefs.appearance;
                 let base = appearance.font.clamp(8, 32) as f32;
@@ -799,6 +1144,34 @@ impl TerminalApp {
                 if let Some(s) = p.backend.poll_child() {
                     p.process_status = Some(s);
                 }
+                // Фоновая активность: вывод в неактивной вкладке.
+                let rev = p
+                    .backend
+                    .revision
+                    .load(std::sync::atomic::Ordering::Acquire);
+                let changed = t.last_rev.get(&p.id).is_some_and(|&old| old != rev);
+                t.last_rev.insert(p.id, rev);
+                if changed && ti != self.current {
+                    t.activity = true;
+                }
+            }
+        }
+        for s in self.extras.spaces.others.iter_mut() {
+            for t in &mut s.tabs {
+                for p in &mut t.panes {
+                    let appearance = &self.extras.prefs.appearance;
+                    let base = appearance.font.clamp(8, 32) as f32;
+                    if p.base_font != base {
+                        p.font_size = base;
+                        p.base_font = base
+                    }
+                    p.confirm_all = appearance.confirm;
+                    p.scheme = self.extras.prefs.theme;
+                    p.handle_terminal_events();
+                    if let Some(st) = p.backend.poll_child() {
+                        p.process_status = Some(st);
+                    }
+                }
             }
         }
         if let Some(alerts) = &self.extras.alerts {
@@ -807,6 +1180,13 @@ impl TerminalApp {
                     self.extras.notice = msg
                 } else if self.extras.notice.len() < 2048 {
                     self.extras.notice.insert_str(0, &format!("{msg}   •   "));
+                }
+            }
+        }
+        if let Some(notices) = &self.extras.update_notices {
+            for msg in notices.try_iter() {
+                if self.extras.notice.is_empty() {
+                    self.extras.notice = msg;
                 }
             }
         }
@@ -1216,6 +1596,144 @@ mod tests {
         assert_eq!(app.current, 0);
     }
     #[test]
+    fn new_management_dialogs_open_and_close_cleanly() {
+        let ctx = egui::Context::default();
+        let pane = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
+        let mut app = TerminalApp {
+            extras: Default::default(),
+            tabs: vec![Tab::new(pane)],
+            current: 0,
+            serial: 1,
+            dialog: None,
+            prompt: String::new(),
+            reveal: false,
+            title: String::new(),
+        };
+        // Новые разделы открываются без ошибок и закрываются по Esc.
+        for action in [Containers, Backup, Update, Sftp] {
+            app.execute(action, &ctx).unwrap();
+            frame(&ctx, &mut app, vec![]);
+            let dialog = app.dialog.as_ref().unwrap_or_else(|| {
+                // SFTP — панель без диалога-модалки: диалог не обязателен.
+                panic!("{action:?}: dialog expected");
+            });
+            assert!(dialog.error.is_empty(), "{action:?}: {}", dialog.error);
+            frame(&ctx, &mut app, vec![key(Key::Escape)]);
+            assert!(app.dialog.is_none(), "{action:?} closed by Esc");
+        }
+    }
+    #[test]
+    fn palette_searches_and_switches_tabs() {
+        let ctx = egui::Context::default();
+        let pane = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
+        let mut app = TerminalApp {
+            extras: Default::default(),
+            tabs: vec![Tab::new(pane)],
+            current: 0,
+            serial: 1,
+            dialog: None,
+            prompt: String::new(),
+            reveal: false,
+            title: String::new(),
+        };
+        app.execute(New, &ctx).unwrap();
+        app.tabs[1].name = "Логи сборки".into();
+        app.current = 0;
+
+        // Открыть палитру и найти вкладку по подстроке.
+        app.execute(Palette, &ctx).unwrap();
+        frame(&ctx, &mut app, vec![]);
+        app.dialog.as_mut().unwrap().text = "логи".into();
+        frame(&ctx, &mut app, vec![]);
+        // Enter выполняет верхний результат — прямое переключение вкладки.
+        frame(
+            &ctx,
+            &mut app,
+            vec![Event::Key {
+                key: Key::Enter,
+                physical_key: Some(Key::Enter),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.dialog.is_none(), "палитра закрылась");
+        assert_eq!(app.current, 1, "палитра переключила вкладку");
+        assert!(
+            app.extras
+                .palette_recent
+                .iter()
+                .any(|id| id.starts_with("tab:")),
+            "недавние заполнены"
+        );
+    }
+    #[test]
+    fn tab_pin_color_reorder_close_ranges_and_reopen() {
+        let ctx = egui::Context::default();
+        let pane = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
+        let mut app = TerminalApp {
+            extras: Default::default(),
+            tabs: vec![Tab::new(pane)],
+            current: 0,
+            serial: 1,
+            dialog: None,
+            prompt: String::new(),
+            reveal: false,
+            title: String::new(),
+        };
+        for _ in 0..3 {
+            app.execute(New, &ctx).unwrap();
+        }
+        assert_eq!(app.tabs.len(), 4);
+        app.tabs[2].name = "middle".into();
+        app.tabs[2].color = Some(0x61FFB0);
+        app.tabs[2].pinned = true;
+
+        // Закрыть другие: закреплённая и текущая остаются.
+        app.execute(CloseOthers, &ctx).unwrap();
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.tabs[0].name, "middle");
+        assert!(app.extras.closed.len() == 2, "closed history");
+
+        // Вернуть закрытую — замена оболочки.
+        let before = app.tabs.len();
+        app.execute(Reopen, &ctx).unwrap();
+        assert_eq!(app.tabs.len(), before + 1);
+
+        // Закрыть справа от текущей (0): закрываются все непринятые справа,
+        // закреплённая (индекс 0) остаётся.
+        app.current = 0;
+        app.execute(CloseRight, &ctx).unwrap();
+        assert_eq!(app.tabs.len(), 1, "only pinned remains");
+        assert!(app.tabs[0].pinned);
+
+        // Закрыть слева от единственной — ничего не меняется.
+        app.execute(CloseLeft, &ctx).unwrap();
+        assert_eq!(app.tabs.len(), 1);
+
+        // Дублирование создаёт вкладку с тем же именем.
+        let name = app.tab().name.clone();
+        app.execute(Duplicate, &ctx).unwrap();
+        assert_eq!(app.tabs.len() - 1, app.current);
+        assert_eq!(app.tab().name, name);
+
+        // Сериализация pin/цвета в снимке сессии.
+        app.tabs[0].pinned = true;
+        app.tabs[0].color = Some(0xFFD861);
+        let snapshot = app.snapshot().unwrap();
+        assert!(snapshot.tabs[0].pinned);
+        assert_eq!(snapshot.tabs[0].color, Some(0xFFD861));
+        let json = serde_json::to_string(&snapshot).unwrap();
+        assert!(json.contains("\"pinned\""));
+        // Обратная совместимость: JSON без новых полей читается.
+        let bare: crate::session::SavedTab = serde_json::from_str(
+            r#"{"name":"x","active":0,"tree":{"Leaf":1},"panes":[{"id":1,"name":"p","cwd":"/","font":15.0,"profile":"Default"}]}"#,
+        )
+        .expect("legacy SavedTab");
+        assert!(!bare.pinned && bare.color.is_none());
+    }
+    #[test]
     fn snippets_panel_toggles_without_replacing_terminal() {
         let ctx = egui::Context::default();
         let p = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
@@ -1311,6 +1829,7 @@ mod tests {
             index: 0,
             first: true,
             error: String::new(),
+            palette_selected: None,
         });
         frame(&ctx, &mut app, vec![]);
         frame(&ctx, &mut app, vec![key(Key::Escape)]);

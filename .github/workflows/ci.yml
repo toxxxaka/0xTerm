@@ -47,6 +47,10 @@ jobs:
           - os: macos-14
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
+    # macOS runners are unavailable on this repository's plan and previously
+    # left otherwise-successful workflows appearing cancelled. macOS CI is
+    # opt-in via the repository variable ENABLE_MACOS_CI=1.
+    if: matrix.os != 'macos-14' || vars.ENABLE_MACOS_CI == '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install pinned Rust toolchain and target

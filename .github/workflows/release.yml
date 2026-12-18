@@ -116,13 +116,34 @@ jobs:
       - name: Install Inno Setup 6
         shell: pwsh
         run: choco install innosetup -y --no-progress
+      - name: Bundle pinned Win32-OpenSSH client tools
+        shell: pwsh
+        run: |
+          # Self-contained SSH: bundle the official PowerShell/Win32-OpenSSH
+          # client build (BSD-licensed, redistribution permitted) so users do
+          # not need to install OpenSSH manually. Client tools only: no
+          # sshd/server components. Pinned version + SHA-256.
+          $zip = "$env:RUNNER_TEMP\OpenSSH-Win64.zip"
+          $url = "https://github.com/PowerShell/Win32-OpenSSH/releases/download/v9.8.3.0p2-Preview/OpenSSH-Win64.zip"
+          $expected = "0ca131f3a78f404dc819a6336606caec0db1663a692ccc3af1e90232706ada54"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $expected) { throw "OpenSSH bundle checksum mismatch: $hash" }
+          $extract = "$env:RUNNER_TEMP\openssh"
+          Expand-Archive -Path $zip -DestinationPath $extract -Force
+          $out = "target\openssh-bundle"
+          New-Item -ItemType Directory -Force -Path "$out" | Out-Null
+          foreach ($file in @("ssh.exe", "ssh-keygen.exe", "ssh-add.exe", "ssh-agent.exe", "libcrypto.dll", "LICENSE.txt")) {
+            Copy-Item (Join-Path $extract "OpenSSH-Win64\$file") (Join-Path $out $file)
+          }
+          Get-ChildItem $out
       - name: Build release binaries
         run: cargo build --workspace --release --locked
       - name: Build installer and portable ZIP
         shell: pwsh
         env:
           VERSION: ${{ needs.validate.outputs.version }}
-        run: ./scripts/package-windows.ps1 -Version $env:VERSION -Arch x86_64 -BinDir target\release -OutDir dist
+        run: ./scripts/package-windows.ps1 -Version $env:VERSION -Arch x86_64 -BinDir target\release -OutDir dist -OpenSSHBundle target\openssh-bundle
       - name: Smoke test portable ZIP, installer lifecycle and daemon IPC
         shell: pwsh
         env:
@@ -138,6 +159,11 @@ jobs:
   macos:
     name: macOS universal
     needs: validate
+    # macOS runners are unavailable on this repository's plan; the macOS DMG
+    # is opt-in via the repository variable ENABLE_MACOS_RELEASE=1 so it can
+    # no longer block or cancel the Windows release pipeline. macOS is
+    # therefore NOT part of the v1.0.7 validation claims.
+    if: vars.ENABLE_MACOS_RELEASE == '1'
     runs-on: macos-14
     permissions:
       contents: read

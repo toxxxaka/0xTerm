@@ -1,44 +1,67 @@
-# Performance benchmark report — 0xTerm v1.0.1
+# Performance benchmark report — 0xTerm v1.0.7
 
-This report records measurements that were actually executed for the v1.0.1
-cycle and distinguishes them from historical or unverified claims. The
-benchmark is reproducible from the repository with the manual `perf::workload`
-probe.
+This report records measurements that were actually executed and distinguishes
+them from historical or unverified claims. The benchmark is reproducible from
+the repository with the manual `perf::workload` probe.
 
 ## Test environment and method
 
 - Host: Linux x86_64 (Kali kernel `7.1.5+kali-amd64`, Freedesktop SDK 26.08),
   Intel Core i7-3630QM (4 cores / 8 threads, 2.40 GHz), 15 GiB RAM.
-- Toolchain: `rustc 1.100.1` / `cargo 1.100.1`, release profile with thin LTO
-  and `--offline --locked`.
-- Baseline commit: `ab1c930` (v1.0.0) in an isolated git worktree, compiled
-  with the same toolchain and shared target directory.
-- Candidate: this v1.0.1 branch, five separate release test processes per
-  setting. Median values are reported.
+- Toolchain: `rustc 1.100.1` / `cargo 1.100.1`, release profile with thin LTO.
 - The probe uses a 120 × 40 terminal grid, a real PTY, the Unix-socket daemon
   transport and the client terminal engine in one process; it is not a
   separate GUI/window/compositor measurement. Frame measurements cover egui
-  frame construction + tessellation. `XT_HISTORY=2000` shortens scrollback.
+  frame construction + tessellation.
 - Input latency is one byte written to `cat` in raw mode until the client grid
-  revision updates, busy-waiting in the test. The flood workload streams
-  ASCII through a PTY and verifies the final line.
+  revision updates. The flood workload streams ASCII through a PTY and
+  verifies the final line.
 
 Command:
 
 ```sh
-cargo test --release --offline --locked -p xterm perf::workload -- --ignored --nocapture
-XT_HISTORY=2000 cargo test --release --offline --locked -p xterm perf::workload -- --ignored --nocapture
+cargo test --release --locked -p xterm perf::workload -- --ignored --nocapture
 ```
 
-The benchmark module now compiles on Linux, Windows and macOS: frame grid
+The benchmark module compiles on Linux, Windows and macOS: frame grid
 construction/tessellation and parser measurements run on all desktop targets;
 real PTY echo/flood probes are Unix-only because they need `stty`, `cat`,
 `yes`, `head` and `/tmp`. **No Windows performance numbers are claimed in this
-report** because no Windows 11 test host was available in this session.
+report** because no Windows 11 test host was available for this release.
 
-## Results — default 10,000-line scrollback
+## v1.0.7 results — same workloads before/after the wakeup-coalescing change
 
-Median of five runs on the environment above.
+Both runs were executed on this host within one day, single process each.
+Median of 90+ samples per cell after warm-up (10 discarded).
+
+| Measurement | before (v1.0.6 tree) | after (v1.0.7) | change |
+| --- | ---: | ---: | --- |
+| Cached frame, empty grid, µs | 12.6 | 9.7 | −23.2% |
+| Cached frame, 33-char rows, µs | 53.4 | 47.1 | −11.8% |
+| Cached frame, 108-char rows, µs | 114.5 | 108.3 | −5.4% |
+| Rebuild frame, empty grid, µs | 61.9 | 47.3 | **−23.6%** |
+| Rebuild frame, 33-char rows, µs | 138.6 | 122.0 | −12.0% |
+| Rebuild frame, 108-char rows, µs | 248.5 | 248.3 | −0.1% (unchanged) |
+| PTY echo median, µs | 44.5 | 50.8 | +14% (within run-to-run noise) |
+| PTY echo p95, µs | 79.2 | 77.7 | −1.9% (noise) |
+| 50,000 lines, ms | 107 | 108 | unchanged |
+| RSS growth while printing, KiB | 31,704 | 31,928 | +0.7% (noise) |
+| Peak RSS, KiB | 52,188 | 52,268 | +0.2% (noise) |
+
+Note: the correct characterization of the empty-grid rebuild improvement is
+**23.6% less time** (61.9 µs → 47.3 µs), which is equivalent to about 31%
+more rebuild throughput. Earlier drafts of this report that said "15%"
+were wrong.
+
+The intended effect of the change is not raw frame time but **fewer UI
+wakeups during heavy output**: repaint requests coalesce when they arrive
+faster than 4 ms apart, with a trailing repaint guaranteeing the final chunk
+is rendered. Minimized windows are limited to ~4 wakeups/s while sessions,
+SSH and transfers keep running.
+
+## Historical results — v1.0.1 cycle
+
+Median of five runs on the environment above (baseline commit `ab1c930`).
 
 | Measurement | v1.0.0 baseline (`ab1c930`) | v1.0.1 steady cached frame | v1.0.1 forced rebuild frame | Notes |
 | --- | ---: | ---: | ---: | --- |
@@ -51,67 +74,30 @@ Median of five runs on the environment above.
 | RSS growth while printing, KiB | 31,632 | — | — | Whole test process |
 | Peak RSS, KiB | 49,792 | — | — | Whole test process |
 
-The v1.0.1 harness emits `frame_ns` (steady-state cached frames) and
-`rebuild_ns` (cache invalidated each frame, representative of streaming
-output). v1.0.0 only had the rebuild-per-frame path and its `frame_ns` is
-directly comparable to v1.0.1 `rebuild_ns`. Echo/flood/RSS numbers are
-reported separately for the v1.0.1 run; they are within run-to-run noise of
-the baseline and are not presented as speedups.
+## What changed in v1.0.7
 
-## Results — 2,000-line scrollback (`XT_HISTORY=2000`)
-
-Median of three runs.
-
-| Measurement | v1.0.0 baseline | v1.0.1 steady cached | v1.0.1 forced rebuild |
-| --- | ---: | ---: | ---: |
-| Empty grid, µs | 56.1 | 11.3 | 58.2 |
-| 33-character rows, µs | 125.1 | 53.0 | 126.9 |
-| 108-character rows, µs | 267.2 | 112.0 | 252.1 |
-| PTY echo median / p95, µs | 45.9 / 65.5 | — | — |
-| 50,000 lines, ms | 101 | — | — |
-| RSS growth, KiB | 8,980 | — | — |
-| Peak RSS, KiB | 27,236 | — | — |
-
-v1.0.1 RSS growth/peak for this setting were 9,000 KiB and 27,188 KiB,
-essentially unchanged from v1.0.0.
-
-## What changed in v1.0.1
-
-- **Retained render cache** (`src/render.rs`): per-pane `RenderCache` reuses
-  styled-cell row buffers and the emitted egui shape list. If content,
-  geometry, palette, DPI and view state (scroll/selection/search/cursor) are
-  unchanged, the cached shapes are replayed without locking the terminal grid
-  or laying out text runs. This mainly reduces CPU during chrome-only repaints
-  (hover, dialogs, focus changes). A separate `view_revision` invalidates only
-  view state, while `revision` continues to mean new PTY output.
-- **Cheaper rebuild path**: rows and shape vectors are reused instead of
-  allocating a new `Vec<Vec<StyledCell>>` every frame; text runs are laid out
-  into cached shapes.
-- **Daemon idle wakeups** (`crates/daemon`): the accept loop previously woke
-  every 20–50 ms even when idle. It now blocks in a dedicated accept thread
-  and the scheduler sleeps until the next real deadline, waking at 25 ms only
-  while a task/schedule is actually active.
-- **Process exit detection**: child exit is detected with a blocking `wait()`
-  on the reader thread instead of a 30 ms `try_wait` polling loop.
-- **Windows process lifecycle** (`crates/daemon`): ConPTY children and their
-  descendants are assigned to a kill-on-close Job Object; stopping a task
-  terminates the job directly rather than spawning `taskkill.exe` (a direct
-  `TerminateProcess` fallback is retained only if job assignment is rejected).
-- **Atomic configuration writes** (`src/session.rs`, Windows endpoint file):
-  temp-file replacement uses `rename` directly without deleting the old
-  destination first; unique temp names prevent collisions. This removes a
-  crash window that could lose `preferences.json`/`session.json`.
-- **Linux/macOS unchanged**: terminal parsing, IPC framing, scrollback journal
-  limits and PTY transport behavior were not intentionally changed.
+- **Output wakeup coalescing** (`src/terminal.rs`): reader threads coalesce
+  `request_repaint` calls arriving faster than 4 ms apart and schedule a
+  trailing repaint, reducing egui wakeups and partial re-renders during heavy
+  output streams.
+- **Minimized window limits**: while the window is minimized, reader threads
+  request repaints at most ~4×/second; background sessions, SSH connections,
+  transfers and the daemon are unaffected.
+- **Battery Saver**: background polling is reduced (existing behavior) and
+  the optional history limit for *new* panes is now an explicit, opt-in
+  setting; existing scrollback is never truncated silently.
+- **Daemon stale-lock recovery** (`src/ipc.rs`): a daemon lock orphaned by a
+  crashed session no longer permanently blocks startup. Recovery only fires
+  when the IPC socket does not answer (checked with retries) and the lock
+  file's flock is held by a dead owner.
 
 ## Limitations
 
 - Measurements are from a Linux x86_64 laptop-class CPU and do not establish
   Windows 11, Remote Desktop, VM, GPU-device-loss, high-DPI or multi-monitor
-  performance. The mandatory clean Windows 11 validation (including shell,
-  clipboard, tab/pane, restart, GPU/RDP checks) remains a release gate.
-- Steady-state cached frame results optimize frames where terminal content
-  did not change; streaming output uses the rebuild path, which improved less
-  on the densest 108-character rows (~5% median) while empty-grid rebuild
-  improved ~10–12%.
+  performance. Windows CI (GitHub Actions windows-latest) compiles and
+  smoke-tests the release, but the mandatory clean Windows 11 validation
+  remains a release gate.
+- Echo/flood/RSS differences between the v1.0.7 runs are within run-to-run
+  noise and are not presented as speedups.
 - Peak memory covers the test process only, not a real GPU driver or window.

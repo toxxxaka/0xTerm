@@ -12,6 +12,13 @@ use xterm_core::transport::Stream;
 pub use xterm_core::TerminalSize;
 use xterm_core::{receive, send, CommandSpec, Input, Output, Reply, Request};
 
+pub(crate) fn now_ms_u64() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 /// Relays terminal-engine events to the UI thread.
 pub struct EventProxy {
     sender: Sender<Event>,
@@ -117,6 +124,8 @@ impl TerminalBackend {
         let revision = backend.revision.clone();
         let ctx = context.clone();
         let (tx, rx) = mpsc::channel();
+        let last_wakeup = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let last_wakeup = last_wakeup.clone();
         std::thread::Builder::new()
             .name(format!("xterm-client-{id}"))
             .spawn(move || {
@@ -139,7 +148,33 @@ impl TerminalBackend {
                         Err(e) => break format!("Нет связи с демоном: {e}"),
                     }
                     revision.fetch_add(1, std::sync::atomic::Ordering::Release);
-                    ctx.request_repaint();
+                    // Пробуждение UI с коалесценцией: при потоке вывода
+                    // запросы чаще 4 мс схлопываются в отложенный кадр —
+                    // сокращает пробуждения и рендер без потери отклика.
+                    // Свёрнутое окно ограничено 4 пробуждениями/с: сеансы,
+                    // SSH и передачи продолжают работать в фоне.
+                    let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+                    if minimized {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                    } else {
+                        let now = now_ms_u64();
+                        let last = last_wakeup.load(std::sync::atomic::Ordering::Relaxed);
+                        if now.saturating_sub(last) > 4
+                            && last_wakeup
+                                .compare_exchange(
+                                    last,
+                                    now,
+                                    std::sync::atomic::Ordering::Relaxed,
+                                    std::sync::atomic::Ordering::Relaxed,
+                                )
+                                .is_ok()
+                        {
+                            ctx.request_repaint();
+                        } else {
+                            // Хвостовая гарантия: последний кусок будет отрисован.
+                            ctx.request_repaint_after(std::time::Duration::from_millis(4));
+                        }
+                    }
                 };
                 let _ = tx.send(status);
                 ctx.request_repaint();
