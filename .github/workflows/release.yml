@@ -159,10 +159,10 @@ jobs:
   macos:
     name: macOS universal
     needs: validate
-    # macOS runners are unavailable on this repository's plan; the macOS DMG
-    # is opt-in via the repository variable ENABLE_MACOS_RELEASE=1 so it can
-    # no longer block or cancel the Windows release pipeline. macOS is
-    # therefore NOT part of the v1.0.7 validation claims.
+    # macOS runners previously queued for hours and made otherwise-successful
+    # release workflows appear cancelled. The macOS DMG is therefore excluded
+    # from the v1.0.7 pipeline; remove this `if` to build it again. macOS is
+    # NOT part of the v1.0.7 validation claims.
     if: vars.ENABLE_MACOS_RELEASE == '1'
     runs-on: macos-14
     permissions:
