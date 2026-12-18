@@ -513,8 +513,8 @@ pub const ERR_ENGINE_UNAVAILABLE: &str = "движок контейнеров н
 /// Создать контейнер из формы. Возвращает ID (64 hex).
 /// `isolated` применяет прежний профиль жёсткой изоляции 0xTerm.
 pub fn create(engine: Engine, spec: &CreateSpec) -> Result<String> {
-    let program = crate::exec::cached(engine.bin())
-        .map_err(|e| anyhow::anyhow!("{e:#} — {ERR_ENGINE_UNAVAILABLE}"))?;
+    // Сначала валидация пользовательского ввода (детерминированная, не
+    // зависит от окружения), затем обнаружение движка.
     let image = ImageSpec::parse(&spec.image)?;
     ensure!(
         !spec.ports.iter().any(|p| p.guest == 0 || p.host == 0),
@@ -621,6 +621,8 @@ pub fn create(engine: Engine, spec: &CreateSpec) -> Result<String> {
             args.extend(command.split_whitespace().map(str::to_owned));
         }
     }
+    let program = crate::exec::cached(engine.bin())
+        .map_err(|e| anyhow::anyhow!("{e:#} — {ERR_ENGINE_UNAVAILABLE}"))?;
     let refs: Vec<&OsStr> = args.iter().map(AsRef::as_ref).collect();
     let out = crate::exec::run(&program, &refs)?;
     if !out.status.success() {
@@ -780,27 +782,40 @@ mod tests {
     }
 
     #[test]
-    fn create_requires_engine_or_image_first() {
-        // В среде без движков create вернёт ошибку доступности движка.
-        let spec = CreateSpec {
-            image: "alpine".into(),
+    fn create_validates_input_before_engine() {
+        // Ошибки валидации детерминированы и не зависят от наличия движка
+        // в окружении (на CI docker может быть установлен, но без демона).
+        let bad_image = CreateSpec {
+            image: "пробелы недопустимы".into(),
             isolated: true,
             ..Default::default()
         };
-        let result = create(Engine::Docker, &spec);
-        match result {
-            Err(e) => {
-                let text = format!("{e:#}");
-                assert!(
-                    text.contains(ERR_ENGINE_UNAVAILABLE)
-                        || text.contains("не найден")
-                        || text.contains("Порты")
-                        || text.contains("недопустим"),
-                    "{text}"
-                );
-            }
-            Ok(_) => panic!("no engine expected"),
-        }
+        let err = format!("{:#}", create(Engine::Docker, &bad_image).unwrap_err());
+        assert!(err.contains("Недопустимое имя образа"), "{err}");
+        let bad_name = CreateSpec {
+            image: "alpine".into(),
+            name: Some("-недопустимое".into()),
+            isolated: true,
+            ..Default::default()
+        };
+        assert!(create(Engine::Docker, &bad_name).is_err());
+        let bad_port = CreateSpec {
+            image: "alpine".into(),
+            ports: vec![PortMapping {
+                host_bind: String::new(),
+                host: 0,
+                guest: 80,
+            }],
+            isolated: false,
+            ..Default::default()
+        };
+        assert!(create(Engine::Docker, &bad_port).is_err());
+        let bad_env = CreateSpec {
+            image: "alpine".into(),
+            env: vec!["БЕЗ_РАВНО".into()],
+            ..Default::default()
+        };
+        assert!(create(Engine::Docker, &bad_env).is_err());
     }
 
     #[test]
