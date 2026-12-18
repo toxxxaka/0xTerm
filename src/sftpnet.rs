@@ -764,6 +764,7 @@ mod tests {
         assert!(matches!(a, Auth::Agent));
     }
 
+    #[cfg(unix)]
     #[test]
     fn home_expansion() {
         std::env::set_var("HOME", "/home/test-user");
@@ -772,5 +773,12 @@ mod tests {
             "/home/test-user/.ssh/id_ed25519"
         );
         assert_eq!(expand_home("/abs/path").unwrap(), "/abs/path");
+    }
+
+    #[test]
+    fn expand_absolute_passes_through() {
+        assert_eq!(expand_home("/abs/path").unwrap(), "/abs/path");
+        assert_eq!(expand_home("relative").unwrap(), "relative");
+        assert_eq!(expand_home("C:\\abs\\path").unwrap(), "C:\\abs\\path");
     }
 }
