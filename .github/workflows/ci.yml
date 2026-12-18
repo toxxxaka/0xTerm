@@ -84,6 +84,12 @@ jobs:
           grep -E "^failures:" -A 10 test-output.txt | head -15 | while IFS= read -r line; do
             echo "::error title=failures::$line"
           done
+          grep -E "^error(\[|:)" test-output.txt | head -10 | while IFS= read -r line; do
+            echo "::error title=compile error::$line"
+          done
+          grep -E "^error" -A 4 test-output.txt | head -40 | while IFS= read -r line; do
+            echo "::error title=compile context::$line"
+          done
 
 
   package-windows:
