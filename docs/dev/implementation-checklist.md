@@ -189,3 +189,9 @@ flock живёт на inode, пока жив держатель.
 - [x] Тесты: paste_confirm_enter_confirms_and_focuses_primary, paste_confirm_escape_cancels, + существующие GUI-тесты диалогов.
 - [x] Терминология чата (Shift+Enter) не применима: 0xTerm — терминал, Enter в PTY обрабатывается оболочкой нативно.
 - Статус: VERIFIED LOCALLY (unit + GUI-тесты).
+
+## Релиз v1.0.7 (2026-12-18)
+- [x] Коммит af35055, тег v1.0.7, CI + Release — success (macOS: skipped, opt-in).
+- [x] Релиз опубликован как pre-release: setup.exe 10.4 MiB, portable.zip 25.2 MiB, SHA256SUMS, SBOM, benchmark report.
+- [x] Независимая проверка: скачивание setup.exe и сверка SHA-256 (f2fab401…) — совпало.
+- [x] Хранилище: /home 2.1G → 23G свободно; target → /data/Projects/.cargo-target/0xTerm; временные fixture-каталоги удалены.
