@@ -120,11 +120,17 @@ jobs:
       - name: Build installer and portable ZIP with dependency inspection
         shell: pwsh
         run: |
-          $toml = Get-Content Cargo.toml -Raw
-          $match = [regex]::Match($toml, '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"')
-          if (-not $match.Success) { throw "workspace.package version not found" }
-          $version = $match.Groups[1].Value
-          ./scripts/package-windows.ps1 -Version $version -Arch x86_64 -BinDir target\release -OutDir dist -OpenSSHBundle target\openssh-bundle
+          try {
+            $toml = Get-Content Cargo.toml -Raw
+            $match = [regex]::Match($toml, '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"')
+            if (-not $match.Success) { throw "workspace.package version not found" }
+            $version = $match.Groups[1].Value
+            ./scripts/package-windows.ps1 -Version $version -Arch x86_64 -BinDir target\release -OutDir dist -OpenSSHBundle target\openssh-bundle
+          } catch {
+            $message = $_.Exception.Message
+            $message -split "`n" | Select-Object -First 10 | ForEach-Object { Write-Host "::error title=packaging::$($_)" }
+            throw
+          }
       - name: Validate Windows artifacts, checksums and SBOM
         shell: pwsh
         run: |
