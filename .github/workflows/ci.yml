@@ -93,14 +93,28 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Install Inno Setup 6
-        shell: pwsh
-        run: choco install innosetup -y --no-progress
       - name: Install NASM (required by the ring crate on Windows MSVC)
         shell: pwsh
         run: |
           choco install nasm -y --no-progress
           echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Bundle pinned Win32-OpenSSH client tools
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\OpenSSH-Win64.zip"
+          $url = "https://github.com/PowerShell/Win32-OpenSSH/releases/download/v9.8.3.0p2-Preview/OpenSSH-Win64.zip"
+          $expected = "0ca131f3a78f404dc819a6336606caec0db1663a692ccc3af1e90232706ada54"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $expected) { throw "OpenSSH bundle checksum mismatch: $hash" }
+          $extract = "$env:RUNNER_TEMP\openssh"
+          Expand-Archive -Path $zip -DestinationPath $extract -Force
+          $out = "target\openssh-bundle"
+          New-Item -ItemType Directory -Force -Path "$out" | Out-Null
+          foreach ($file in @("ssh.exe", "ssh-keygen.exe", "ssh-add.exe", "ssh-agent.exe", "libcrypto.dll", "LICENSE.txt")) {
+            Copy-Item (Join-Path $extract "OpenSSH-Win64\$file") (Join-Path $out $file)
+          }
+          Get-ChildItem $out
       - name: Build release binaries
         run: cargo build --workspace --release --locked
       - name: Build installer and portable ZIP with dependency inspection
@@ -110,7 +124,7 @@ jobs:
           $match = [regex]::Match($toml, '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"')
           if (-not $match.Success) { throw "workspace.package version not found" }
           $version = $match.Groups[1].Value
-          ./scripts/package-windows.ps1 -Version $version -Arch x86_64 -BinDir target\release -OutDir dist
+          ./scripts/package-windows.ps1 -Version $version -Arch x86_64 -BinDir target\release -OutDir dist -OpenSSHBundle target\openssh-bundle
       - name: Validate Windows artifacts, checksums and SBOM
         shell: pwsh
         run: |
