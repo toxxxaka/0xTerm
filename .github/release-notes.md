@@ -4,6 +4,13 @@
 
 ## Highlights
 
+### Keyboard accessibility (hotfix)
+- Enter confirms modal dialogs and activates the focused button; Escape closes/cancels; Tab / Shift+Tab follow widget order.
+- Paste confirmation auto-focuses its primary button, so Enter confirms without risking a stray newline in the terminal; Escape cancels.
+- Focus returns to the terminal when a dialog closes.
+- Clear, theme-consistent focus outline on focused widgets.
+- Destructive actions (container removal, SFTP local/remote deletes) now require an explicit confirmation dialog, with the safe "Cancel" button focused by default — accidental Enter cannot delete.
+
 ### Native SFTP file manager (no external OpenSSH required)
 - Integrated two-pane local/remote browser built on native Rust SSH (russh + russh-sftp): password, private-key (including encrypted) and SSH-agent authentication; TOFU host-fingerprint store with hard rejection on changed keys.
 - Uploads/downloads (files and recursive directories) with progress, speed, ETA, cancellation, retry and configurable parallelism (1–4); name-conflict resolution (overwrite all / skip existing); drag-and-drop uploads from Explorer; hidden files, filtering, Unix permissions, properties, remote path copy; create/rename/delete on both sides; "open terminal here"; one-click public-key deployment to `authorized_keys`.
