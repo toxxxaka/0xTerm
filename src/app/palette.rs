@@ -63,13 +63,14 @@ pub(super) fn fuzzy(query: &str, text: &str) -> Option<u32> {
 pub(super) fn collect(app: &TerminalApp) -> Vec<Entry> {
     let mut out = Vec::new();
     // Действия.
-    for &(a, title, _, _) in COMMANDS {
+    let en = app.extras.prefs.appearance.english;
+    for &(a, _, _, _) in COMMANDS {
         if a == Palette {
             continue;
         }
         out.push(Entry {
             id: format!("action:{a:?}"),
-            label: title.to_owned(),
+            label: super::page_title(a, en).to_owned(),
             hint: app.extras.prefs.bindings.label(a).to_owned(),
             kind: Kind::Action(a),
         });
@@ -78,8 +79,8 @@ pub(super) fn collect(app: &TerminalApp) -> Vec<Entry> {
     for (i, t) in app.tabs.iter().enumerate() {
         out.push(Entry {
             id: format!("tab:{i}"),
-            label: format!("Вкладка: {}", t.name),
-            hint: format!("панелей {}", t.panes.len()),
+            label: format!("{} · {}", if en { "Tab" } else { "Вкладка" }, t.name),
+            hint: format!("{} {}", t.panes.len(), if en { "panes" } else { "панелей" }),
             kind: Kind::Tab(i),
         });
     }
@@ -110,16 +111,27 @@ pub(super) fn collect(app: &TerminalApp) -> Vec<Entry> {
     for (i, s) in app.extras.spaces.others.iter().enumerate() {
         out.push(Entry {
             id: format!("space:{i}"),
-            label: format!("Пространство: {}", s.name),
-            hint: format!("вкладок {}", s.tabs.len()),
+            label: format!(
+                "{} · {}",
+                if en {
+                    "Workspace"
+                } else {
+                    "Пространство"
+                },
+                s.name
+            ),
+            hint: format!("{} {}", s.tabs.len(), if en { "tabs" } else { "вкладок" }),
             kind: Kind::Space(i),
         });
     }
     // Оболочки.
-    for (profile, name) in crate::profile::Profile::choices() {
+    for (profile, name) in crate::profile::ShellLibrary::load()
+        .unwrap_or_default()
+        .entries()
+    {
         out.push(Entry {
             id: format!("shell:{name}"),
-            label: format!("Оболочка: {name}"),
+            label: format!("{} · {name}", if en { "Shell" } else { "Оболочка" }),
             hint: String::new(),
             kind: Kind::Shell(profile),
         });
@@ -152,7 +164,7 @@ pub(super) fn run(
         Kind::Host(id) => {
             let profile = crate::profile::Profile::Ssh {
                 id: *id,
-                mode: crate::ssh::Mode::Shell,
+                mode: crate::ssh::Mode::Full,
             };
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             let pane = crate::pane::Pane::open(ctx, app.serial + 1, profile, cwd, &app.prompt)?;
@@ -167,15 +179,16 @@ pub(super) fn run(
                 .into_iter()
                 .find(|s| s.id == *id)
                 .ok_or_else(|| anyhow::anyhow!("Сниппет удалён"))?;
-            app.tab().pane().snippet_input(&snippet.command, false);
+            app.insert_snippet(ctx, snippet)?;
             Ok(None)
         }
         Kind::Space(i) => {
-            app.take_space(*i);
+            anyhow::ensure!(*i < app.extras.spaces.others.len(), "Workspace unavailable");
+            app.switch_space(*i);
             Ok(None)
         }
         Kind::Shell(profile) => {
-            app.open_profile(ctx, profile.clone())?;
+            app.launch_shell(ctx, profile.clone(), Action::New)?;
             Ok(None)
         }
     }
@@ -211,7 +224,11 @@ pub(super) fn palette_ui(app: &mut TerminalApp, ui: &mut Ui, d: &mut Dialog) {
     });
 
     if scored.is_empty() {
-        ui.label("Нет совпадений");
+        ui.label(if app.extras.prefs.appearance.english {
+            "No matches"
+        } else {
+            "Нет совпадений"
+        });
         return;
     }
     let items: Vec<&Entry> = scored.into_iter().map(|(_, e)| e).take(40).collect();
@@ -230,11 +247,7 @@ pub(super) fn palette_ui(app: &mut TerminalApp, ui: &mut Ui, d: &mut Dialog) {
         .max_height(330.)
         .show(ui, |ui| {
             for (i, entry) in items.iter().enumerate() {
-                let label = if entry.hint.is_empty() {
-                    entry.label.clone()
-                } else {
-                    format!("{}   ·   {}", entry.label, entry.hint)
-                };
+                let label = &entry.label;
                 let r = ui.add_sized(
                     [ui.available_width(), 24.],
                     egui::Button::new(RichText::new(label).size(13.))
@@ -251,8 +264,7 @@ pub(super) fn palette_ui(app: &mut TerminalApp, ui: &mut Ui, d: &mut Dialog) {
                 }
             }
         });
-    let enter = ui.input(|i| i.key_pressed(Key::Enter));
-    if enter {
+    if chosen.is_none() && fresh_enter(ui) {
         chosen = Some(items[d.index.min(n - 1)].clone());
     }
     if let Some(entry) = chosen {

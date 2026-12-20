@@ -81,6 +81,9 @@ pub enum Profile {
     Cmd,
     Wsl,
     Sh,
+    Dash,
+    Nu,
+    Saved(u64),
     Ssh {
         id: u64,
         mode: crate::ssh::Mode,
@@ -92,29 +95,31 @@ pub enum Profile {
 }
 impl Profile {
     pub fn choices() -> Vec<(Self, &'static str)> {
-        if cfg!(windows) {
-            vec![
-                (Self::Default, "Системная оболочка"),
-                (Self::PowerShell, "PowerShell 7"),
-                (Self::WindowsPowerShell, "Windows PowerShell"),
-                (Self::Cmd, "CMD"),
-                (Self::Wsl, "WSL"),
-                (Self::Bash, "Bash / Git Bash"),
-                (Self::Fish, "Fish"),
-                (Self::Zsh, "Zsh"),
-                (Self::Sh, "sh"),
-            ]
-        } else {
-            vec![
-                (Self::Default, "Системная оболочка"),
-                (Self::Bash, "Bash"),
-                (Self::Zsh, "Zsh · macOS"),
-                (Self::Fish, "Fish"),
-                (Self::PowerShell, "PowerShell 7"),
-                (Self::WindowsPowerShell, "Windows PowerShell"),
-                (Self::Sh, "sh"),
-            ]
+        let mut entries = vec![(Self::Default, "System shell")];
+        for (profile, name, bin) in [
+            (Self::Bash, "Bash", "bash"),
+            (Self::Zsh, "Zsh", "zsh"),
+            (Self::Fish, "Fish", "fish"),
+            (Self::Sh, "sh", "sh"),
+            (Self::Dash, "Dash", "dash"),
+            (Self::Nu, "Nushell", "nu"),
+            (Self::PowerShell, "PowerShell 7", "pwsh"),
+        ] {
+            if crate::exec::available(bin) {
+                entries.push((profile, name));
+            }
         }
+        #[cfg(windows)]
+        for (profile, name, bin) in [
+            (Self::Cmd, "CMD", "cmd.exe"),
+            (Self::WindowsPowerShell, "Windows PowerShell", "powershell"),
+            (Self::Wsl, "WSL", "wsl.exe"),
+        ] {
+            if crate::exec::available(bin) {
+                entries.push((profile, name));
+            }
+        }
+        entries
     }
     pub fn split_profile(&self) -> Self {
         match self {
@@ -168,8 +173,13 @@ impl Profile {
             Self::Ssh { id, mode } => {
                 let c = crate::ssh::find(*id)?;
                 ensure!(!restoring || c.reconnect, "Автоподключение SSH выключено");
-                return Ok((c.arguments(*mode)?, c.summary(*mode)));
+                let mut args = c.arguments(*mode)?;
+                args[0] = crate::exec::cached("ssh")?.into_os_string();
+                return Ok((args, c.summary(*mode)));
             }
+            Self::Dash => "dash",
+            Self::Nu => "nu",
+            Self::Saved(id) => return Ok((ShellLibrary::get(*id)?.command()?, String::new())),
             Self::Bash => {
                 #[cfg(windows)]
                 {
@@ -309,5 +319,104 @@ mod tests {
             Profile::Wsl.launch(1, Path::new("/"), false).unwrap().0,
             vec![OsString::from("wsl.exe")]
         );
+    }
+}
+
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShellSpec {
+    pub id: u64,
+    pub name: String,
+    pub program: String,
+    pub args: String,
+    pub cwd: String,
+    pub environment: String,
+    pub login: bool,
+    pub interactive: bool,
+    pub favorite: bool,
+}
+impl ShellSpec {
+    pub fn command(&self) -> Result<Vec<OsString>> {
+        ensure!(
+            !self.name.trim().is_empty() && !self.name.chars().any(char::is_control),
+            "Enter a profile name"
+        );
+        ensure!(
+            self.cwd.is_empty()
+                || (Path::new(&self.cwd).is_absolute() && Path::new(&self.cwd).is_dir()),
+            "Choose an absolute working directory"
+        );
+        ensure!(
+            Path::new(&self.program).is_absolute() || !self.program.contains(['/', '\\']),
+            "Use an absolute executable path or an installed program name"
+        );
+        self.env()?;
+        let mut argv = vec![crate::exec::cached(&self.program)?.into_os_string()];
+        if self.login {
+            argv.push("-l".into());
+        }
+        if self.interactive {
+            argv.push("-i".into());
+        }
+        argv.extend(self.args.lines().map(OsString::from));
+        Ok(argv)
+    }
+    pub fn env(&self) -> Result<crate::project::Env> {
+        let mut env = crate::project::Env::default();
+        for line in self.environment.lines().filter(|l| !l.is_empty()) {
+            let (k, v) = line.split_once('=').context("Expected NAME=value")?;
+            ensure!(
+                !k.is_empty()
+                    && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && !v.contains('\0'),
+                "Invalid environment variable"
+            );
+            env.insert(k.into(), v.into());
+        }
+        Ok(env)
+    }
+}
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShellLibrary {
+    pub custom: Vec<ShellSpec>,
+    pub default: Profile,
+    pub recent: Vec<Profile>,
+}
+impl ShellLibrary {
+    pub fn load() -> Result<Self> {
+        Ok(crate::session::read("shells.json")?.unwrap_or_default())
+    }
+    pub fn save(&self) -> Result<()> {
+        crate::session::write("shells.json", self)
+    }
+    pub fn get(id: u64) -> Result<ShellSpec> {
+        Self::load()?
+            .custom
+            .into_iter()
+            .find(|s| s.id == id)
+            .context("Profile was deleted")
+    }
+    pub fn entries(&self) -> Vec<(Profile, String)> {
+        let mut entries: Vec<_> = Profile::choices()
+            .into_iter()
+            .map(|(p, n)| (p, n.to_owned()))
+            .collect();
+        entries.extend(self.custom.iter().map(|s| {
+            (
+                Profile::Saved(s.id),
+                format!("{}{}", if s.favorite { "★ " } else { "" }, s.name),
+            )
+        }));
+        entries.sort_by_key(|(p, n)| {
+            (
+                !n.starts_with('★'),
+                self.recent
+                    .iter()
+                    .position(|v| v == p)
+                    .unwrap_or(usize::MAX),
+            )
+        });
+        entries
     }
 }

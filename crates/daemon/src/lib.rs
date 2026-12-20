@@ -645,6 +645,12 @@ impl Server {
                     self.layout.clear();
                 }
             }
+            Request::StopIfIdle => {
+                ensure!(
+                    self.processes.is_empty() && self.tasks.is_empty() && self.schedules.is_empty(),
+                    "Background work retained"
+                );
+            }
             Request::Stop => {
                 for t in self.tasks.values() {
                     t.stop();
@@ -668,7 +674,7 @@ impl Server {
         stream.set_read_timeout(Some(Duration::from_secs(3)))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
         let request = receive::<Request>(&mut stream)?;
-        let stop = matches!(request, Request::Stop);
+        let stop = matches!(request, Request::Stop | Request::StopIfIdle);
         let attach = if let Request::Attach(id) = request {
             self.process(id).cloned()
         } else {
@@ -677,6 +683,12 @@ impl Server {
         let response = self
             .request(request)
             .unwrap_or_else(|e| Reply::Error(xterm_core::platform::format_error(&e)));
+        let stop = stop && matches!(response, Reply::Ok);
+        if stop {
+            // A client that has already exited must not strand an empty daemon.
+            let _ = send(&mut stream, &response);
+            return Ok(true);
+        }
         send(&mut stream, &response)?;
         if let Some(process) = attach {
             stream.set_read_timeout(None)?;

@@ -102,14 +102,28 @@ impl TerminalApp {
         self.take_space(i);
     }
     pub(super) fn spaces_ui(&mut self, ui: &mut Ui, d: &mut Dialog) -> Result<bool> {
+        let en = self.extras.prefs.appearance.english;
+        let name = &self.extras.spaces.name;
         ui.strong(format!(
-            "{} · {} вкл.",
-            self.extras.spaces.name,
-            self.tabs.len()
+            "{} · {} {}",
+            if en && name == "Основное" {
+                "Main"
+            } else {
+                name
+            },
+            self.tabs.len(),
+            if en { "tabs" } else { "вкл." }
         ));
         if d.index == 1 {
-            ui.label("Закрыть все вкладки этого пространства и завершить их процессы? Фоновые задачи останутся у демона.");
-            if ui.button("Закрыть пространство").clicked() {
+            ui.label(if en{"End all processes in this workspace? Background tasks will keep running."}else{"Закрыть все вкладки этого пространства и завершить их процессы? Фоновые задачи останутся у демона."});
+            if ui
+                .button(if en {
+                    "Close workspace"
+                } else {
+                    "Закрыть пространство"
+                })
+                .clicked()
+            {
                 self.stop_live();
                 for p in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
                     p.backend.terminate()?;
@@ -117,7 +131,7 @@ impl TerminalApp {
                 self.take_space(0);
                 return Ok(true);
             }
-            if ui.button("Отмена").clicked() {
+            if ui.button(if en { "Cancel" } else { "Отмена" }).clicked() {
                 d.index = 0;
             }
             return Ok(false);
@@ -130,7 +144,15 @@ impl TerminalApp {
                 for (i, s) in self.extras.spaces.others.iter().enumerate() {
                     ui.horizontal(|ui| {
                         if ui
-                            .button(format!("{} · {}", s.name, s.tabs.len()))
+                            .button(format!(
+                                "{} · {}",
+                                if en && s.name == "Основное" {
+                                    "Main"
+                                } else {
+                                    &s.name
+                                },
+                                s.tabs.len()
+                            ))
                             .clicked()
                         {
                             go = Some(i);
@@ -138,7 +160,11 @@ impl TerminalApp {
                         if ui
                             .add_enabled(
                                 self.tabs.len() > 1,
-                                egui::Button::new("Переместить вкладку сюда"),
+                                egui::Button::new(if en {
+                                    "Move tab here"
+                                } else {
+                                    "Переместить вкладку сюда"
+                                }),
                             )
                             .clicked()
                         {
@@ -164,7 +190,11 @@ impl TerminalApp {
         ui.separator();
         let edit = ui.add(
             egui::TextEdit::singleline(&mut d.text)
-                .hint_text("Название пространства")
+                .hint_text(if en {
+                    "Workspace name"
+                } else {
+                    "Название пространства"
+                })
                 .desired_width(f32::INFINITY),
         );
         if d.first {
@@ -174,12 +204,17 @@ impl TerminalApp {
         let (create, rename) = ui
             .horizontal(|ui| {
                 (
-                    ui.button("Создать").clicked(),
-                    ui.button("Переименовать текущее").clicked(),
+                    ui.button(if en { "Create" } else { "Создать" }).clicked(),
+                    ui.button(if en {
+                        "Rename current"
+                    } else {
+                        "Переименовать текущее"
+                    })
+                    .clicked(),
                 )
             })
             .inner;
-        if create {
+        if create || (edit.lost_focus() && fresh_enter(ui)) {
             self.create_space(ui.ctx(), d.text.trim())?;
             return Ok(true);
         }
@@ -189,11 +224,21 @@ impl TerminalApp {
             return Ok(true);
         }
         if !self.extras.spaces.others.is_empty()
-            && ui.button("Закрыть текущее пространство…").clicked()
+            && ui
+                .button(if en {
+                    "Close current workspace…"
+                } else {
+                    "Закрыть текущее пространство…"
+                })
+                .clicked()
         {
             d.index = 1;
         }
-        ui.small("«Сохранить сессию» записывает все пространства на диск.");
+        ui.small(if en {
+            "Save session writes all workspaces to disk."
+        } else {
+            "«Сохранить сессию» записывает все пространства на диск."
+        });
         Ok(false)
     }
 }

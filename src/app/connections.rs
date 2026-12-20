@@ -8,6 +8,18 @@ pub(super) struct Manager {
     list: Vec<Connection>,
     draft: Connection,
     deleting: bool,
+    editing: bool,
+    compact: bool,
+    favorites: bool,
+    recent: bool,
+    folder: String,
+    saved_password: bool,
+    saved_phrase: bool,
+    remove_password: bool,
+    remove_phrase: bool,
+    probe: Option<std::sync::mpsc::Receiver<Result<ssh::ServerKey>>>,
+    trust: Option<ssh::ServerKey>,
+    test: Option<std::sync::mpsc::Receiver<String>>,
     message: String,
     search: String,
     import_path: String,
@@ -18,18 +30,12 @@ pub(super) struct Manager {
 impl Manager {
     pub(super) fn load(selected: Option<u64>) -> Result<Self> {
         let list = ssh::load()?;
-        let mut draft = list
+        let draft = list
             .iter()
             .find(|c| Some(c.id) == selected)
             .or_else(|| list.first())
             .cloned()
             .unwrap_or_default();
-        if draft.id != 0 {
-            if let Ok(full) = ssh::find(draft.id) {
-                draft.password = full.password;
-                draft.passphrase = full.passphrase;
-            }
-        }
         let tags_text = draft.tags.join(", ");
         Ok(Self {
             list,
@@ -39,11 +45,13 @@ impl Manager {
         })
     }
     fn select(&mut self, id: u64) {
-        if let Ok(full) = ssh::find(id) {
-            self.draft = full;
-        } else if let Some(c) = self.list.iter().find(|c| c.id == id) {
+        if let Some(c) = self.list.iter().find(|c| c.id == id) {
             self.draft = c.clone();
         }
+        self.saved_password = crate::vault::get_secret(&format!("ssh-password:{id}")).is_some();
+        self.saved_phrase = crate::vault::get_secret(&format!("ssh-passphrase:{id}")).is_some();
+        self.remove_password = false;
+        self.remove_phrase = false;
         self.tags_text = self.draft.tags.join(", ");
         self.deleting = false;
         self.message.clear();
@@ -76,89 +84,42 @@ impl Manager {
                 .iter_mut()
                 .find(|p| p.id == c.id)
                 .context("Host was deleted")?;
+            if (entry.host.as_str(), entry.port, entry.user.as_str())
+                != (c.host.as_str(), c.port, c.user.as_str())
+            {
+                ensure!(
+                    !self.saved_password,
+                    "Remove the stored password and save before changing the SSH destination."
+                );
+            }
+            if entry.identity != c.identity {
+                ensure!(
+                    !self.saved_phrase,
+                    "Remove the saved passphrase and save before changing identity."
+                );
+            }
             *entry = c.clone();
         }
-        ssh::store_secrets(&c)?;
+        let mut metadata = c.clone();
+        metadata.password.clear();
+        metadata.passphrase.clear();
+        *list.iter_mut().find(|x| x.id == c.id).unwrap() = metadata;
         ssh::save(&list)?;
-        self.draft = c;
         self.list = list;
+        self.draft.id = c.id;
+        ssh::store_secrets(&c)?;
+        if self.remove_password {
+            crate::vault::delete_secret(&format!("ssh-password:{}", c.id))?;
+        }
+        if self.remove_phrase {
+            crate::vault::delete_secret(&format!("ssh-passphrase:{}", c.id))?;
+        }
+        self.select(c.id);
         self.deleting = false;
         self.message = "Saved (credentials stored separately in local vault)".into();
         Ok(())
     }
     fn editor(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("+ New host").clicked() {
-                self.draft = Connection::default();
-                self.tags_text.clear();
-                self.deleting = false;
-                self.message.clear();
-                self.fingerprints.clear();
-            }
-            if ui.button("Duplicate").clicked() {
-                let mut copy = self.draft.clone();
-                copy.id = 0;
-                copy.name.push_str(" copy");
-                copy.password.clear();
-                copy.passphrase.clear();
-                self.draft = copy;
-                self.message.clear();
-            }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text("Search hosts, tags, folders…")
-                    .desired_width(190.),
-            );
-        });
-        let q = self.search.to_lowercase();
-        let mut list: Vec<&Connection> = self
-            .list
-            .iter()
-            .filter(|c| {
-                q.is_empty()
-                    || c.name.to_lowercase().contains(&q)
-                    || c.host.to_lowercase().contains(&q)
-                    || c.folder.to_lowercase().contains(&q)
-                    || c.tags.iter().any(|t| t.to_lowercase().contains(&q))
-            })
-            .collect();
-        list.sort_by(|a, b| {
-            b.favorite
-                .cmp(&a.favorite)
-                .then_with(|| b.last_used.cmp(&a.last_used))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
-        let choices: Vec<(u64, String)> = list
-            .iter()
-            .map(|c| {
-                (
-                    c.id,
-                    format!(
-                        "{}{} {}",
-                        if c.favorite { "★ " } else { "" },
-                        c.name,
-                        if c.folder.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" · {}", c.folder)
-                        }
-                    ),
-                )
-            })
-            .collect();
-        egui::ScrollArea::horizontal()
-            .id_salt("host-list")
-            .max_height(34.)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for (id, label) in choices {
-                        if ui.selectable_label(self.draft.id == id, label).clicked() {
-                            self.select(id);
-                        }
-                    }
-                });
-            });
-        ui.separator();
         let c = &mut self.draft;
         egui::Grid::new("ssh-address")
             .num_columns(2)
@@ -200,26 +161,70 @@ impl Manager {
                         );
                     });
                 ui.end_row();
-                ui.label("Identity file");
-                ui.add(
-                    egui::TextEdit::singleline(&mut c.identity)
-                        .hint_text("C:\\Users\\me\\.ssh\\id_ed25519 or ~/.ssh/id_ed25519")
-                        .desired_width(300.),
-                );
-                ui.end_row();
-                ui.label("Password");
-                ui.add(
-                    egui::TextEdit::singleline(&mut c.password)
-                        .password(true)
-                        .desired_width(300.),
-                );
-                ui.end_row();
-                ui.label("Key passphrase");
-                ui.add(
-                    egui::TextEdit::singleline(&mut c.passphrase)
-                        .password(true)
-                        .desired_width(300.),
-                );
+                if c.auth == AuthMethod::Key {
+                    ui.label("Identity file");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut c.identity)
+                            .hint_text("Absolute path or ~/.ssh/id_ed25519")
+                            .desired_width(300.),
+                    );
+                    ui.end_row();
+                    ui.label("Keychain");
+                    egui::ComboBox::from_id_salt("host-key")
+                        .selected_text("Choose an identity…")
+                        .show_ui(ui, |ui| {
+                            for k in crate::sshkeys::load().unwrap_or_default() {
+                                if !k.private_path.is_empty() {
+                                    ui.selectable_value(&mut c.identity, k.private_path, k.name);
+                                }
+                            }
+                        });
+                    ui.end_row();
+                }
+                if c.auth != AuthMethod::Agent {
+                    let (label, value, saved, remove) = if c.auth == AuthMethod::Key {
+                        (
+                            "Key passphrase",
+                            &mut c.passphrase,
+                            self.saved_phrase,
+                            &mut self.remove_phrase,
+                        )
+                    } else {
+                        (
+                            "Password",
+                            &mut c.password,
+                            self.saved_password,
+                            &mut self.remove_password,
+                        )
+                    };
+                    ui.label(label);
+                    ui.add_enabled(
+                        !*remove,
+                        egui::TextEdit::singleline(value)
+                            .password(true)
+                            .hint_text(if saved {
+                                "Saved · type to replace"
+                            } else {
+                                "Not saved · enter to store in vault"
+                            })
+                            .desired_width(300.),
+                    );
+                    ui.end_row();
+                    if saved {
+                        ui.label("Vault");
+                        ui.checkbox(remove, "Remove saved credential on save");
+                        ui.end_row();
+                    }
+                }
+                ui.label("Authentication");
+                ui.small(match c.auth {
+                    AuthMethod::Password => "Password or keyboard-interactive only",
+                    AuthMethod::Agent => "SSH agent only",
+                    AuthMethod::Key if c.identity.is_empty() => {
+                        "OpenSSH defaults · interactive fallback"
+                    }
+                    _ => "Selected identity · no password fallback",
+                });
                 ui.end_row();
                 ui.label("ProxyJump");
                 ui.add(
@@ -440,6 +445,15 @@ impl Manager {
 
 impl TerminalApp {
     pub(super) fn connections(&mut self, ui: &mut Ui) -> Result<bool> {
+        let connected: Vec<_> = self
+            .tabs
+            .iter()
+            .flat_map(|t| &t.panes)
+            .filter_map(|p| match p.profile {
+                Profile::Ssh { id, .. } if p.process_status.is_none() => Some(id),
+                _ => None,
+            })
+            .collect();
         let current = self.tab().pane();
         let active = if let Profile::Ssh { id, mode } = current.profile {
             Some((id, mode, current.process_status.is_none()))
@@ -448,15 +462,281 @@ impl TerminalApp {
         };
         let activity = self.extras.prefs.activity.clone();
         let m = &mut self.extras.ssh;
-        let height = (ui.ctx().content_rect().height() - 255.).clamp(100., 430.);
-        egui::ScrollArea::vertical()
-            .id_salt("ssh-editor")
-            .max_height(height)
-            .show(ui, |ui| m.editor(ui));
-        ui.separator();
         let mut launch = None;
-        let mut launch_split: Option<bool> = None;
+        let mut launch_split = None;
         let mut save = false;
+        if let Some(rx) = &m.test {
+            if let Ok(msg) = rx.try_recv() {
+                m.message = msg;
+                m.test = None;
+            } else {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
+        if let Some(rx) = &m.probe {
+            match rx.try_recv() {
+                Ok(res) => {
+                    m.probe = None;
+                    m.message.clear();
+                    m.trust = Some(res?);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    m.probe = None;
+                    m.message = "Server key check interrupted".into();
+                }
+                _ => ui
+                    .ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100)),
+            }
+        }
+        if let Some(key) = &m.trust {
+            if let Some(accept) = confirm(
+                ui.ctx(),
+                "trust-ssh",
+                "Verify server identity",
+                &key.description(),
+                "Trust this key",
+            ) {
+                let key = m.trust.take().unwrap();
+                if accept {
+                    key.trust()?;
+                    m.fingerprints = m.draft.known_host_fingerprint().unwrap_or_default();
+                    m.message = "Server key saved".into();
+                }
+            }
+        }
+        if !m.editing {
+            let mut selected = None;
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add(egui::Button::new("+ New host").fill(ui.visuals().selection.bg_fill))
+                    .clicked()
+                {
+                    m.draft = Connection::default();
+                    m.tags_text.clear();
+                    m.saved_password = false;
+                    m.saved_phrase = false;
+                    m.remove_password = false;
+                    m.remove_phrase = false;
+                    m.editing = true;
+                    m.message.clear();
+                    m.fingerprints.clear();
+                    m.deleting = false;
+                }
+                ui.add(
+                    egui::TextEdit::singleline(&mut m.search)
+                        .hint_text("Search hosts, tags or folders")
+                        .desired_width(210.),
+                );
+                ui.selectable_value(&mut m.compact, false, "Cards");
+                ui.selectable_value(&mut m.compact, true, "List");
+                ui.toggle_value(&mut m.favorites, "★ Favorites");
+                ui.toggle_value(&mut m.recent, "Recent first");
+            });
+            let folders = m
+                .list
+                .iter()
+                .filter(|h| !h.folder.is_empty())
+                .map(|h| &h.folder)
+                .collect::<std::collections::BTreeSet<_>>();
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut m.folder, String::new(), "All folders");
+                for f in folders {
+                    ui.selectable_value(&mut m.folder, f.clone(), f);
+                }
+            });
+            if !m.message.is_empty() {
+                ui.label(&m.message);
+            }
+            ui.add_space(10.);
+            let q = m.search.to_lowercase();
+            let mut rows: Vec<_> = m
+                .list
+                .iter()
+                .filter(|c| {
+                    (!m.favorites || c.favorite)
+                        && (m.folder.is_empty() || m.folder == c.folder)
+                        && format!(
+                            "{} {} {} {} {}",
+                            c.name,
+                            c.user,
+                            c.host,
+                            c.tags.join(" "),
+                            c.folder
+                        )
+                        .to_lowercase()
+                        .contains(&q)
+                })
+                .collect();
+            rows.sort_by_key(|h| {
+                (
+                    !h.favorite,
+                    std::cmp::Reverse(if m.recent { h.last_used } else { 0 }),
+                    h.name.to_lowercase(),
+                )
+            });
+            if rows.is_empty() {
+                ui.heading(if m.list.is_empty() {
+                    "No saved hosts"
+                } else {
+                    "No matches"
+                });
+                ui.label(
+                    "Create a host to launch SSH sessions, browse files and configure tunnels.",
+                );
+            }
+            let cols = if m.compact {
+                1
+            } else {
+                (ui.available_width() / 300.).floor().clamp(1., 5.) as usize
+            };
+            for row in rows.chunks(cols) {
+                ui.columns(cols, |columns| {
+                    for (ui, h) in columns.iter_mut().zip(row) {
+                        egui::Frame::group(ui.style())
+                            .fill(ui.visuals().faint_bg_color)
+                            .inner_margin(12)
+                            .corner_radius(8)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                let r = ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!(
+                                            "{} {}",
+                                            if h.favorite { "★" } else { "›" },
+                                            h.name
+                                        ))
+                                        .size(17.)
+                                        .strong(),
+                                    )
+                                    .truncate()
+                                    .sense(egui::Sense::click()),
+                                );
+                                if r.double_clicked() {
+                                    selected = Some((h.id, 0));
+                                }
+                                r.context_menu(|ui| {
+                                    for (i, label) in [
+                                        "Connect",
+                                        "Edit",
+                                        "Split right",
+                                        "Duplicate",
+                                        "Delete…",
+                                        "Toggle favorite",
+                                        "Copy SSH command",
+                                        "Open SFTP",
+                                        "Keychain",
+                                        "Port forwarding",
+                                    ]
+                                    .iter()
+                                    .enumerate()
+                                    {
+                                        if ui.button(*label).clicked() {
+                                            selected = Some((h.id, i));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                                ui.add(
+                                    egui::Label::new(format!(
+                                        "{}@{}:{}  ·  {:?}",
+                                        h.user, h.host, h.port, h.auth
+                                    ))
+                                    .truncate(),
+                                );
+                                if !m.compact {
+                                    ui.small(format!(
+                                        "{}  {}  {}",
+                                        if connected.contains(&h.id) {
+                                            "● Connected"
+                                        } else {
+                                            ""
+                                        },
+                                        h.folder,
+                                        h.tags.join(" · ")
+                                    ));
+                                }
+                                ui.horizontal_wrapped(|ui| {
+                                    for (i, label) in
+                                        [(0, "Connect"), (1, "Edit"), (2, "Split"), (7, "SFTP")]
+                                    {
+                                        if ui.button(label).clicked() {
+                                            selected = Some((h.id, i));
+                                        }
+                                    }
+                                });
+                            });
+                    }
+                });
+                ui.add_space(6.);
+            }
+            if let Some((id, i)) = selected {
+                m.select(id);
+                match i {
+                    0 => launch = Some(Mode::Full),
+                    2 => launch_split = Some(true),
+                    3 => {
+                        m.draft.id = 0;
+                        m.draft.name.push_str(" copy");
+                        m.saved_password = false;
+                        m.saved_phrase = false;
+                        m.editing = true;
+                    }
+                    4 => {
+                        m.deleting = true;
+                        m.editing = true;
+                    }
+                    5 => {
+                        m.draft.favorite ^= true;
+                        m.save()?;
+                    }
+                    6 => {
+                        ui.ctx().copy_text(format!(
+                            "ssh -p {} {}{}",
+                            m.draft.port,
+                            if m.draft.user.is_empty() {
+                                String::new()
+                            } else {
+                                format!("{}@", m.draft.user)
+                            },
+                            m.draft.host
+                        ));
+                    }
+                    7..=9 => {
+                        if i == 7 {
+                            self.extras.sftp_manager.choose(id)?;
+                        }
+                        self.execute(
+                            match i {
+                                7 => Sftp,
+                                8 => Keys,
+                                _ => Tunnels,
+                            },
+                            ui.ctx(),
+                        )?;
+                        return Ok(true);
+                    }
+                    _ => m.editing = true,
+                }
+            }
+            if launch.is_none() && launch_split.is_none() {
+                return Ok(false);
+            }
+        }
+        if m.editing {
+            if ui.button("← All hosts").clicked() {
+                m.editing = false;
+                m.deleting = false;
+                return Ok(false);
+            }
+            let height = (ui.available_height() - 170.).max(200.);
+            egui::ScrollArea::vertical()
+                .id_salt("ssh-editor")
+                .max_height(height)
+                .show(ui, |ui| m.editor(ui));
+            ui.separator();
+        }
         let mut export = false;
         let mut disconnect = false;
         let mut retry = false;
@@ -474,6 +754,18 @@ impl TerminalApp {
             }
             if ui.button("Test connection").clicked() {
                 test = true;
+            }
+            if ui
+                .add_enabled(m.probe.is_none(), egui::Button::new("Verify host key…"))
+                .clicked()
+            {
+                let c = m.draft.clone();
+                let (tx, rx) = std::sync::mpsc::channel();
+                m.probe = Some(rx);
+                m.message = "Reading server identity…".into();
+                std::thread::spawn(move || {
+                    let _ = tx.send(ssh::ServerKey::read(&c));
+                });
             }
             if m.draft.has_tunnels() {
                 if ui.button("Tunnels only").clicked() {
@@ -504,20 +796,20 @@ impl TerminalApp {
         if !m.fingerprints.is_empty() {
             ui.small(format!("Known-host fingerprint: {}", m.fingerprints));
         } else if !m.draft.host.is_empty() {
-            ui.small("Known-host fingerprint: not found in local known_hosts (OpenSSH will ask/verify on connect).");
+            ui.small("Use Verify host key before the first automatic login. Compare the fingerprint with a trusted source.");
         }
         if m.deleting {
-            ui.label(
-                "Delete host? Saved panes will lose autoconnect; stored credentials are removed.",
+            let choice = confirm(
+                ui.ctx(),
+                ("host", m.draft.id),
+                "Delete host?",
+                "The host and its stored credentials will be removed.",
+                "Delete host",
             );
-            let mut confirm = false;
-            ui.horizontal(|ui| {
-                confirm = ui.button("Delete host").clicked();
-                if ui.button("Cancel").clicked() {
-                    m.deleting = false;
-                }
-            });
-            if confirm {
+            if choice.is_some() {
+                m.deleting = false;
+            }
+            if choice == Some(true) {
                 let id = m.draft.id;
                 ensure!(
                     !self
@@ -540,31 +832,28 @@ impl TerminalApp {
                 logging::activity(&activity, "host", "delete", &id.to_string());
             }
         }
-        if save || launch.is_some() || launch_split.is_some() || export || retry {
+        if m.editing
+            && (save || launch.is_some() || launch_split.is_some() || export || retry || test)
+        {
             if let Err(e) = m.save() {
                 m.message = format!("{e:#}");
+                ui.colored_label(Color32::LIGHT_RED, &m.message);
+                return Ok(false);
             } else {
                 logging::activity(&activity, "host", "save", &m.draft.name);
             }
         }
-        if test {
-            let c = m.draft.clone();
-            match ssh::run_ssh_command(&c, Some("true")) {
-                Ok(_) => {
-                    m.message = format!("Connection test OK · {}@{}:{}", c.user, c.host, c.port)
-                }
-                Err(e) => m.message = format!("Connection test failed: {e:#}"),
-            }
-            logging::system(
-                if m.message.starts_with("Connection test OK") {
-                    "INFO"
-                } else {
-                    "WARN"
-                },
-                "ssh",
-                "ssh.test",
-                &m.message,
-            );
+        if test && m.test.is_none() {
+            let c = ssh::find(m.draft.id)?;
+            let (tx, rx) = std::sync::mpsc::channel();
+            m.test = Some(rx);
+            m.message = "Testing…".into();
+            std::thread::spawn(move || {
+                let _ = tx.send(match ssh::run_ssh_command(&c, Some("true")) {
+                    Ok(_) => "Connection successful".into(),
+                    Err(e) => format!("Connection failed: {e:#}"),
+                });
+            });
         }
         if export {
             match m.draft.export() {

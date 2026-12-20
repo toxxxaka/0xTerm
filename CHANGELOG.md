@@ -3,6 +3,14 @@
 All notable changes to 0xTerm are documented here. Versions follow
 `major.minor.patch` and release tags use `v<version>`.
 
+## [1.0.8] (pre-release)
+
+- Route terminal and dialog input separately and decouple terminal zoom from UI scale.
+- Default to literal snippets and offer explicit parameters with a preview.
+- Repair saved SSH credential lookup and expose dedicated administration pages.
+- Use kernel locking for daemon startup and offer explicit full exit.
+- Exercise GUI keyboard input and full shutdown in both Windows packages.
+
 ## [1.0.7] - 2026-12-18 (pre-release — physical Windows 11 validation pending)
 
 Complete administration workspace update: native SFTP, container manager, backup/restore, update checker, advanced tabs, global palette and self-contained Windows SSH.

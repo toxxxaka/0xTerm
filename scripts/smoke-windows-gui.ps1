@@ -39,10 +39,18 @@ function Show-Diagnostics {
 }
 
 if (-not (Test-Path $Exe)) { throw "GUI executable missing: $Exe" }
+$originalData = $env:APPDATA
+$originalLocal = $env:LOCALAPPDATA
+$fixture = Join-Path $env:TEMP ("0xTerm-gui-" + [guid]::NewGuid().ToString("N"))
+$env:APPDATA = $fixture
+$env:LOCALAPPDATA = $fixture
+$config = New-Item -ItemType Directory -Path (Join-Path $fixture "0xTerm") -Force
+Set-Content -Path (Join-Path $config.FullName "preferences.json") -Encoding utf8NoBOM -Value '{"appearance":{"close_behavior":2},"updates":{"auto":false}}'
+$gui = $null
+try {
 $gui = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path -Parent $Exe) -PassThru
 $guiPid = $gui.Id
 $shellPid = 0
-try {
     $deadline = (Get-Date).AddSeconds(35)
     $handle = [IntPtr]::Zero
     while ((Get-Date) -lt $deadline) {
@@ -102,18 +110,25 @@ try {
             throw "GUI executable --version mismatch: $out"
         }
     }
-    Write-Host "Windows GUI startup smoke passed"
+    $daemons = @(Get-CimInstance Win32_Process | Where-Object {
+        $_.ParentProcessId -eq $guiPid -and $_.CommandLine -match '--daemon'
+    })
+    if ($daemons.Count -ne 1) { throw "Expected one private daemon, found $($daemons.Count)" }
+    $server = Get-Process -Id $daemons[0].ProcessId -ErrorAction Stop
+    Write-Host "Full exit GUI=$guiPid daemon=$($server.Id) shell=$shellPid"
+    $gui.Refresh()
+    if (!$gui.CloseMainWindow() -or !$gui.WaitForExit(15000)) { throw "Window close timed out" }
+    if ($gui.ExitCode -ne 0) { throw "GUI exit code $($gui.ExitCode)" }
+    if (!$server.WaitForExit(10000)) { throw "Daemon survived full exit" }
+    if (!$shell.WaitForExit(10000)) { throw "Shell survived full exit" }
+    Write-Host "Windows GUI startup and full exit passed"
 } finally {
-    if ($guiPid -gt 0) {
-        Stop-Process -Id $guiPid -Force -ErrorAction SilentlyContinue
+    if ($gui -and !$gui.HasExited) { $gui.Kill() }
+    if ($server -and !$server.HasExited) {
+        try { Invoke-Cli -Path $Exe -Arguments @("--stop-daemon") | Out-Null }
+        catch { Write-Warning "Fixture cleanup failed: $_" }
     }
-    # Stop the detached daemon so the next installer test starts clean.
-    try {
-        if (Test-Path $Exe) {
-            Invoke-Cli -Path $Exe -Arguments @("--stop-daemon") | Out-Null
-        }
-    } catch {
-        Write-Host "Warning: could not stop daemon after GUI smoke: $_"
-    }
-    Start-Sleep -Milliseconds 300
+    $env:APPDATA = $originalData
+    $env:LOCALAPPDATA = $originalLocal
+    Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue
 }

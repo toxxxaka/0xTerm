@@ -9,6 +9,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+static RENDERER: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+pub fn set_renderer(renderer: &'static str) {
+    let _ = RENDERER.set(renderer);
+}
 fn root() -> Result<PathBuf> {
     let dir = xterm_core::platform::log_root()?;
     fs::create_dir_all(&dir)?;
@@ -42,16 +46,33 @@ pub fn activity(settings: &ActivitySettings, category: &str, action: &str, detai
         "detail": xterm_core::security::redact_text(detail),
     });
     let _ = writeln!(file, "{}", row);
-    // Bound activity storage (~1 MiB) and honour retention roughly by line count.
-    if fs::metadata(&path).is_ok_and(|m| m.len() > 1024 * 1024) {
+    drop(file);
+    // Trim on the first write of each run, then hourly or at the size cap.
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    use std::sync::atomic::Ordering;
+    if now().saturating_sub(LAST.load(Ordering::Relaxed)) >= 3600
+        || fs::metadata(&path).is_ok_and(|m| m.len() > 1024 * 1024)
+    {
+        LAST.store(now(), Ordering::Relaxed);
         if let Ok(text) = fs::read_to_string(&path) {
-            let keep: Vec<&str> = text.lines().rev().take(2000).collect();
-            let mut out = keep.into_iter().rev().collect::<Vec<_>>().join("\n");
-            out.push('\n');
-            let _ = fs::write(&path, out);
+            let cutoff = now().saturating_sub(settings.retention_days.clamp(1, 365) as u64 * 86400);
+            let mut rows: Vec<_> = text
+                .lines()
+                .rev()
+                .take(2000)
+                .filter(|l| {
+                    serde_json::from_str::<Value>(l)
+                        .ok()
+                        .and_then(|v| v["time"].as_u64())
+                        .is_none_or(|t| t >= cutoff)
+                })
+                .collect();
+            if rows.len() != text.lines().count() {
+                rows.reverse();
+                let _ = crate::session::atomic(&path, format!("{}\n", rows.join("\n")).as_bytes());
+            }
         }
     }
-    let _ = settings;
 }
 
 #[derive(Clone)]
@@ -124,13 +145,16 @@ fn parse_line(line: &str, source: &str) -> Option<LogEntry> {
                 v
             }
         },
-        detail: field(&parts, "detail"),
+        detail: xterm_core::security::redact_text(
+            line.split_once(" detail=").map_or("", |(_, detail)| detail),
+        ),
         source: source.into(),
     })
 }
 pub fn read_system(take: usize) -> Vec<LogEntry> {
     let mut rows = read_log_file("application.log", take);
     rows.extend(read_log_file("startup.log", take));
+    rows.extend(read_log_file("daemon.log", take));
     rows.sort_by_key(|r| r.time);
     if rows.len() > take {
         rows.split_off(rows.len() - take)
@@ -187,6 +211,21 @@ pub fn diagnostic_report() -> Result<(PathBuf, String)> {
         std::env::consts::OS,
         std::env::consts::ARCH
     ));
+    report.push_str(&format!(
+        "renderer: {}\n",
+        RENDERER.get().unwrap_or(&"unknown")
+    ));
+    report.push_str(&format!("gui_pid: {}\n", std::process::id()));
+    for program in ["ssh", "ssh-keygen", "docker", "podman"] {
+        report.push_str(&format!(
+            "{program}: {}\n",
+            if crate::exec::available(program) {
+                "available"
+            } else {
+                "missing"
+            }
+        ));
+    }
     report.push_str(&format!("vault: {}\n", crate::vault::vault_kind()));
     report.push_str(&format!(
         "on_battery: {:?}\n",

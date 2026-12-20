@@ -62,9 +62,13 @@ $skip = if (Test-Path $logPath) { @(Get-Content -Path $logPath).Count } else { 0
 Write-Host "Keyboard test: foreground=$focused pid=$ProcessId logBase=$skip"
 
 # 1) Extended ordinary typing without modifiers — must not dispatch any shortcut.
-foreach ($ch in "the quick brown fox jumps over the lazy dog 0123456789 abcdefghijklmnopqrstuvwxyz".ToCharArray()) {
+foreach ($ch in "the quick brown fox jumps over the lazy dog 0123456789 abcdefghijklmnopqrstuvwxyz cat /etc/os-release".ToCharArray()) {
     if ($ch -eq ' ') {
         $vk = [byte]0x20
+    } elseif ($ch -eq '/') {
+        $vk = [byte]0xBF
+    } elseif ($ch -eq '-') {
+        $vk = [byte]0xBD
     } elseif ($ch -ge 'a' -and $ch -le 'z') {
         $vk = [byte]([int][char]::ToUpperInvariant($ch))
     } elseif ($ch -ge '0' -and $ch -le '9') {

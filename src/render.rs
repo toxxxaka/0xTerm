@@ -5,6 +5,12 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stro
 use crate::colors::{self, BACKGROUND, CURSOR};
 use crate::terminal::TerminalBackend;
 
+pub fn terminal_font(ctx: &egui::Context, size: f32) -> FontId {
+    let family = ctx
+        .data(|d| d.get_temp::<egui::FontFamily>(egui::Id::unique("terminal-family")))
+        .unwrap_or(egui::FontFamily::Monospace);
+    FontId::new(size, family)
+}
 #[derive(Clone)]
 struct StyledCell {
     text: char,
@@ -49,6 +55,7 @@ struct FrameKey {
     origin: (u32, u32),
     scheme: colors::Scheme,
     pixels_per_point: u32,
+    family: egui::FontFamily,
     search_open: bool,
 }
 
@@ -98,7 +105,9 @@ pub fn draw_terminal_cached(
     } = *view;
     let painter = ui.painter().with_clip_rect(ui.max_rect());
     let pixels_per_point = ui.ctx().pixels_per_point();
+    let font_id = terminal_font(ui.ctx(), font_size);
     let key = FrameKey {
+        family: font_id.family.clone(),
         content_revision: backend.revision.load(std::sync::atomic::Ordering::Acquire),
         view_revision: backend.view_revision(),
         columns,
@@ -127,7 +136,6 @@ pub fn draw_terminal_cached(
     }
 
     let bg = scheme.palette().0;
-    let font_id = FontId::monospace(font_size);
 
     let cursor = backend.with_term(|term| {
         let content = term.renderable_content();

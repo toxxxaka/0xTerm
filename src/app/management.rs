@@ -197,7 +197,7 @@ impl Manager {
         }
         Ok(())
     }
-    fn tasks(&mut self, ui: &mut Ui) -> Result<()> {
+    fn tasks(&mut self, ui: &mut Ui, en: bool) -> Result<()> {
         let data = self.data.as_ref().unwrap();
         if let Some((id, _)) = &self.log {
             if let Some(task) = data.tasks.iter().find(|t| t.process.id == *id).cloned() {
@@ -209,26 +209,61 @@ impl Manager {
             ui.selectable_value(
                 &mut self.planning,
                 false,
-                format!("Запуски · {}", data.tasks.len()),
+                format!(
+                    "{} · {}",
+                    if en { "Runs" } else { "Запуски" },
+                    data.tasks.len()
+                ),
             );
             if let Some(s) = &self.schedules {
                 ui.selectable_value(
                     &mut self.planning,
                     true,
-                    format!("Планировщик · {}", s.len()),
+                    format!(
+                        "{} · {}",
+                        if en {
+                            "Schedules"
+                        } else {
+                            "Планировщик"
+                        },
+                        s.len()
+                    ),
                 );
-                ui.checkbox(&mut self.desktop, "Системное уведомление")
-                    .on_hover_text("notify-send передаст название и статус задачи рабочему столу");
+                ui.checkbox(
+                    &mut self.desktop,
+                    if en {
+                        "Desktop notification"
+                    } else {
+                        "Системное уведомление"
+                    },
+                )
+                .on_hover_text("notify-send передаст название и статус задачи рабочему столу");
             } else {
                 ui.small("Для планировщика обновите демон");
             }
         });
-        ui.small("Команды локальной оболочки на этом компьютере. Расписания действуют до остановки демона.");
+        ui.small(if en{"Commands run locally. Schedules last until the daemon stops."}else{"Команды локальной оболочки на этом компьютере. Расписания действуют до остановки демона."});
         egui::Grid::new("new-task").num_columns(2).show(ui, |ui| {
             for (label, field, hint) in [
-                ("Название", &mut self.name, "Сборка"),
-                ("Каталог", &mut self.dir, "Абсолютный путь"),
-                ("Команда", &mut self.command, "cargo build --release"),
+                (
+                    if en { "Name" } else { "Название" },
+                    &mut self.name,
+                    if en { "Build" } else { "Сборка" },
+                ),
+                (
+                    if en { "Directory" } else { "Каталог" },
+                    &mut self.dir,
+                    if en {
+                        "Absolute path"
+                    } else {
+                        "Абсолютный путь"
+                    },
+                ),
+                (
+                    if en { "Command" } else { "Команда" },
+                    &mut self.command,
+                    "cargo build --release",
+                ),
             ] {
                 ui.label(label);
                 ui.add(
@@ -260,9 +295,17 @@ impl Manager {
             .add_enabled(
                 !self.command.trim().is_empty(),
                 egui::Button::new(if self.planning {
-                    "Запланировать"
+                    if en {
+                        "Schedule"
+                    } else {
+                        "Запланировать"
+                    }
                 } else {
-                    "Запустить в фоне"
+                    if en {
+                        "Run in background"
+                    } else {
+                        "Запустить в фоне"
+                    }
                 }),
             )
             .clicked()
@@ -351,7 +394,11 @@ impl Manager {
         }
         let mut open = None;
         if data.tasks.is_empty() {
-            ui.label("Пока нет запусков");
+            ui.label(if en {
+                "No runs yet"
+            } else {
+                "Пока нет запусков"
+            });
         }
         egui::ScrollArea::vertical()
             .max_height((ui.ctx().content_rect().height() - 285.).clamp(70., 280.))
@@ -360,14 +407,21 @@ impl Manager {
                     let p = &task.process;
                     ui.push_id(p.id, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            if ui.button("Вывод").clicked() {
+                            if ui.button(if en { "Output" } else { "Вывод" }).clicked() {
                                 open = Some(p.id);
                             }
                             ui.strong(format!("#{}  {}", p.id, task.spec.name));
                             ui.monospace(duration(task.elapsed));
                             if let Some(exit) = &p.exit {
                                 ui.label(exit);
-                                if ui.small_button("Удалить…").clicked() {
+                                if ui
+                                    .small_button(if en {
+                                        "Remove…"
+                                    } else {
+                                        "Удалить…"
+                                    })
+                                    .clicked()
+                                {
                                     self.pending = Some(Intent::Remove(p.id));
                                 }
                             } else {
@@ -375,7 +429,10 @@ impl Manager {
                                     Color32::LIGHT_GREEN,
                                     format!("PID {}", p.pid.unwrap_or_default()),
                                 );
-                                if ui.small_button("Стоп…").clicked() {
+                                if ui
+                                    .small_button(if en { "Stop…" } else { "Стоп…" })
+                                    .clicked()
+                                {
                                     self.pending = Some(Intent::Stop(p.id));
                                 }
                             }
@@ -391,6 +448,7 @@ impl Manager {
 }
 impl TerminalApp {
     pub(super) fn manage(&mut self, ui: &mut Ui, kind: Action) -> Result<bool> {
+        let en = self.extras.prefs.appearance.english;
         let m = &mut self.extras.manager;
         if let Some(intent) = m.pending {
             let warning=match intent{
@@ -400,15 +458,17 @@ impl TerminalApp {
                 Intent::Shutdown=>"Завершить все панели и задачи во всех пространствах, остановить демон и закрыть окно? Расписания, несохранённые данные и журналы будут потеряны.".into(),
                 Intent::Restart=>"Завершить все процессы и перезапустить демон? Раскладка откроется с новыми оболочками. Задачи, расписания и их вывод будут потеряны.".into(),
             };
-            ui.label(warning);
-            if ui.button("Отмена").clicked() {
+            let decision = confirm(
+                ui.ctx(),
+                "task-intent",
+                "Confirm action",
+                &warning,
+                "Confirm",
+            );
+            if decision.is_some() {
                 m.pending = None;
             }
-            if ui
-                .button(RichText::new("Подтвердить").color(Color32::LIGHT_RED))
-                .clicked()
-            {
-                m.pending = None;
+            if decision == Some(true) {
                 m.refresh = None;
                 match intent {
                     Intent::Cancel(id) => {
@@ -456,7 +516,7 @@ impl TerminalApp {
             egui::ScrollArea::vertical()
                 .id_salt("task-form")
                 .max_height((ui.ctx().content_rect().height() - 130.).max(95.))
-                .show(ui, |ui| m.tasks(ui))
+                .show(ui, |ui| m.tasks(ui, en))
                 .inner?;
             return Ok(false);
         }
@@ -467,14 +527,28 @@ impl TerminalApp {
             .filter(|t| t.process.exit.is_none())
             .count();
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(Color32::LIGHT_GREEN, "● Работает");
+            ui.colored_label(
+                Color32::LIGHT_GREEN,
+                if en {
+                    "● Running"
+                } else {
+                    "● Работает"
+                },
+            );
             ui.monospace(format!("PID {}   ·   {}", data.pid, duration(data.uptime)));
         });
         ui.label(format!(
-            "Панелей {}    ·    Задач в работе {} из {}    ·    Буфер {:.1} МиБ",
+            "{} {}    ·    {} {}/{}    ·    {} {:.1} MiB",
+            if en { "Panes" } else { "Панелей" },
             data.panels.len(),
+            if en {
+                "Running tasks"
+            } else {
+                "Задач в работе"
+            },
             running,
             data.tasks.len(),
+            if en { "Buffer" } else { "Буфер" },
             data.history_bytes as f64 / 1048576.
         ));
         ui.small(xterm_core::Endpoint::current()?.0.display().to_string());
@@ -493,13 +567,35 @@ impl TerminalApp {
                 }
             });
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Отсоединить окно").clicked() {
+            if ui
+                .button(if en {
+                    "Detach window"
+                } else {
+                    "Отсоединить окно"
+                })
+                .clicked()
+            {
+                m.quitting = true;
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            if ui.button("Перезапустить…").clicked() {
+            if ui
+                .button(if en {
+                    "Restart…"
+                } else {
+                    "Перезапустить…"
+                })
+                .clicked()
+            {
                 m.pending = Some(Intent::Restart);
             }
-            if ui.button("Остановить и выйти…").clicked() {
+            if ui
+                .button(if en {
+                    "Stop and exit…"
+                } else {
+                    "Остановить и выйти…"
+                })
+                .clicked()
+            {
                 m.pending = Some(Intent::Shutdown);
             }
         });

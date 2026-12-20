@@ -264,7 +264,12 @@ impl TerminalApp {
             self.tabs.push(Tab::new(pane));
         }
         self.reveal = true;
-        self.extras.notice = "Подключено к демону xTerm".into();
+        self.extras.notice = if self.extras.prefs.appearance.english {
+            "Reconnected to daemon"
+        } else {
+            "Подключено к демону xTerm"
+        }
+        .into();
         Ok(())
     }
 }
@@ -386,7 +391,8 @@ mod tests {
         assert_eq!(remaining.len(), 1);
         assert_ne!(remaining[0].pid, Some(pid));
         b.close(true, &ctx);
-        assert!(crate::ipc::list().unwrap().0.is_empty());
+        assert!(b.extras.manager.quitting);
+        assert!(crate::ipc::list().is_err(), "empty daemon must exit");
     }
 
     #[test]

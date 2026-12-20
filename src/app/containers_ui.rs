@@ -68,7 +68,7 @@ pub(super) struct Manager {
     exec_command: String,
     /// Ожидает подтверждения удаления (необратимое действие).
     pending_delete: Option<String>,
-    delete_focus_done: bool,
+
     /// Контейнер, созданный в фоне: открыть панель после завершения задачи.
     pending_open: Option<(Engine, String)>,
     search: String,
@@ -203,9 +203,17 @@ pub(super) fn containers_ui(app: &mut TerminalApp, ui: &mut Ui, _d: &mut Dialog)
             app.extras.containers.job.as_ref().unwrap().0.label(),
         );
     }
-    engine_status_rows(&mut app.extras.containers, ui);
+    engine_status_rows(
+        &mut app.extras.containers,
+        ui,
+        app.extras.prefs.appearance.english,
+    );
     ui.separator();
-    view_switch(&mut app.extras.containers, ui);
+    view_switch(
+        &mut app.extras.containers,
+        ui,
+        app.extras.prefs.appearance.english,
+    );
     match app.extras.containers.view {
         View::Containers => containers_list(app, ui)?,
         View::Images => images_list(app, ui)?,
@@ -215,7 +223,7 @@ pub(super) fn containers_ui(app: &mut TerminalApp, ui: &mut Ui, _d: &mut Dialog)
     Ok(false)
 }
 
-fn engine_status_rows(m: &mut Manager, ui: &mut Ui) {
+fn engine_status_rows(m: &mut Manager, ui: &mut Ui, en: bool) {
     for status in &m.statuses {
         ui.horizontal_wrapped(|ui| {
             let (icon, color) = if status.server_ok {
@@ -231,30 +239,56 @@ fn engine_status_rows(m: &mut Manager, ui: &mut Ui) {
                 status.engine.bin(),
                 if status.program.is_some() {
                     if status.server_ok {
-                        "подключён"
+                        if en {
+                            "connected"
+                        } else {
+                            "подключён"
+                        }
                     } else {
-                        "демон недоступен"
+                        if en {
+                            "daemon unavailable"
+                        } else {
+                            "демон недоступен"
+                        }
                     }
                 } else {
-                    "не найден"
+                    if en {
+                        "missing"
+                    } else {
+                        "не найден"
+                    }
                 }
             ));
             if !status.client_version.is_empty() {
                 ui.weak(status.client_version.clone());
             }
             if let Some(hint) = &status.hint {
-                ui.weak(RichText::new(hint.clone()).small());
+                ui.weak(
+                    RichText::new(if en && status.program.is_none() {
+                        "Install the engine or add it to PATH".to_string()
+                    } else {
+                        hint.clone()
+                    })
+                    .small(),
+                );
             }
         });
     }
 }
 
-fn view_switch(m: &mut Manager, ui: &mut Ui) {
+fn view_switch(m: &mut Manager, ui: &mut Ui, en: bool) {
     ui.horizontal(|ui| {
         for (view, title) in [
-            (View::Containers, "Контейнеры"),
-            (View::Images, "Образы"),
-            (View::Create, "Создать"),
+            (
+                View::Containers,
+                if en {
+                    "Containers"
+                } else {
+                    "Контейнеры"
+                },
+            ),
+            (View::Images, if en { "Images" } else { "Образы" }),
+            (View::Create, if en { "Create" } else { "Создать" }),
         ] {
             if ui
                 .add(egui::Button::new(title).selected(m.view == view))
@@ -266,7 +300,7 @@ fn view_switch(m: &mut Manager, ui: &mut Ui) {
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if !m.busy() && ui.button("Обновить").clicked() {
+            if !m.busy() && ui.button(if en { "Refresh" } else { "Обновить" }).clicked() {
                 m.statuses = containers::available_engines();
                 m.refresh();
             }
@@ -281,38 +315,20 @@ fn delete_confirm_dialog(app: &mut TerminalApp, ui: &mut Ui) {
         return;
     };
     let engine = app.extras.containers.detected();
-    let mut confirmed = false;
-    egui::Modal::new(egui::Id::unique(("confirm-container-delete", id.clone()))).show(
+    let Some(yes) = confirm(
         ui.ctx(),
-        |ui| {
-            ui.set_width(390.);
-            ui.heading("Удалить контейнер?");
-            ui.label(format!(
-                "Контейнер {} будет удалён вместе со всеми его данными. Действие необратимо.",
-                &id[..id.len().min(12)]
-            ));
-            ui.horizontal(|ui| {
-                let cancel = ui.button("Отмена (Esc)");
-                if cancel.clicked() {
-                    ui.close();
-                }
-                if !app.extras.containers.delete_focus_done {
-                    cancel.request_focus();
-                    app.extras.containers.delete_focus_done = true;
-                }
-                if ui
-                    .button(RichText::new("Удалить").color(Color32::LIGHT_RED))
-                    .clicked()
-                {
-                    ui.close();
-                    confirmed = true;
-                }
-            });
-        },
-    );
-    if confirmed {
-        app.extras.containers.pending_delete = None;
-        app.extras.containers.delete_focus_done = false;
+        ("container", &id),
+        "Remove container?",
+        &format!(
+            "Container {} will be removed. This cannot be undone.",
+            &id[..id.len().min(12)]
+        ),
+        "Remove",
+    ) else {
+        return;
+    };
+    app.extras.containers.pending_delete = None;
+    if yes {
         app.extras
             .containers
             .start(Job::Action(id.clone()), move || {
@@ -323,17 +339,22 @@ fn delete_confirm_dialog(app: &mut TerminalApp, ui: &mut Ui) {
 }
 
 fn containers_list(app: &mut TerminalApp, ui: &mut Ui) -> Result<()> {
+    let en = app.extras.prefs.appearance.english;
     let items = app.extras.containers.list.clone();
     let query = app.extras.containers.search.to_lowercase();
     let engine = app.extras.containers.detected();
     let busy = app.extras.containers.busy();
 
     ui.horizontal(|ui| {
-        ui.label("Поиск:");
+        ui.label(if en { "Search" } else { "Поиск:" });
         ui.text_edit_singleline(&mut app.extras.containers.search);
     });
     if items.is_empty() {
-        ui.weak("Контейнеров нет. Создайте на вкладке «Создать» или загрузите образ.");
+        ui.weak(if en {
+            "No containers to display. Check engine availability above."
+        } else {
+            "Контейнеров нет. Создайте на вкладке «Создать» или загрузите образ."
+        });
         return Ok(());
     }
     egui::ScrollArea::vertical()
@@ -452,7 +473,6 @@ fn containers_list(app: &mut TerminalApp, ui: &mut Ui) -> Result<()> {
                                         // Необратимое действие: требуется явное
                                         // подтверждение отдельным диалогом.
                                         app.extras.containers.pending_delete = Some(id);
-                                        app.extras.containers.delete_focus_done = false;
                                     }
                                 });
                             });

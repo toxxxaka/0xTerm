@@ -26,6 +26,7 @@ pub enum Cmd {
 }
 
 pub struct TransferJob {
+    overwrite: bool,
     pub id: u64,
     pub local: PathBuf,
     pub remote: String,
@@ -108,6 +109,7 @@ pub struct DeleteTarget {
 }
 
 pub(super) struct Manager {
+    english: bool,
     pub connected: Option<String>,
     cmd: Option<tokio::sync::mpsc::UnboundedSender<Cmd>>,
     events: Option<Receiver<Ev>>,
@@ -132,7 +134,7 @@ pub(super) struct Manager {
     rename_text: String,
     /// Ожидающее подтверждения удаление.
     confirm_delete: Option<DeleteTarget>,
-    delete_focus_done: bool,
+
     /// Свойства выбранного файла (монопольно).
     properties: Option<String>,
 }
@@ -140,9 +142,10 @@ pub(super) struct Manager {
 impl Default for Manager {
     fn default() -> Self {
         Self {
+            english: false,
             connected: None,
             confirm_delete: None,
-            delete_focus_done: false,
+
             cmd: None,
             events: None,
             worker: None,
@@ -169,6 +172,20 @@ impl Default for Manager {
 }
 
 impl Manager {
+    pub(super) fn choose(&mut self, id: u64) -> Result<()> {
+        anyhow::ensure!(
+            self.connected.is_none()
+                || self.hosts.get(self.chosen_host).is_some_and(|h| h.id == id),
+            "Disconnect the active SFTP host before switching"
+        );
+        self.hosts = crate::ssh::load()?;
+        self.chosen_host = self
+            .hosts
+            .iter()
+            .position(|h| h.id == id)
+            .context("Host unavailable")?;
+        Ok(())
+    }
     fn send(&self, cmd: Cmd) {
         if let Some(tx) = &self.cmd {
             let _ = tx.send(cmd);
@@ -208,6 +225,15 @@ impl Manager {
             });
             return;
         }
+        self.queue_sources(upload, sources, target_dir, overwrite);
+    }
+    fn queue_sources(
+        &mut self,
+        upload: bool,
+        sources: Vec<String>,
+        target_dir: String,
+        overwrite: bool,
+    ) {
         let mut count = 0;
         for src in sources {
             let name = src.rsplit(['/', '\\']).next().unwrap_or(&src).to_string();
@@ -226,11 +252,16 @@ impl Manager {
             }
             let id = self.next_id;
             self.next_id += 1;
-            let local = PathBuf::from(&src);
+            let (local, remote) = if upload {
+                (PathBuf::from(&src), target.clone())
+            } else {
+                (PathBuf::from(&target), src.clone())
+            };
             let job = TransferJob {
+                overwrite,
                 id,
                 local: local.clone(),
-                remote: target.clone(),
+                remote,
                 cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             };
             self.queue.push(Transfer {
@@ -268,6 +299,9 @@ impl Manager {
     }
 
     pub(super) fn disconnect_ui(&mut self) {
+        for t in &self.queue {
+            t.cancel.store(true, Ordering::Relaxed);
+        }
         self.send(Cmd::Disconnect);
         self.connected = None;
         self.remote_entries.clear();
@@ -317,6 +351,8 @@ impl Manager {
         while let Some(Ok(event)) = self.events.as_ref().map(|rx| rx.try_recv()) {
             match event {
                 Ev::Connected { summary, home } => {
+                    self.refresh_local();
+                    self.message.clear();
                     self.connected = Some(summary);
                     self.remote_path = home.clone();
                     self.send(Cmd::List(home));
@@ -365,7 +401,15 @@ impl Manager {
                     } else if let Some(t) = self.queue.iter_mut().find(|t| t.id == id) {
                         t.state = match outcome {
                             Ok(message) => {
-                                self.message = message;
+                                self.message = if self.english {
+                                    message.replacen("Загружено", "Uploaded", 1).replacen(
+                                        "Скачано",
+                                        "Downloaded",
+                                        1,
+                                    )
+                                } else {
+                                    message
+                                };
                                 TransferState::Done
                             }
                             Err(error) => {
@@ -376,6 +420,8 @@ impl Manager {
                                 }
                             }
                         };
+                        self.refresh_local();
+                        self.refresh_remote();
                     }
                 }
                 Ev::Notice(text) => self.message = text,
@@ -424,9 +470,9 @@ async fn worker_loop(
                     }
                 };
                 match sftpnet::Client::connect(&params, store).await {
-                    Ok(client) => {
-                        let client = Arc::new(client);
-                        let home = client.home().await.unwrap_or_else(|_| "/".into());
+                    Ok(connected) => {
+                        let home = connected.home().await.unwrap_or_else(|_| "/".into());
+                        client = Some(Arc::new(connected));
                         let summary = format!("{}@{}:{}", params.user, params.host, params.port);
                         let _ = ev_tx.send(Ev::Connected { summary, home });
                     }
@@ -491,31 +537,39 @@ async fn worker_loop(
             }
             Cmd::Upload(job) => {
                 let Some(c) = client.clone() else { continue };
-                let permit = semaphore.clone().acquire_owned().await;
-                let _ = ev_tx.send(Ev::Started {
-                    id: job.id,
-                    total: 0,
+                let semaphore = semaphore.clone();
+                let ev_tx = ev_tx.clone();
+                tokio::spawn(async move {
+                    let permit = semaphore.acquire_owned().await;
+                    let _ = ev_tx.send(Ev::Started {
+                        id: job.id,
+                        total: 0,
+                    });
+                    let outcome = run_upload(&c, &job, &ev_tx).await;
+                    let _ = ev_tx.send(Ev::Finished {
+                        id: job.id,
+                        outcome,
+                    });
+                    drop(permit);
                 });
-                let outcome = run_upload(&c, &job, &ev_tx).await;
-                let _ = ev_tx.send(Ev::Finished {
-                    id: job.id,
-                    outcome,
-                });
-                drop(permit);
             }
             Cmd::Download(job) => {
                 let Some(c) = client.clone() else { continue };
-                let permit = semaphore.clone().acquire_owned().await;
-                let _ = ev_tx.send(Ev::Started {
-                    id: job.id,
-                    total: 0,
+                let semaphore = semaphore.clone();
+                let ev_tx = ev_tx.clone();
+                tokio::spawn(async move {
+                    let permit = semaphore.acquire_owned().await;
+                    let _ = ev_tx.send(Ev::Started {
+                        id: job.id,
+                        total: 0,
+                    });
+                    let outcome = run_download(&c, &job, &ev_tx).await;
+                    let _ = ev_tx.send(Ev::Finished {
+                        id: job.id,
+                        outcome,
+                    });
+                    drop(permit);
                 });
-                let outcome = run_download(&c, &job, &ev_tx).await;
-                let _ = ev_tx.send(Ev::Finished {
-                    id: job.id,
-                    outcome,
-                });
-                drop(permit);
             }
         }
     }
@@ -558,11 +612,25 @@ async fn run_upload(
     let progress = throttle_progress(ev_tx, job.id);
     let result = if is_dir {
         client
-            .upload_dir(&sftp, &job.local, &job.remote, &job.cancel, &progress)
+            .upload_dir(
+                &sftp,
+                &job.local,
+                &job.remote,
+                &job.cancel,
+                &progress,
+                job.overwrite,
+            )
             .await
     } else {
         client
-            .upload(&sftp, &job.local, &job.remote, &job.cancel, &progress)
+            .upload(
+                &sftp,
+                &job.local,
+                &job.remote,
+                &job.cancel,
+                &progress,
+                job.overwrite,
+            )
             .await
     };
     result
@@ -590,11 +658,25 @@ async fn run_download(
     let progress = throttle_progress(ev_tx, job.id);
     let result = if is_dir {
         client
-            .download_dir(&sftp, &job.remote, &job.local, &job.cancel, &progress)
+            .download_dir(
+                &sftp,
+                &job.remote,
+                &job.local,
+                &job.cancel,
+                &progress,
+                job.overwrite,
+            )
             .await
     } else {
         client
-            .download(&sftp, &job.remote, &job.local, &job.cancel, &progress)
+            .download(
+                &sftp,
+                &job.remote,
+                &job.local,
+                &job.cancel,
+                &progress,
+                job.overwrite,
+            )
             .await
     };
     result
@@ -608,50 +690,17 @@ fn delete_confirm_dialog(app: &mut TerminalApp, ui: &mut Ui) {
     let Some(target) = app.extras.sftp_manager.confirm_delete.clone() else {
         return;
     };
-    let mut confirmed = false;
-    let mut cancelled = false;
-    egui::Modal::new(egui::Id::unique((
-        "sftp-confirm-delete",
-        target.path.clone(),
-    )))
-    .show(ui.ctx(), |ui| {
-        ui.set_width(390.);
-        ui.heading(if target.remote {
-            "Удалить на сервере?"
-        } else {
-            "Удалить локально?"
-        });
-        ui.label(format!(
-            "{} будет удалён{} без возможности восстановления.",
-            target.path,
-            if target.is_dir {
-                " со всем содержимым"
-            } else {
-                ""
-            }
-        ));
-        ui.horizontal(|ui| {
-            let cancel = ui.button("Отмена (Esc)");
-            if cancel.clicked() {
-                ui.close();
-                cancelled = true;
-            }
-            if !app.extras.sftp_manager.delete_focus_done {
-                cancel.request_focus();
-                app.extras.sftp_manager.delete_focus_done = true;
-            }
-            if ui
-                .button(RichText::new("Удалить").color(Color32::LIGHT_RED))
-                .clicked()
-            {
-                ui.close();
-                confirmed = true;
-            }
-        });
-    });
-    if confirmed {
-        app.extras.sftp_manager.confirm_delete = None;
-        app.extras.sftp_manager.delete_focus_done = false;
+    let Some(yes) = confirm(
+        ui.ctx(),
+        ("sftp", &target.path),
+        "Delete file or directory?",
+        &target.path,
+        "Delete permanently",
+    ) else {
+        return;
+    };
+    app.extras.sftp_manager.confirm_delete = None;
+    if yes {
         if target.remote {
             app.extras
                 .sftp_manager
@@ -678,14 +727,16 @@ fn delete_confirm_dialog(app: &mut TerminalApp, ui: &mut Ui) {
             "delete.confirmed",
             &format!("remote={} dir={}", target.remote, target.is_dir),
         );
-    } else if cancelled {
-        app.extras.sftp_manager.confirm_delete = None;
-        app.extras.sftp_manager.delete_focus_done = false;
     }
 }
 
 pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
+    app.extras.sftp_manager.english = app.extras.prefs.appearance.english;
     app.extras.sftp_manager.poll();
+    if app.extras.sftp_manager.worker.is_some() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
+    }
 
     // Панель подключения и общие настройки (без заимствования менеджера).
     let mut settings_changed = false;
@@ -697,11 +748,22 @@ pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
                     Color32::LIGHT_GREEN,
                     format!("● {}", m.connected.as_deref().unwrap_or("")),
                 );
-                if ui.small_button("Отключиться").clicked() {
+                if ui
+                    .small_button(if m.english {
+                        "Disconnect"
+                    } else {
+                        "Отключиться"
+                    })
+                    .clicked()
+                {
                     m.disconnect_ui();
                 }
                 if ui
-                    .small_button("Deploy ключ")
+                    .small_button(if m.english {
+                        "Deploy key"
+                    } else {
+                        "Deploy ключ"
+                    })
                     .on_hover_text("Добавить публичный ключ профиля в authorized_keys на сервере")
                     .clicked()
                 {
@@ -711,7 +773,11 @@ pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
                     }
                 }
             } else {
-                ui.label("Подключение:");
+                ui.label(if m.english {
+                    "Connection"
+                } else {
+                    "Подключение:"
+                });
                 if m.hosts.is_empty() {
                     m.hosts = crate::ssh::load().unwrap_or_default();
                 }
@@ -724,22 +790,32 @@ pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
                     .selected_text(if m.chosen_host < options.len() {
                         options[m.chosen_host].clone()
                     } else {
-                        "Выберите хост".into()
+                        (if m.english {
+                            "Choose a host"
+                        } else {
+                            "Выберите хост"
+                        })
+                        .into()
                     })
                     .show_ui(ui, |ui| {
                         for (i, title) in options.iter().enumerate() {
                             ui.selectable_value(&mut m.chosen_host, i, title);
                         }
                     });
-                if ui.button("Подключить SFTP").clicked() {
-                    let mut chosen = m.hosts.get(m.chosen_host).cloned();
-                    if let Some(host) = chosen.as_mut() {
-                        if let Ok(full) = crate::ssh::find(host.id) {
-                            host.password = full.password;
-                            host.passphrase = full.passphrase;
-                        }
-                    }
-                    match connect_params(chosen) {
+                if ui
+                    .button(if m.english {
+                        "Connect SFTP"
+                    } else {
+                        "Подключить SFTP"
+                    })
+                    .clicked()
+                {
+                    let chosen = m
+                        .hosts
+                        .get(m.chosen_host)
+                        .map(|host| crate::ssh::find(host.id))
+                        .transpose();
+                    match chosen.and_then(connect_params) {
                         Ok(params) => {
                             m.queue.clear();
                             m.start_worker(params);
@@ -749,10 +825,21 @@ pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
                 }
             }
             ui.separator();
-            ui.checkbox(&mut m.show_hidden, "Скрытые");
-            ui.label("Фильтр:");
+            ui.checkbox(
+                &mut m.show_hidden,
+                if m.english {
+                    "Hidden"
+                } else {
+                    "Скрытые"
+                },
+            );
+            ui.label(if m.english { "Filter" } else { "Фильтр:" });
             ui.text_edit_singleline(&mut m.filter);
-            ui.label("Потоков:");
+            ui.label(if m.english {
+                "Parallel"
+            } else {
+                "Потоков:"
+            });
             if ui
                 .add(egui::DragValue::new(&mut m.parallel).range(1..=4))
                 .changed()
@@ -771,9 +858,16 @@ pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
     if app.extras.sftp_manager.connected.is_some() {
         let avail = ui.available_size();
         let half = ((avail.x - 24.) / 2.).max(220.);
-        local_panel(app, ui, half);
-        ui.separator();
-        remote_panel(app, ui, half)?;
+        if avail.x > 640. {
+            ui.columns(2, |cols| {
+                local_panel(app, &mut cols[0], half);
+                remote_panel(app, &mut cols[1], half)
+            })?;
+        } else {
+            local_panel(app, ui, half);
+            ui.separator();
+            remote_panel(app, ui, half)?;
+        }
         ui.separator();
         drop_zone(app, ui)?;
         queue_panel(app, ui);
@@ -786,11 +880,16 @@ pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
 
 fn connect_params(saved: Option<crate::ssh::Connection>) -> Result<ConnectParams> {
     let host = saved.ok_or_else(|| anyhow::anyhow!("Выберите сохранённый SSH-хост"))?;
+    anyhow::ensure!(
+        host.proxy_jump.is_empty(),
+        "Native SFTP cannot route through ProxyJump. No direct connection was attempted."
+    );
     Ok(ConnectParams {
         host: host.host.clone(),
         port: host.port,
         user: if host.user.is_empty() {
-            "root".into()
+            std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" })
+                .context("Set a username for SFTP")?
         } else {
             host.user.clone()
         },
@@ -816,19 +915,61 @@ fn local_panel(app: &mut TerminalApp, ui: &mut Ui, width: f32) {
     #[allow(clippy::needless_borrow)]
     let m = &mut app.extras.sftp_manager;
     ui.vertical(|ui| {
-        ui.strong("Локально");
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(if m.english {
+                "Local"
+            } else {
+                "Локально"
+            });
+            if ui
+                .add_enabled(
+                    !m.local_selected.is_empty(),
+                    egui::Button::new(if m.english {
+                        "Upload"
+                    } else {
+                        "Загрузить"
+                    }),
+                )
+                .clicked()
+            {
+                m.enqueue(
+                    true,
+                    m.local_selected
+                        .iter()
+                        .map(|n| m.local_path.join(n).display().to_string())
+                        .collect(),
+                    m.remote_path.clone(),
+                    false,
+                );
+            }
+        });
         ui.horizontal(|ui| {
-            if ui.small_button("⬆").on_hover_text("Вверх").clicked() {
+            if ui
+                .small_button("⬆")
+                .on_hover_text(if m.english { "Up" } else { "Вверх" })
+                .clicked()
+            {
                 if let Some(parent) = m.local_path.parent() {
                     m.local_path = parent.to_path_buf();
                     m.refresh_local();
                 }
             }
-            if ui.small_button("Обновить").clicked() {
+            if ui
+                .small_button(if m.english {
+                    "Refresh"
+                } else {
+                    "Обновить"
+                })
+                .clicked()
+            {
                 m.refresh_local();
             }
             if ui
-                .small_button("Создать каталог")
+                .small_button(if m.english {
+                    "New folder"
+                } else {
+                    "Создать каталог"
+                })
                 .on_hover_text("Новый каталог в текущем")
                 .clicked()
             {
@@ -839,7 +980,7 @@ fn local_panel(app: &mut TerminalApp, ui: &mut Ui, width: f32) {
                     Err(e) => m.message = format!("{e}"),
                 }
             }
-            ui.weak(short_path(&m.local_path.display().to_string()));
+            ui.add(egui::Label::new(short_path(&m.local_path.display().to_string())).truncate());
         });
         egui::ScrollArea::vertical()
             .id_salt("sftp-local")
@@ -895,18 +1036,39 @@ fn local_panel(app: &mut TerminalApp, ui: &mut Ui, width: f32) {
 }
 
 fn local_entry_menu(m: &mut Manager, ui: &mut Ui, name: &str, path: &Path, is_dir: bool) {
-    if ui.button("Загрузить на сервер").clicked() {
+    if ui
+        .button(if m.english {
+            "Upload"
+        } else {
+            "Загрузить на сервер"
+        })
+        .clicked()
+    {
         ui.close();
         let sources = vec![path.display().to_string()];
         let target = m.remote_path.clone();
         m.enqueue(true, sources, target, false);
     }
-    if ui.button("Переименовать…").clicked() {
+    if ui
+        .button(if m.english {
+            "Rename…"
+        } else {
+            "Переименовать…"
+        })
+        .clicked()
+    {
         ui.close();
         m.rename = Some((false, path.display().to_string(), name.to_owned()));
         m.rename_text = name.to_owned();
     }
-    if ui.button("Удалить").clicked() {
+    if ui
+        .button(if m.english {
+            "Delete"
+        } else {
+            "Удалить"
+        })
+        .clicked()
+    {
         ui.close();
         // Необратимое действие — через подтверждение.
         m.confirm_delete = Some(DeleteTarget {
@@ -915,7 +1077,14 @@ fn local_entry_menu(m: &mut Manager, ui: &mut Ui, name: &str, path: &Path, is_di
             remote: false,
         });
     }
-    if ui.button("Свойства").clicked() {
+    if ui
+        .button(if m.english {
+            "Properties"
+        } else {
+            "Свойства"
+        })
+        .clicked()
+    {
         ui.close();
         let meta = std::fs::metadata(path).ok();
         m.properties = Some(format!(
@@ -932,9 +1101,40 @@ fn remote_panel(app: &mut TerminalApp, ui: &mut Ui, width: f32) -> Result<()> {
     let m = &mut app.extras.sftp_manager;
     let mut open_terminal: Option<(u64, String)> = None;
     ui.vertical(|ui| {
-        ui.strong("Удалённо (SFTP)");
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(if m.english {
+                "Remote (SFTP)"
+            } else {
+                "Удалённо (SFTP)"
+            });
+            if ui
+                .add_enabled(
+                    !m.remote_selected.is_empty(),
+                    egui::Button::new(if m.english {
+                        "Download"
+                    } else {
+                        "Скачать"
+                    }),
+                )
+                .clicked()
+            {
+                m.enqueue(
+                    false,
+                    m.remote_selected
+                        .iter()
+                        .map(|n| format!("{}/{}", m.remote_path.trim_end_matches('/'), n))
+                        .collect(),
+                    m.local_path.display().to_string(),
+                    false,
+                );
+            }
+        });
         ui.horizontal(|ui| {
-            if ui.small_button("⬆").on_hover_text("Вверх").clicked() {
+            if ui
+                .small_button("⬆")
+                .on_hover_text(if m.english { "Up" } else { "Вверх" })
+                .clicked()
+            {
                 let parent = m
                     .remote_path
                     .trim_end_matches('/')
@@ -949,12 +1149,27 @@ fn remote_panel(app: &mut TerminalApp, ui: &mut Ui, width: f32) -> Result<()> {
                 m.remote_path = parent;
                 m.refresh_remote();
             }
-            if ui.small_button("Обновить").clicked() {
+            if ui
+                .small_button(if m.english {
+                    "Refresh"
+                } else {
+                    "Обновить"
+                })
+                .clicked()
+            {
                 m.refresh_remote();
             }
             if ui
-                .small_button("Каталог…")
-                .on_hover_text("Создать каталог")
+                .small_button(if m.english {
+                    "New folder…"
+                } else {
+                    "Каталог…"
+                })
+                .on_hover_text(if m.english {
+                    "New folder"
+                } else {
+                    "Создать каталог"
+                })
                 .clicked()
             {
                 let stamp = now_ms() % 10_000;
@@ -965,7 +1180,11 @@ fn remote_panel(app: &mut TerminalApp, ui: &mut Ui, width: f32) -> Result<()> {
                 m.send(Cmd::Mkdir(target));
             }
             if ui
-                .small_button("Терминал")
+                .small_button(if m.english {
+                    "Terminal"
+                } else {
+                    "Терминал"
+                })
                 .on_hover_text("Открыть SSH-панель в этом каталоге")
                 .clicked()
             {
@@ -974,7 +1193,7 @@ fn remote_panel(app: &mut TerminalApp, ui: &mut Ui, width: f32) -> Result<()> {
                     open_terminal = Some((id, m.remote_path.clone()));
                 }
             }
-            ui.weak(short_path(&m.remote_path));
+            ui.add(egui::Label::new(short_path(&m.remote_path)).truncate());
         });
         egui::ScrollArea::vertical()
             .id_salt("sftp-remote")
@@ -1018,9 +1237,9 @@ fn remote_panel(app: &mut TerminalApp, ui: &mut Ui, width: f32) -> Result<()> {
                             }
                             ui.weak(e.permissions_text());
                         });
-                        if remote_entry_menu(m, ui, &e, &path) {
-                            m.refresh_remote();
-                        }
+                        r.context_menu(|ui| {
+                            remote_entry_menu(m, ui, &e, &path);
+                        });
                     });
                 }
                 if let Some(path) = navigate {
@@ -1040,23 +1259,51 @@ fn remote_panel(app: &mut TerminalApp, ui: &mut Ui, width: f32) -> Result<()> {
 /// true — обновить список.
 fn remote_entry_menu(m: &mut Manager, ui: &mut Ui, e: &RemoteEntry, path: &str) -> bool {
     let refresh = false;
-    ui.menu_button("⋯", |ui| {
-        if ui.button("Копировать путь").clicked() {
+    ui.vertical(|ui| {
+        if ui
+            .button(if m.english {
+                "Copy path"
+            } else {
+                "Копировать путь"
+            })
+            .clicked()
+        {
             ui.close();
             ui.ctx().copy_text(path.to_owned());
         }
-        if ui.button("Скачать").clicked() {
+        if ui
+            .button(if m.english {
+                "Download"
+            } else {
+                "Скачать"
+            })
+            .clicked()
+        {
             ui.close();
             let sources = vec![path.to_owned()];
             let target = m.local_path.display().to_string();
             m.enqueue(false, sources, target, false);
         }
-        if ui.button("Переименовать…").clicked() {
+        if ui
+            .button(if m.english {
+                "Rename…"
+            } else {
+                "Переименовать…"
+            })
+            .clicked()
+        {
             ui.close();
             m.rename = Some((true, path.to_owned(), e.name.clone()));
             m.rename_text = e.name.clone();
         }
-        if ui.button("Удалить").clicked() {
+        if ui
+            .button(if m.english {
+                "Delete"
+            } else {
+                "Удалить"
+            })
+            .clicked()
+        {
             ui.close();
             // Необратимое действие — через подтверждение.
             m.confirm_delete = Some(DeleteTarget {
@@ -1065,7 +1312,14 @@ fn remote_entry_menu(m: &mut Manager, ui: &mut Ui, e: &RemoteEntry, path: &str) 
                 remote: true,
             });
         }
-        if ui.button("Свойства").clicked() {
+        if ui
+            .button(if m.english {
+                "Properties"
+            } else {
+                "Свойства"
+            })
+            .clicked()
+        {
             ui.close();
             m.properties = Some(format!(
                 "{}\nТип: {}\nРазмер: {}\nПрава: {}\nИзменён (unix): {}",
@@ -1107,12 +1361,34 @@ fn drop_zone(app: &mut TerminalApp, ui: &mut Ui) -> Result<()> {
 fn queue_panel(app: &mut TerminalApp, ui: &mut Ui) {
     let m = &mut app.extras.sftp_manager;
     ui.horizontal(|ui| {
-        ui.strong(format!("Очередь передач ({})", m.queue.len()));
-        if ui.small_button("Очистить завершённые").clicked() {
+        ui.strong(format!(
+            "{} ({})",
+            if m.english {
+                "Transfers"
+            } else {
+                "Очередь передач"
+            },
+            m.queue.len()
+        ));
+        if ui
+            .small_button(if m.english {
+                "Clear finished"
+            } else {
+                "Очистить завершённые"
+            })
+            .clicked()
+        {
             m.queue
                 .retain(|t| !matches!(t.state, TransferState::Done | TransferState::Cancelled));
         }
-        if ui.small_button("Повторить неудачные").clicked() {
+        if ui
+            .small_button(if m.english {
+                "Retry failed"
+            } else {
+                "Повторить неудачные"
+            })
+            .clicked()
+        {
             let failed: Vec<Transfer> = m
                 .queue
                 .iter()
@@ -1126,7 +1402,7 @@ fn queue_panel(app: &mut TerminalApp, ui: &mut Ui) {
                 } else {
                     PathBuf::from(target_dir_of(&t.to)).display().to_string()
                 };
-                m.enqueue(t.upload, sources, target, true);
+                m.enqueue(t.upload, sources, target, false);
             }
         }
     });
@@ -1160,21 +1436,53 @@ fn queue_panel(app: &mut TerminalApp, ui: &mut Ui) {
                             format_size(t.total),
                             format_size(t.speed)
                         ));
-                        if let Some(remaining) = (t.total - t.transferred).checked_div(t.speed) {
+                        if let Some(remaining) =
+                            t.total.saturating_sub(t.transferred).checked_div(t.speed)
+                        {
                             ui.weak(format!("осталось ~{remaining}с"));
                         }
                     } else {
                         let text = match &t.state {
-                            TransferState::Queued => "в очереди",
-                            TransferState::Done => "готово",
-                            TransferState::Cancelled => "отменено",
+                            TransferState::Queued => {
+                                if m.english {
+                                    "queued"
+                                } else {
+                                    "в очереди"
+                                }
+                            }
+                            TransferState::Done => {
+                                if m.english {
+                                    "complete"
+                                } else {
+                                    "готово"
+                                }
+                            }
+                            TransferState::Cancelled => {
+                                if m.english {
+                                    "cancelled"
+                                } else {
+                                    "отменено"
+                                }
+                            }
                             TransferState::Failed(e) => &e.chars().take(60).collect::<String>(),
-                            TransferState::Active => "передача…",
+                            TransferState::Active => {
+                                if m.english {
+                                    "transferring…"
+                                } else {
+                                    "передача…"
+                                }
+                            }
                         };
                         ui.weak(text);
                     }
                     if matches!(t.state, TransferState::Active | TransferState::Queued)
-                        && ui.small_button("Отменить").clicked()
+                        && ui
+                            .small_button(if m.english {
+                                "Cancel"
+                            } else {
+                                "Отменить"
+                            })
+                            .clicked()
                     {
                         t.cancel.store(true, Ordering::Relaxed);
                     }
@@ -1197,9 +1505,16 @@ fn rename_dialog(app: &mut TerminalApp, ui: &mut Ui) {
     ui.label(short_path(&path));
     ui.text_edit_singleline(&mut m.rename_text);
     ui.horizontal(|ui| {
-        if ui.button("Переименовать").clicked() {
+        if ui
+            .button(if m.english {
+                "Rename"
+            } else {
+                "Переименовать"
+            })
+            .clicked()
+        {
             let new_name = m.rename_text.trim().to_owned();
-            if !new_name.is_empty() && !new_name.contains('/') {
+            if sftpnet::safe_component(&new_name) {
                 if remote {
                     let parent = path
                         .rsplit_once('/')
@@ -1213,6 +1528,10 @@ fn rename_dialog(app: &mut TerminalApp, ui: &mut Ui) {
                         .parent()
                         .unwrap_or(Path::new("."))
                         .join(&new_name);
+                    if target.exists() {
+                        m.message = "Destination already exists".into();
+                        return;
+                    }
                     match std::fs::rename(&path, &target) {
                         Ok(()) => {
                             m.rename = None;
@@ -1225,7 +1544,10 @@ fn rename_dialog(app: &mut TerminalApp, ui: &mut Ui) {
                 m.message = "Недопустимое имя".into();
             }
         }
-        if ui.button("Отмена").clicked() {
+        if ui
+            .button(if m.english { "Cancel" } else { "Отмена" })
+            .clicked()
+        {
             m.rename = None;
         }
     });
@@ -1235,36 +1557,62 @@ fn conflict_dialog(app: &mut TerminalApp, ui: &mut Ui) {
     let Some(batch) = app.extras.sftp_manager.conflict.take() else {
         return;
     };
-    ui.separator();
-    ui.strong("Целевые файлы уже существуют. Как поступить?");
-    ui.weak(
-        batch
-            .sources
-            .iter()
-            .take(5)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
-    ui.horizontal(|ui| {
-        if ui.button("Перезаписать всё").clicked() {
-            let sources = batch.sources.clone();
-            let dir = batch.target_dir.clone();
-            app.extras
-                .sftp_manager
-                .enqueue(batch.upload, sources, dir, true);
-        }
-        if ui.button("Пропустить существующие").clicked() {
-            let sources = batch.sources.clone();
-            let dir = batch.target_dir.clone();
-            app.extras
-                .sftp_manager
-                .enqueue(batch.upload, sources, dir, false);
-        }
-        if ui.button("Отмена").clicked() {
-            // пачка уже извлечена — просто закрываем диалог
-        }
+    let en = app.extras.prefs.appearance.english;
+    let mut choice = None;
+    let r = egui::Modal::new(egui::Id::unique("sftp-conflict")).show(ui.ctx(), |ui| {
+        ui.heading(if en {
+            "Destination already exists"
+        } else {
+            "Целевые файлы уже существуют"
+        });
+        ui.label(
+            batch
+                .sources
+                .iter()
+                .take(5)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(if en { "Cancel" } else { "Отмена" }).clicked() {
+                ui.close();
+            }
+            if ui
+                .button(if en {
+                    "Skip existing"
+                } else {
+                    "Пропустить существующие"
+                })
+                .clicked()
+            {
+                choice = Some(false);
+            }
+            if ui
+                .button(if en {
+                    "Replace all"
+                } else {
+                    "Перезаписать всё"
+                })
+                .clicked()
+            {
+                choice = Some(true);
+            }
+        });
     });
+    if r.should_close() {
+        return;
+    }
+    if let Some(overwrite) = choice {
+        app.extras.sftp_manager.queue_sources(
+            batch.upload,
+            batch.sources,
+            batch.target_dir,
+            overwrite,
+        );
+    } else {
+        app.extras.sftp_manager.conflict = Some(batch);
+    }
 }
 
 /// Открыть SSH-терминал в выбранном удалённом каталоге.

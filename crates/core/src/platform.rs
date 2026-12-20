@@ -193,7 +193,8 @@ pub fn log_diagnostic(event: &str, detail: &str) {
         return;
     };
     let clean = |s: &str| {
-        s.chars()
+        crate::security::redact_text(s)
+            .chars()
             .map(|c| if c.is_control() { ' ' } else { c })
             .take(4096)
             .collect::<String>()

@@ -28,8 +28,16 @@ pub struct TunnelRule {
     pub group: String,
     pub favorite: bool,
     pub auto_reconnect: bool,
+    pub on_startup: bool,
 }
 impl TunnelRule {
+    pub fn task_name(&self) -> String {
+        format!(
+            "forward/{:016x} {}",
+            self.id,
+            self.name.chars().take(12).collect::<String>()
+        )
+    }
     pub fn new(host_id: u64, index: usize) -> Self {
         Self {
             id: 0,
@@ -42,6 +50,7 @@ impl TunnelRule {
             dest_port: 80,
             group: String::new(),
             favorite: false,
+            on_startup: false,
             auto_reconnect: true,
         }
     }
@@ -176,8 +185,20 @@ pub fn new_id(list: &[TunnelRule]) -> u64 {
 }
 pub fn build_command(host: &Connection, rule: &TunnelRule) -> Result<portable_pty::CommandBuilder> {
     let c = rule.partial_connection(host);
-    let args = c.arguments(Mode::Tunnel)?;
-    let mut builder = portable_pty::CommandBuilder::new(&args[0]);
+    let mut args = c.arguments(Mode::Tunnel)?;
+    if rule.kind == TunnelKind::Socks {
+        let i = args
+            .iter()
+            .position(|a| a == "-D")
+            .context("Missing SOCKS option")?;
+        args[i + 1] = if rule.bind.contains(':') {
+            format!("[{}]:{}", rule.bind, rule.listen)
+        } else {
+            format!("{}:{}", rule.bind, rule.listen)
+        }
+        .into();
+    }
+    let mut builder = portable_pty::CommandBuilder::new(crate::exec::cached("ssh")?);
     for a in &args[1..] {
         builder.arg(a);
     }
@@ -191,7 +212,7 @@ pub fn start(rule: &TunnelRule) -> Result<u64> {
     let builder = build_command(&host, rule)?;
     let spec = xterm_core::CommandSpec::from_builder(&builder);
     let Reply::Pane(info) =
-        crate::ipc::request(xterm_core::Request::RunTunnel(rule.name.clone(), spec))?
+        crate::ipc::request(xterm_core::Request::RunTunnel(rule.task_name(), spec))?
     else {
         anyhow::bail!("Unexpected tunnel start reply");
     };
@@ -230,6 +251,7 @@ mod tests {
             listen: 18080,
             dest_host: "127.0.0.1".into(),
             dest_port: 80,
+            on_startup: false,
             auto_reconnect: true,
             ..Default::default()
         };

@@ -40,20 +40,33 @@ impl Manager {
 
 pub(super) fn update_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
     app.extras.updates.poll();
+    let en = app.extras.prefs.appearance.english;
 
     // Настройки канала и автопроверки — до захвата &mut app.extras.updates.
     let mut settings = app.extras.prefs.updates;
     let mut changed = false;
     ui.label(format!(
-        "Установленная версия: {}",
+        "{} · {}",
+        if en {
+            "Installed version"
+        } else {
+            "Установленная версия"
+        },
         env!("CARGO_PKG_VERSION")
     ));
-    ui.label("Проверка обращается к официальному GitHub-репозиторию toxxxaka/0xTerm и не скачивает файлы.");
+    ui.label(if en{"Checks release information on GitHub for toxxxaka/0xTerm. Downloads are manual."}else{"Проверка обращается к официальному GitHub-репозиторию toxxxaka/0xTerm и не скачивает файлы."});
     ui.horizontal(|ui| {
-        ui.label("Канал:");
+        ui.label(if en { "Channel" } else { "Канал:" });
         for (channel, title) in [
-            (Channel::Stable, "Стабильный"),
-            (Channel::Pre, "Предварительный"),
+            (Channel::Stable, if en { "Stable" } else { "Стабильный" }),
+            (
+                Channel::Pre,
+                if en {
+                    "Preview"
+                } else {
+                    "Предварительный"
+                },
+            ),
         ] {
             if ui
                 .add(egui::Button::new(title).selected(settings.channel == channel))
@@ -65,20 +78,27 @@ pub(super) fn update_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
         }
     });
     if ui
-        .checkbox(&mut settings.auto, "Проверять автоматически")
+        .checkbox(
+            &mut settings.auto,
+            if en {
+                "Check automatically"
+            } else {
+                "Проверять автоматически"
+            },
+        )
         .changed()
     {
         changed = true;
     }
     ui.horizontal(|ui| {
-        ui.label("Раз в");
+        ui.label(if en { "Every" } else { "Раз в" });
         if ui
             .add(egui::DragValue::new(&mut settings.every_hours).range(1..=24 * 30))
             .changed()
         {
             changed = true;
         }
-        ui.label("часов");
+        ui.label(if en { "hours" } else { "часов" });
     });
     if changed {
         app.extras.prefs.updates = settings;
@@ -89,8 +109,24 @@ pub(super) fn update_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
     let m = &mut app.extras.updates;
     ui.horizontal(|ui| {
         if m.in_flight.is_some() {
-            ui.colored_label(Color32::YELLOW, "Проверка…");
-        } else if ui.button("Проверить сейчас").clicked() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
+            ui.colored_label(
+                Color32::YELLOW,
+                if en {
+                    "Checking…"
+                } else {
+                    "Проверка…"
+                },
+            );
+        } else if ui
+            .button(if en {
+                "Check now"
+            } else {
+                "Проверить сейчас"
+            })
+            .clicked()
+        {
             m.check(app.extras.prefs.updates.channel);
         }
     });
@@ -98,10 +134,21 @@ pub(super) fn update_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
     ui.separator();
     match &m.result {
         None => {
-            ui.weak("Проверка ещё не выполнялась в этом окне.");
+            ui.weak(if en {
+                "No checks in this window yet."
+            } else {
+                "Проверка ещё не выполнялась в этом окне."
+            });
         }
         Some(CheckResult::UpToDate) => {
-            ui.colored_label(Color32::LIGHT_GREEN, "Установлена последняя версия");
+            ui.colored_label(
+                Color32::LIGHT_GREEN,
+                if en {
+                    "Up to date"
+                } else {
+                    "Установлена последняя версия"
+                },
+            );
         }
         Some(CheckResult::Failed(error)) => {
             ui.colored_label(Color32::LIGHT_RED, format!("Не удалось проверить: {error}"));

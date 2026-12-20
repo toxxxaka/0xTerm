@@ -44,6 +44,7 @@ $portableLegacy = Invoke-XtermCli (Join-Path $portableDir "xterm.exe") @("--vers
 if ($portableLegacy -notmatch "0xTerm $([regex]::Escape($Version))") {
   throw "Portable legacy xterm.exe --version failed: $portableLegacy"
 }
+& (Join-Path $PSScriptRoot "smoke-windows-gui.ps1") -Exe (Join-Path $portableDir "0xTerm.exe") -Version $Version
 $sentinelDir = Join-Path $env:APPDATA "0xTerm"
 New-Item -ItemType Directory -Force -Path $sentinelDir | Out-Null
 $sentinel = Join-Path $sentinelDir "upgrade-sentinel.txt"

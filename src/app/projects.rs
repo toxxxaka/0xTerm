@@ -225,6 +225,7 @@ impl TerminalApp {
         Ok(())
     }
     pub(super) fn projects_ui(&mut self, ui: &mut Ui, d: &mut Dialog) -> Result<bool> {
+        let en = self.extras.prefs.appearance.english;
         let state = &mut self.extras.projects;
         let height = (ui.ctx().content_rect().height() - 270.).clamp(85., 420.);
         if let Some(i) = state.remove {
@@ -302,15 +303,33 @@ impl TerminalApp {
             d.error.clear();
             state.message.clear();
         }
-        ui.label("Корень проекта · абсолютный путь");
+        ui.label(if en {
+            "Project root · absolute path"
+        } else {
+            "Корень проекта · абсолютный путь"
+        });
         ui.add(egui::TextEdit::singleline(&mut state.root).desired_width(f32::INFINITY));
         ui.horizontal_wrapped(|ui| -> Result<()> {
-            if ui.button("Загрузить xterm.json").clicked() {
+            if ui
+                .button(if en {
+                    "Load xterm.json"
+                } else {
+                    "Загрузить xterm.json"
+                })
+                .clicked()
+            {
                 state.load(&PathBuf::from(&state.root).join("xterm.json"))?;
                 d.error.clear();
                 state.message.clear();
             }
-            if ui.button("Из текущей раскладки").clicked() {
+            if ui
+                .button(if en {
+                    "Use current layout"
+                } else {
+                    "Из текущей раскладки"
+                })
+                .clicked()
+            {
                 let root = Path::new(&state.root);
                 let tabs = self
                     .tabs
@@ -333,7 +352,14 @@ impl TerminalApp {
                 d.error.clear();
                 state.message.clear();
             }
-            if ui.button("Копировать JSON").clicked() {
+            if ui
+                .button(if en {
+                    "Copy JSON"
+                } else {
+                    "Копировать JSON"
+                })
+                .clicked()
+            {
                 ui.ctx().copy_text(state.text.clone());
             }
             Ok(())
@@ -352,14 +378,29 @@ impl TerminalApp {
             });
         ui.horizontal_wrapped(|ui| -> Result<()> {
             if ui
-                .button("Сохранить / обновить по имени")
-                .on_hover_text("Локальная копия в projects.json. Не храните в ней секреты.")
+                .button(if en {
+                    "Save or update by name"
+                } else {
+                    "Сохранить / обновить по имени"
+                })
+                .on_hover_text(if en {
+                    "Stored in projects.json. Keep secrets out."
+                } else {
+                    "Локальная копия в projects.json. Не храните в ней секреты."
+                })
                 .clicked()
             {
                 state.save()?;
                 d.error.clear();
             }
-            if ui.button("Проверить и открыть…").clicked() {
+            if ui
+                .button(if en {
+                    "Validate and open…"
+                } else {
+                    "Проверить и открыть…"
+                })
+                .clicked()
+            {
                 state.preview = Some(state.record()?.resolve()?.1);
                 d.error.clear();
             }

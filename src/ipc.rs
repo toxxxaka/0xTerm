@@ -52,62 +52,11 @@ pub fn ensure_running(endpoint: &Endpoint, require_live: bool) -> Result<()> {
             bail!("Нет работающего демона xTerm: {e}");
         }
         xterm_core::platform::log_diagnostic("ipc", "daemon not running; starting detached daemon");
-        match spawn_daemon(endpoint) {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                // Демон мог остаться от аварийного завершения предыдущей
-                // сессии: сокет не отвечает, а flock занят. Такой устаревший
-                // замок безопасно сбросить — иначе запуск заблокирован
-                // навсегда.
-                if break_stale_lock(endpoint) {
-                    xterm_core::platform::log_diagnostic(
-                        "ipc",
-                        "stale daemon lock broken; retrying",
-                    );
-                    spawn_daemon(endpoint).context(error)
-                } else {
-                    Err(error)
-                }
-            }
-        }
+        // Only the daemon holding the kernel lock may replace a stale endpoint.
+        // Never unlink a locked file: doing so would create a second lock domain.
+        spawn_daemon(endpoint)
     } else {
         Ok(())
-    }
-}
-
-/// Сбросить устаревший замок демона. Вызывается только когда сокет не
-/// отвечает: сначала повторные попытки подключения (~1 с — демону может
-/// требоваться время на привязку), затем проверка flock и удаление файлов
-/// замка и сокета. Живой демон с отвечающим сокетом никогда не затрагивается.
-fn break_stale_lock(endpoint: &Endpoint) -> bool {
-    // Окно на медленный старт: если демон между нашими попытками поднялся,
-    // замок не трогаем.
-    for _ in 0..5 {
-        if endpoint.connect().is_ok() {
-            return false; // демон жив
-        }
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
-    if endpoint.connect().is_ok() {
-        return false;
-    }
-    let lock_path = endpoint.0.with_extension("daemon");
-    let held = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(false)
-        .open(&lock_path)
-        .ok()
-        .and_then(|f| f.try_lock().err())
-        .is_some();
-    if held {
-        // Удаление файла замка создаёт новый inode: flock пропавшего
-        // процесса больше не мешает.
-        let _ = std::fs::remove_file(&lock_path);
-        let _ = std::fs::remove_file(&endpoint.0);
-        true
-    } else {
-        false
     }
 }
 
@@ -151,6 +100,13 @@ fn spawn_daemon(endpoint: &Endpoint) -> Result<()> {
             return Ok(());
         }
         if let Some(status) = child.try_wait()? {
+            // A concurrent starter may have acquired the lock first.
+            for _ in 0..100 {
+                if endpoint.connect().is_ok() {
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
             bail!("Демон xTerm завершился: {status}");
         }
         std::thread::sleep(std::time::Duration::from_millis(20));

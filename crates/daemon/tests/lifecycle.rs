@@ -95,6 +95,7 @@ fn task_output_outlives_ipc_and_stop_ends_daemon() {
     };
     assert_eq!(stats.pid, f.child.id());
     assert_eq!(stats.tasks.len(), 1);
+    assert!(exchange(&mut f.socket(), &Request::StopIfIdle).is_err());
     assert!(stats.panels.is_empty());
     let mut log = f.socket();
     exchange(&mut log, &Request::Attach(job.id)).unwrap();
@@ -172,4 +173,67 @@ fn timer_runs_without_clients_and_reports_once() {
     );
     f.request(Request::CancelSchedule(id));
     assert!(matches!(f.request(Request::Schedules),Reply::Schedules(v) if v.is_empty()));
+}
+
+#[test]
+fn parallel_start_preserves_lock_inode_and_recovers_dead_socket() {
+    use std::os::unix::fs::MetadataExt;
+    let mut f = Fixture::start();
+    let Reply::Dashboard(before) = f.request(Request::Dashboard) else {
+        panic!()
+    };
+    let lock = fs::read_dir(&f.root)
+        .unwrap()
+        .flatten()
+        .filter(|d| d.path().is_dir())
+        .flat_map(|d| fs::read_dir(d.path()).unwrap().flatten())
+        .map(|f| f.path())
+        .find(|p| p.extension().is_some_and(|s| s == "daemon"))
+        .unwrap();
+    let inode = fs::metadata(&lock).unwrap().ino();
+    let launch = || {
+        Command::new(env!("CARGO_BIN_EXE_xtermd"))
+            .env("XDG_RUNTIME_DIR", &f.root)
+            .env("XDG_CONFIG_HOME", &f.root)
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let mut children: Vec<_> = (0..4).map(|_| launch()).collect();
+    thread::sleep(Duration::from_millis(500));
+    for child in &mut children {
+        let status = child.try_wait().unwrap();
+        if status.is_none() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        assert!(status.is_some_and(|s| !s.success()));
+    }
+    let Reply::Dashboard(after) = f.request(Request::Dashboard) else {
+        panic!()
+    };
+    assert_eq!(before.pid, after.pid);
+    assert_eq!(inode, fs::metadata(&lock).unwrap().ino());
+    f.child.kill().unwrap();
+    f.child.wait().unwrap();
+    assert!(lock.with_extension("sock").exists());
+    f.child = launch();
+    let Reply::Dashboard(recovered) = f.request(Request::Dashboard) else {
+        panic!()
+    };
+    assert_eq!(recovered.pid, f.child.id());
+    assert_eq!(inode, fs::metadata(&lock).unwrap().ino());
+    f.request(Request::Stop);
+    assert!(f.child.wait().unwrap().success());
+}
+
+#[test]
+fn empty_daemon_honors_conditional_exit() {
+    let mut f = Fixture::start();
+    assert!(matches!(f.request(Request::StopIfIdle), Reply::Ok));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while f.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
 }

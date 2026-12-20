@@ -24,6 +24,8 @@ pub struct Contents {
     /// preferences.json: настройки, тема, шорткаты, активность.
     #[serde(default)]
     pub preferences: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shells: Option<serde_json::Value>,
     /// snippets.json.
     #[serde(default)]
     pub snippets: Option<serde_json::Value>,
@@ -133,6 +135,7 @@ pub fn create(base: &Path, selection: &Selection, password: Option<&str>) -> Res
     };
     if selection.preferences {
         contents.preferences = read_json("preferences.json")?;
+        contents.shells = read_json("shells.json")?;
     }
     if selection.snippets {
         contents.snippets = read_json("snippets.json")?;
@@ -258,7 +261,13 @@ impl Archive {
             checksum(&contents) == self.checksum,
             "Контрольная сумма не совпадает — архив повреждён или подменён"
         );
-        serde_json::from_slice(&contents).context("Повреждённое содержимое архива")
+        let parsed: Contents =
+            serde_json::from_slice(&contents).context("Повреждённое содержимое архива")?;
+        ensure!(
+            self.encrypted || parsed.secrets.is_none(),
+            "Unencrypted archives cannot contain vault entries"
+        );
+        Ok(parsed)
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -326,11 +335,84 @@ pub fn restore(
     contents: &Contents,
     selection: &RestoreSelection,
 ) -> Result<Vec<&'static str>> {
+    // Validate all selected data before replacing even the first file.
+    if selection.preferences {
+        if let Some(value) = &contents.preferences {
+            serde_json::from_value::<session::Preferences>(value.clone())?;
+        }
+        if let Some(value) = &contents.shells {
+            serde_json::from_value::<crate::profile::ShellLibrary>(value.clone())?;
+        }
+    }
+    if selection.prompt {
+        if let Some(value) = &contents.prompt {
+            crate::prompt::validate(value)?;
+        }
+    }
+    if selection.snippets {
+        if let Some(value) = &contents.snippets {
+            let mut ids = std::collections::HashSet::new();
+            for entry in serde_json::from_value::<Vec<crate::snippets::Snippet>>(value.clone())? {
+                ensure!(entry.id != 0 && ids.insert(entry.id), "Invalid snippet id");
+                entry.validate()?;
+            }
+        }
+    }
+    if selection.ssh_hosts {
+        if let Some(value) = &contents.ssh_hosts {
+            let mut ids = std::collections::HashSet::new();
+            let current: Vec<crate::ssh::Connection> = match std::fs::read(base.join("ssh.json")) {
+                Ok(data) => serde_json::from_slice(&data)?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+                Err(e) => return Err(e.into()),
+            };
+            for entry in serde_json::from_value::<Vec<crate::ssh::Connection>>(value.clone())? {
+                ensure!(entry.id != 0 && ids.insert(entry.id), "Invalid host id");
+                entry.validate()?;
+                if let Some(old) = current.iter().find(|h| h.id == entry.id) {
+                    if (entry.host.as_str(), entry.user.as_str(), entry.port)
+                        != (old.host.as_str(), old.user.as_str(), old.port)
+                    {
+                        ensure!(crate::vault::get_secret(&format!("ssh-password:{}",entry.id)).is_none(),"Remove the stored password before changing a host destination via restore");
+                    }
+                }
+            }
+        }
+    }
+    if selection.ssh_keys {
+        if let Some(value) = &contents.ssh_keys {
+            for key in serde_json::from_value::<Vec<crate::sshkeys::KeyRecord>>(value.clone())? {
+                key.validate()?;
+            }
+        }
+    }
+    if selection.tunnels {
+        if let Some(value) = &contents.tunnels {
+            serde_json::from_value::<Vec<crate::tunnels::TunnelRule>>(value.clone())?;
+        }
+    }
+    if selection.session_layouts {
+        if let Some(value) = &contents.session_layouts {
+            serde_json::from_value::<session::Session>(value.clone())?;
+        }
+    }
+    if selection.secrets {
+        let map = contents
+            .secrets
+            .as_ref()
+            .context("No credentials in the selected archive")?;
+        ensure!(
+            map.keys()
+                .all(|key| !key.is_empty() && !key.chars().any(char::is_control)),
+            "Invalid vault identifier"
+        );
+    }
     let mut restored = Vec::new();
     if selection.preferences {
         // Миграция: предпочтения читаются приложением с serde(default),
         // старые поля безвредны.
         restore_json(base, "preferences.json", contents.preferences.as_ref())?;
+        restore_json(base, "shells.json", contents.shells.as_ref())?;
         restored.push("настройки");
     }
     if selection.snippets {
@@ -435,7 +517,7 @@ pub fn auto_backup(every_days: u32, keep: u32) -> Result<PathBuf> {
     // Самый свежий архив.
     let newest = std::fs::read_dir(&dir)?
         .flatten()
-        .filter(|e| e.path().extension().is_some_and(|e| e == EXTENSION))
+        .filter(|e| automatic_archive(&e.path()))
         .filter_map(|e| {
             e.metadata()
                 .ok()
@@ -505,11 +587,24 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 }
 
 /// Удалить старые копии, оставив `keep` последних по имени/времени.
+fn automatic_archive(path: &Path) -> bool {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("0xterm-auto-"))
+        .is_some_and(|s| {
+            s.len() >= 15
+                && s.as_bytes()[8] == b'-'
+                && s.bytes()
+                    .enumerate()
+                    .all(|(i, b)| i == 8 || b.is_ascii_digit())
+        })
+        && path.extension().is_some_and(|ext| ext == EXTENSION)
+}
 pub fn enforce_retention(dir: &Path, keep: u32) -> Result<usize> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == EXTENSION))
+        .filter(|p| automatic_archive(p))
         .collect();
     files.sort();
     let keep = keep.max(1) as usize;
@@ -600,7 +695,7 @@ mod tests {
     #[test]
     fn encrypted_roundtrip_with_secrets() {
         let base = fixture("enc");
-        std::fs::write(base.join("snippets.json"), br#"[{"name":"s"}]"#).unwrap();
+        std::fs::write(base.join("snippets.json"), br#"[{"id":1,"name":"s"}]"#).unwrap();
         let mut selection = Selection {
             snippets: true,
             secrets: true,
@@ -655,7 +750,13 @@ mod tests {
     #[test]
     fn retention_keeps_newest() {
         let dir = fixture("retention");
-        for name in ["a", "b", "c", "d"] {
+        for name in [
+            "0xterm-auto-20260601-000000",
+            "0xterm-auto-20260602-000000",
+            "0xterm-auto-20260603-000000",
+            "0xterm-auto-20260604-000000",
+            "manual",
+        ] {
             std::fs::write(dir.join(format!("{name}.{EXTENSION}")), b"x").unwrap();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -666,10 +767,40 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         left.sort();
-        assert_eq!(left, ["c.xtbak", "d.xtbak"]);
+        assert_eq!(
+            left,
+            [
+                "0xterm-auto-20260603-000000.xtbak",
+                "0xterm-auto-20260604-000000.xtbak",
+                "manual.xtbak"
+            ]
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 
+    #[test]
+    fn malformed_restore_preserves_existing_files() {
+        let dir = fixture("preflight");
+        let path = dir.join("preferences.json");
+        std::fs::write(&path, "original").unwrap();
+        let data = Contents {
+            preferences: Some(serde_json::json!({})),
+            snippets: Some(serde_json::json!([{"id":0,"name":"bad"}])),
+            ..Default::default()
+        };
+        assert!(restore(
+            &dir,
+            &data,
+            &RestoreSelection {
+                preferences: true,
+                snippets: true,
+                ..Default::default()
+            }
+        )
+        .is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "original");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn format_version_gate() {
         let base = fixture("format");
@@ -679,4 +810,42 @@ mod tests {
         assert!(newer.open(None).is_err(), "новый формат отклоняется");
         std::fs::remove_dir_all(base).ok();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_200k_archive_uses_stored_kdf_count() {
+    let contents = Contents {
+        prompt: Some("legacy".into()),
+        ..Default::default()
+    };
+    let plain = contents_bytes(&contents).unwrap();
+    let checksum = checksum(&plain);
+    let nonce = [4u8; 12];
+    let mut key = [0u8; 32];
+    pbkdf2::pbkdf2_hmac::<Sha256>(b"fixture", &[8; 16], 200_000, &mut key);
+    let ciphertext = ChaCha20Poly1305::new(Key::from_slice(&key))
+        .encrypt(
+            Nonce::from_slice(&nonce),
+            Payload {
+                msg: &plain,
+                aad: checksum.as_bytes(),
+            },
+        )
+        .unwrap();
+    let legacy = Archive {
+        app: APP_TAG.into(),
+        app_version: "1.0.6".into(),
+        format: 1,
+        created: 1,
+        encrypted: true,
+        kdf: Some(Kdf {
+            salt: hex(&[8; 16]),
+            iterations: 200_000,
+        }),
+        nonce: Some(hex(&nonce)),
+        payload: hex(&ciphertext),
+        checksum,
+    };
+    assert_eq!(legacy.open(Some("fixture")).unwrap(), contents);
 }

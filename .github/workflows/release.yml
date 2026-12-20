@@ -243,7 +243,7 @@ jobs:
           retention-days: 14
 
   publish:
-    name: Publish stable release (Windows x64)
+    name: Publish pre-release (Windows x64)
     needs: [validate, windows]
     runs-on: ubuntu-22.04
     permissions:
@@ -259,11 +259,10 @@ jobs:
         with:
           name: windows-x64
           path: dist
-      - name: Generate benchmark report, SBOM and SHA-256 checksums
+      - name: Generate SBOM and SHA-256 checksums
         env:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
-          cp docs/performance.md "dist/0xTerm-v${VERSION}-benchmark-report.md"
           python3 scripts/generate-sbom.py --root . --output "dist/0xTerm-v${VERSION}-sbom.cdx.json"
           (cd dist && find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.txt)
           (cd dist && sha256sum -c SHA256SUMS.txt)
@@ -272,7 +271,7 @@ jobs:
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: dist/*
-      - name: Publish stable GitHub release with Latest badge
+      - name: Publish GitHub pre-release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.validate.outputs.version }}
@@ -284,30 +283,8 @@ jobs:
             echo "Release $TAG already exists; refusing to overwrite its assets" >&2
             exit 1
           fi
-          # v1.0.2 is a critical startup hotfix published as a downloadable
-          # pre-release (not stable/Latest) until physical Windows 11
-          # validation is confirmed by the user.
           gh release create "$TAG" --verify-tag --title "$title" --notes-file /tmp/release-notes.md --prerelease dist/*
-          release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq .id)
-          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
-            -F draft=false -F prerelease=true -F make_latest=false >/dev/null
           gh release view "$TAG" --json url,tagName,name,isDraft,isPrerelease,assets
-      - name: Add prominent known-issue warning to v1.0.1 release notes
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view v1.0.1 >/dev/null 2>&1; then
-            body=$(gh release view v1.0.1 --json body -q .body)
-            if [[ "$body" != *"Known critical startup issue"* ]]; then
-              warning='> **Known critical startup issue in v1.0.1:** On physical Windows 11, `xterm.exe` exits with `Error: app creation error: Access is denied. (os error 5)`. The audit-lock file was opened append-only on Windows and `LockFileEx` rejected it during the first shell spawn. Fixed in v1.0.2 (`0xTerm-v1.0.2-windows-x64-setup.exe`). Do not use v1.0.1 on Windows.'
-              new_body=$(printf '%s\n\n%s\n' "$warning" "$body")
-              release_id=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v1.0.1" --jq .id)
-              gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${release_id}" -f body="$new_body" >/dev/null
-              echo "Added known-issue warning to v1.0.1 release notes."
-            else
-              echo "v1.0.1 already contains the known-issue warning."
-            fi
-          fi
       - name: Verify published installer download and checksum
         env:
           GH_TOKEN: ${{ github.token }}

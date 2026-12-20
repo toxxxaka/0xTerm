@@ -6,8 +6,46 @@ const ACCENT: Color32 = Color32::from_rgb(156, 180, 255);
 const MUTED: Color32 = Color32::from_rgb(147, 157, 184);
 const TILE: Color32 = Color32::from_rgb(39, 47, 68);
 
+const FONTS: &[(&str, &str)] = &[
+    ("Consolas", r"C:\Windows\Fonts\consola.ttf"),
+    ("Cascadia Mono", r"C:\Windows\Fonts\CascadiaMono.ttf"),
+    ("Courier New", r"C:\Windows\Fonts\cour.ttf"),
+    (
+        "DejaVu Sans Mono",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    ),
+    (
+        "DejaVu Sans Mono",
+        "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+    ),
+    (
+        "Liberation Mono",
+        "/usr/share/fonts/truetype/liberation2/LiberationMono-Regular.ttf",
+    ),
+    (
+        "Liberation Mono",
+        "/usr/share/fonts/liberation-fonts/LiberationMono-Regular.ttf",
+    ),
+];
 pub(super) fn hooks(ctx: &egui::Context, p: &Preferences) {
     p.bindings.publish(ctx);
+    let mut defs = egui::FontDefinitions::default();
+    let mut family = egui::FontFamily::Monospace;
+    for (name, path) in FONTS {
+        if *name == p.appearance.font_family {
+            if let Ok(bytes) = std::fs::read(path) {
+                let mut fonts = defs.families[&family].clone();
+                fonts.insert(0, name.to_string());
+                family = egui::FontFamily::Name((*name).into());
+                defs.font_data
+                    .insert(name.to_string(), egui::FontData::from_owned(bytes).into());
+                defs.families.insert(family.clone(), fonts);
+                break;
+            }
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("terminal-family"), family));
+    ctx.set_fonts(defs);
     // Battery Saver сокращает историю ТОЛЬКО новых панелей и только по
     // явной настройке пользователя — существующая история не усекается.
     let scrollback = if p.appearance.performance == crate::session::PerformanceMode::BatterySaver
@@ -116,7 +154,32 @@ fn glyph(ui: &Ui, a: Action, center: egui::Pos2, color: Color32) {
                 }
             }
         }
-        Isolate => {
+        Keys => {
+            ring(-4, -3, 4.);
+            line(-1, 0, 6, 7);
+            line(3, 4, 6, 1);
+            line(5, 6, 8, 3);
+        }
+        Tunnels => {
+            line(-8, -4, 7, -4);
+            line(7, -4, 4, -7);
+            line(7, -4, 4, -1);
+            line(8, 4, -7, 4);
+            line(-7, 4, -4, 1);
+            line(-7, 4, -4, 7);
+        }
+        Sftp => {
+            rect(-8, -5, 8, 6);
+            line(0, -5, 0, 6);
+            line(-5, -1, -3, -1);
+            line(3, -1, 5, -1);
+        }
+        Backup => {
+            rect(-7, -6, 7, 7);
+            line(-7, -2, 7, -2);
+            line(-2, 1, 2, 1);
+        }
+        Isolate | Containers => {
             for x in [-7, 7] {
                 line(0, -8, x, -4);
                 line(x, -4, 0, 0);
@@ -147,7 +210,9 @@ fn button(ui: &mut Ui, a: Action, label: &str, active: bool, action: &mut Option
     if active || response.hovered() {
         ui.painter().rect_filled(r, 6, TILE);
     }
-    let color = if active {
+    let color = if !ui.visuals().dark_mode && !response.hovered() && !active {
+        ui.visuals().text_color()
+    } else if active {
         ACCENT
     } else if response.hovered() {
         Color32::WHITE
@@ -194,6 +259,7 @@ fn section(ui: &mut Ui, name: &str) {
 }
 impl TerminalApp {
     pub(super) fn chrome(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
+        let en = self.extras.prefs.appearance.english;
         let wide = ui.available_width() >= if self.extras.blocks { 910. } else { 670. };
         if self.extras.prefs.appearance.sidebar && !wide {
             Panel::left("compact")
@@ -203,7 +269,8 @@ impl TerminalApp {
                     ScrollArea::vertical().show(ui, |ui| {
                         for a in [
                             Palette, Projects, Spaces, Find, Blocks, Tasks, Ssh, Custom, Keys,
-                            Tunnels, Logs, Isolate, Profiles, Broadcast, Save, Daemon, Settings,
+                            Tunnels, Logs, Containers, Sftp, Backup, Profiles, Broadcast, Save,
+                            Daemon, Settings,
                         ] {
                             icon_button(ui, a, action)
                         }
@@ -212,11 +279,16 @@ impl TerminalApp {
         }
         if self.extras.prefs.appearance.sidebar && wide {
             Panel::left("navigation")
-                .exact_size(202.)
-                .resizable(false)
+                .default_size(202.)
+                .size_range(190.0..=280.)
+                .resizable(true)
                 .frame(
                     Frame::NONE
-                        .fill(Color32::from_rgb(21, 24, 33))
+                        .fill(if ui.visuals().dark_mode {
+                            Color32::from_rgb(21, 24, 33)
+                        } else {
+                            ui.visuals().panel_fill
+                        })
                         .inner_margin(10),
                 )
                 .show(ui, |ui| {
@@ -230,19 +302,58 @@ impl TerminalApp {
                     });
                     ui.add_space(7.);
                     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                        button(ui, Settings, "Настройки", false, action);
+                        button(
+                            ui,
+                            Settings,
+                            if en { "Settings" } else { "Настройки" },
+                            false,
+                            action,
+                        );
                         ui.separator();
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {
                             ScrollArea::vertical()
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    button(ui, Palette, "Палитра команд", false, action);
-                                    button(ui, Projects, "Проекты", false, action);
-                                    section(ui, "ПРОСТРАНСТВА");
+                                    button(
+                                        ui,
+                                        Palette,
+                                        if en {
+                                            "Command palette"
+                                        } else {
+                                            "Палитра команд"
+                                        },
+                                        false,
+                                        action,
+                                    );
+                                    button(
+                                        ui,
+                                        Projects,
+                                        if en { "Projects" } else { "Проекты" },
+                                        false,
+                                        action,
+                                    );
+                                    section(
+                                        ui,
+                                        if en {
+                                            "WORKSPACES"
+                                        } else {
+                                            "ПРОСТРАНСТВА"
+                                        },
+                                    );
                                     let groups = self.space_groups();
                                     for (i, g) in groups.iter().enumerate() {
                                         let mut click = None;
-                                        button(ui, Spaces, &g.name, i == 0, &mut click);
+                                        button(
+                                            ui,
+                                            Spaces,
+                                            if en && g.name == "Основное" {
+                                                "Main"
+                                            } else {
+                                                &g.name
+                                            },
+                                            i == 0,
+                                            &mut click,
+                                        );
                                         if click.is_some() {
                                             if i == 0 {
                                                 *action = Some(Spaces)
@@ -251,32 +362,112 @@ impl TerminalApp {
                                             }
                                         }
                                     }
-                                    button(ui, Spaces, "Управление…", false, action);
-                                    section(ui, "ИНСТРУМЕНТЫ");
+                                    button(
+                                        ui,
+                                        Spaces,
+                                        if en {
+                                            "Manage…"
+                                        } else {
+                                            "Управление…"
+                                        },
+                                        false,
+                                        action,
+                                    );
+                                    section(
+                                        ui,
+                                        if en {
+                                            "TOOLS"
+                                        } else {
+                                            "ИНСТРУМЕНТЫ"
+                                        },
+                                    );
                                     for (a, text) in [
-                                        (Ssh, "SSH Hosts"),
-                                        (Custom, "Snippets"),
-                                        (Keys, "SSH Keys"),
-                                        (Tunnels, "Port Forwarding"),
-                                        (Find, "Поиск по выводу"),
+                                        (Ssh, if en { "SSH Hosts" } else { "SSH-хосты" }),
+                                        (Custom, if en { "Snippets" } else { "Сниппеты" }),
+                                        (Keys, if en { "SSH Keys" } else { "SSH-ключи" }),
+                                        (
+                                            Tunnels,
+                                            if en {
+                                                "Port Forwarding"
+                                            } else {
+                                                "Проброс портов"
+                                            },
+                                        ),
+                                        (
+                                            Find,
+                                            if en {
+                                                "Search output"
+                                            } else {
+                                                "Поиск по выводу"
+                                            },
+                                        ),
                                         (Blocks, "Command Blocks"),
-                                        (Tasks, "Background Tasks"),
-                                        (Logs, "Logs & Diagnostics"),
-                                        (Isolate, "Containers"),
-                                        (Profiles, "Shells"),
-                                        (Broadcast, "Broadcast"),
+                                        (
+                                            Tasks,
+                                            if en {
+                                                "Background Tasks"
+                                            } else {
+                                                "Фоновые задачи"
+                                            },
+                                        ),
+                                        (
+                                            Logs,
+                                            if en {
+                                                "Logs & Diagnostics"
+                                            } else {
+                                                "Журналы и диагностика"
+                                            },
+                                        ),
+                                        (
+                                            Containers,
+                                            if en {
+                                                "Containers"
+                                            } else {
+                                                "Контейнеры"
+                                            },
+                                        ),
+                                        (Sftp, "SFTP"),
+                                        (
+                                            Backup,
+                                            if en {
+                                                "Backup & restore"
+                                            } else {
+                                                "Резервные копии"
+                                            },
+                                        ),
+                                        (Profiles, if en { "Shells" } else { "Оболочки" }),
+                                        (
+                                            Broadcast,
+                                            if en {
+                                                "Broadcast"
+                                            } else {
+                                                "Трансляция"
+                                            },
+                                        ),
                                     ] {
                                         let active = match a {
                                             Find => self.tab().pane().backend.search.open,
                                             Blocks => self.extras.blocks,
                                             Broadcast => self.extras.live,
-                                            _ => false,
+                                            _ => self.dialog.as_ref().is_some_and(|d| d.kind == a),
                                         };
                                         button(ui, a, text, active, action);
                                     }
-                                    section(ui, "СЕССИЯ");
-                                    button(ui, Save, "Сохранить", false, action);
-                                    button(ui, Daemon, "Демон", false, action);
+                                    section(ui, if en { "SESSION" } else { "СЕССИЯ" });
+                                    button(
+                                        ui,
+                                        Save,
+                                        if en { "Save" } else { "Сохранить" },
+                                        false,
+                                        action,
+                                    );
+                                    button(
+                                        ui,
+                                        Daemon,
+                                        if en { "Daemon" } else { "Демон" },
+                                        false,
+                                        action,
+                                    );
                                 });
                         });
                     });
@@ -288,7 +479,14 @@ impl TerminalApp {
                 ui.horizontal_centered(|ui| {
                     if self.extras.live
                         && ui
-                            .button(RichText::new("● Стоп трансляции").color(Color32::LIGHT_RED))
+                            .button(
+                                RichText::new(if en {
+                                    "● Stop broadcast"
+                                } else {
+                                    "● Стоп трансляции"
+                                })
+                                .color(Color32::LIGHT_RED),
+                            )
                             .clicked()
                     {
                         self.stop_live()
@@ -317,7 +515,8 @@ impl TerminalApp {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
                             .link(format!(
-                                "Палитра   {}",
+                                "{}   {}",
+                                if en { "Palette" } else { "Палитра" },
                                 self.extras.prefs.bindings.label(Palette)
                             ))
                             .clicked()
@@ -325,7 +524,14 @@ impl TerminalApp {
                             *action = Some(Palette)
                         }
                         ui.separator();
-                        if ui.link(&self.extras.spaces.name).clicked() {
+                        if ui
+                            .link(if en && self.extras.spaces.name == "Основное" {
+                                "Main"
+                            } else {
+                                &self.extras.spaces.name
+                            })
+                            .clicked()
+                        {
                             *action = Some(Spaces)
                         }
                     });
@@ -453,28 +659,48 @@ impl TerminalApp {
             });
     }
 
-    pub(super) fn settings(&mut self, ctx: &egui::Context, mut d: Dialog) -> Option<Action> {
+    pub(super) fn settings(&mut self, ui: &mut Ui, d: &mut Dialog) -> Result<bool> {
+        let ctx = &ui.ctx().clone();
         use colors::Scheme::*;
         let mut save = false;
         let mut close = false;
         let mut next = None;
         let pref = &mut self.extras.draft;
-        let dialog=egui::Modal::new(egui::Id::unique("settings")).show(ctx,|ui|{
-            ui.set_width((ctx.content_rect().width()-60.).min(556.));
-            ui.heading("Центр настроек");
+        let en = pref.appearance.english;
+        {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Language / Язык");
+                ui.selectable_value(&mut pref.appearance.english, false, "Русский");
+                ui.selectable_value(&mut pref.appearance.english, true, "English");
+            });
             ui.add_space(6.);
-            ui.horizontal_wrapped(|ui|{
-                for (i,name) in ["Оформление","Терминал","Сочетания клавиш"].iter().enumerate(){
-                    ui.selectable_value(&mut d.index,i,*name);
+            ui.horizontal_wrapped(|ui| {
+                for (i, name) in [
+                    if en {
+                        "Appearance"
+                    } else {
+                        "Оформление"
+                    },
+                    if en { "Terminal" } else { "Терминал" },
+                    if en {
+                        "Shortcuts"
+                    } else {
+                        "Сочетания клавиш"
+                    },
+                ]
+                .iter()
+                .enumerate()
+                {
+                    ui.selectable_value(&mut d.index, i, *name);
                 }
             });
             ui.separator();
-            ScrollArea::vertical().max_height((ctx.content_rect().height()-185.).clamp(90.,360.)).show(ui,|ui|{
+            ScrollArea::vertical().max_height((ui.available_height()-54.).max(200.)).show(ui,|ui|{
                 ui.set_min_height(244.);
                 let a=&mut pref.appearance;
                 match d.index{
                     0=>{
-                        section(ui,"ЦВЕТА ТЕРМИНАЛА");
+                        section(ui,if en{"TERMINAL COLORS"}else{"ЦВЕТА ТЕРМИНАЛА"});
                         ui.horizontal_wrapped(|ui|{
                             for (s,name) in [(Midnight,"Midnight"),(Forest,"Forest"),(Ocean,"Ocean"),(Amber,"Amber")]{
                                 let (bg,fg)=s.palette();
@@ -488,9 +714,26 @@ impl TerminalApp {
                             ui.set_width(ui.available_width());
                             ui.label(RichText::new("~/xTerm  ❯ cargo test").font(FontId::monospace(a.font.clamp(8,32) as f32)).color(fg));
                         });
-                        ui.add(egui::Slider::new(&mut a.font,8..=32).text("Размер шрифта"));
-                        ui.checkbox(&mut a.sidebar,"Боковая панель");
-                        ui.checkbox(&mut a.status,"Строка состояния");
+                        egui::ComboBox::from_label("Terminal font").selected_text(if a.font_family.is_empty(){"Monospace"}else{&a.font_family}).show_ui(ui,|ui|{
+                            ui.selectable_value(&mut a.font_family,String::new(),"Monospace");
+                            for (name,path) in FONTS{if std::path::Path::new(path).is_file(){ui.selectable_value(&mut a.font_family,name.to_string(),*name);}}
+                        });
+                        ui.add(egui::Slider::new(&mut a.font,8..=32).text(if en{"Font size"}else{"Размер шрифта"}));
+                        ui.add(egui::Slider::new(&mut a.line_height,100..=180).text(if en{"Line height, %"}else{"Высота строки, %"}));
+                        ui.checkbox(&mut a.tab_zoom,if en{"Independent zoom per tab"}else{"Масштаб терминала отдельно для каждой вкладки"});
+                        ui.horizontal_wrapped(|ui|{
+                            ui.add(egui::Slider::new(&mut a.ui_scale,75..=200).text(if en{"Interface, %"}else{"Интерфейс, %"}));
+                            if ui.button(if en{"Reset"}else{"Сброс"}).clicked(){a.ui_scale=100;}
+                        });
+                        ui.checkbox(&mut a.follow_dpi,if en{"Follow system DPI"}else{"Учитывать системный DPI"});
+                        ui.horizontal_wrapped(|ui|{
+                            ui.label(if en{"When closing"}else{"При закрытии"});
+                            ui.selectable_value(&mut a.close_behavior,0,if en{"Ask"}else{"Спросить"});
+                            ui.selectable_value(&mut a.close_behavior,1,if en{"Detach"}else{"Оставить в фоне"});
+                            ui.selectable_value(&mut a.close_behavior,2,if en{"Stop all sessions"}else{"Остановить все сеансы"});
+                        });
+                        ui.checkbox(&mut a.sidebar,if en{"Sidebar"}else{"Боковая панель"});
+                        ui.checkbox(&mut a.status,if en{"Status bar"}else{"Строка состояния"});
                         ui.horizontal_wrapped(|ui| {
                             ui.label("UI theme");
                             ui.selectable_value(&mut a.theme_mode, session::ThemeMode::Dark, "Dark");
@@ -508,20 +751,20 @@ impl TerminalApp {
                                 }
                             });
                         });
-                        ui.small("Automatic adapts alert polling to battery/Remote Desktop; Compatibility prefers wgpu; Battery Saver slows background polling to reduce wakeups.");
+                        ui.small(if en{"Battery Saver reduces background polling. Automatic adapts to battery and Remote Desktop."}else{"Экономия энергии снижает частоту фоновых запросов."});
                         if a.performance == session::PerformanceMode::BatterySaver {
                             ui.checkbox(&mut a.battery_saver_scrollback, "Battery Saver: limit history of NEW panes to 2000 lines (existing history is never truncated)");
                         }
                     }
                     1=>{
-                        section(ui,"ВВОД И ИСТОРИЯ");
-                        ui.add(egui::Slider::new(&mut a.scrollback,100..=10000).logarithmic(true).text("Строк истории в новых панелях"));
-                        ui.checkbox(&mut a.confirm,"Подтверждать каждую вставку");
-                        ui.checkbox(&mut a.hooks,"Маркеры Command Blocks для Bash, Zsh, Fish и PowerShell");
-                        ui.checkbox(&mut a.snippet_confirm,"Confirm snippet Run when multiline");
-                        ui.small("Команды и вывод видны в истории панели. При переподключении блоки собираются заново из буфера демона.");
-                        section(ui,"ОТКРЫТЬ ПОСЛЕ СОХРАНЕНИЯ");
-                        for (a,label) in [(Prompt,"Настроить приглашение"),(Profiles,"Профили оболочек"),(Custom,"Сниппеты")]{
+                        section(ui,if en{"INPUT AND HISTORY"}else{"ВВОД И ИСТОРИЯ"});
+                        ui.add(egui::Slider::new(&mut a.scrollback,100..=10000).logarithmic(true).text(if en{"History lines for new panes"}else{"Строк истории в новых панелях"}));
+                        ui.checkbox(&mut a.confirm,if en{"Confirm all pastes"}else{"Подтверждать каждую вставку"});
+                        ui.checkbox(&mut a.hooks,if en{"Command Blocks for Bash, Zsh, Fish and PowerShell"}else{"Маркеры Command Blocks для Bash, Zsh, Fish и PowerShell"});
+                        ui.small("Snippet Run always asks for confirmation.");
+                        ui.small(if en{"After reconnecting, Command Blocks are rebuilt from daemon history."}else{"Команды и вывод видны в истории панели. При переподключении блоки собираются заново из буфера демона."});
+                        section(ui,if en{"OPEN AFTER SAVING"}else{"ОТКРЫТЬ ПОСЛЕ СОХРАНЕНИЯ"});
+                        for (a,label) in [(Prompt,if en{"Prompt"}else{"Настроить приглашение"}),(Profiles,if en{"Shell profiles"}else{"Профили оболочек"}),(Custom,if en{"Snippets"}else{"Сниппеты"})]{
                             if ui.link(label).clicked(){next=Some(a);save=true}
                         }
                     }
@@ -529,15 +772,40 @@ impl TerminalApp {
                 }
             });
             ui.separator();
-            if !d.error.is_empty(){ui.colored_label(Color32::LIGHT_RED,&d.error);}
-            ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                save|=ui.button("Сохранить").clicked();
-                close=ui.button("Отмена").clicked();
-                if ui.button("По умолчанию").clicked(){if d.index==2{pref.bindings=Default::default();self.extras.capture=None;d.error.clear();}else{pref.appearance=Default::default();pref.theme=Default::default();}}
+            if !d.error.is_empty() {
+                ui.colored_label(Color32::LIGHT_RED, &d.error);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                save |= primary(
+                    ui,
+                    if en {
+                        "Save  ↵"
+                    } else {
+                        "Сохранить  ↵"
+                    },
+                    false,
+                ) && self.extras.capture.is_none();
+                close = ui.button(if en { "Cancel" } else { "Отмена" }).clicked();
+                if ui
+                    .button(if en {
+                        "Defaults"
+                    } else {
+                        "По умолчанию"
+                    })
+                    .clicked()
+                {
+                    if d.index == 2 {
+                        pref.bindings = Default::default();
+                        self.extras.capture = None;
+                        d.error.clear();
+                    } else {
+                        pref.appearance = Default::default();
+                        pref.theme = Default::default();
+                    }
+                }
             });
-        });
-        let should_close = dialog.should_close();
-        if save || close || should_close {
+        }
+        if save || close {
             self.extras.capture = None;
         }
         if save {
@@ -549,14 +817,14 @@ impl TerminalApp {
                         self.extras.prefs.appearance.theme_mode,
                         self.extras.prefs.appearance.density,
                     );
-                    return next;
+                    if let Some(a) = next {
+                        self.execute(a, ctx)?;
+                    }
+                    return Ok(true);
                 }
                 Err(e) => d.error = e.to_string(),
             }
         }
-        if !close && !should_close {
-            self.dialog = Some(d)
-        }
-        None
+        Ok(close)
     }
 }

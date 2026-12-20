@@ -1,5 +1,5 @@
 //! Local credential vault. Windows uses per-user DPAPI (CryptProtectData);
-//! other platforms fall back to a 0600 user-only file (documented limitation).
+//! Unix uses a local user-only key. This does not protect against account compromise.
 #[cfg(windows)]
 use anyhow::Context;
 use anyhow::Result;
@@ -140,7 +140,7 @@ fn load_all() -> Result<BTreeMap<String, String>> {
     };
     Ok(text
         .lines()
-        .filter_map(|line| line.split_once(':'))
+        .filter_map(|line| line.rsplit_once(':'))
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect())
 }
@@ -162,7 +162,7 @@ pub fn set_secret(key: &str, value: &str) -> Result<()> {
         #[cfg(windows)]
         let stored = dpapi::protect(value.as_bytes()).context("protect credential with DPAPI")?;
         #[cfg(not(windows))]
-        let stored = value.as_bytes().to_vec();
+        let stored = encrypt(key, value.as_bytes())?;
         map.insert(key.to_owned(), encode(&stored));
     }
     store_all(&map)
@@ -173,7 +173,7 @@ pub fn get_secret(key: &str) -> Option<String> {
     #[cfg(windows)]
     let plain = dpapi::unprotect(&blob).ok()?;
     #[cfg(not(windows))]
-    let plain = blob;
+    let plain = decrypt(key, &blob).ok()?;
     String::from_utf8(plain).ok()
 }
 pub fn delete_secret(key: &str) -> Result<()> {
@@ -187,9 +187,9 @@ pub fn export_all() -> Result<BTreeMap<String, String>> {
     let map = load_all()?;
     let mut out = BTreeMap::new();
     for (key, _) in map {
-        if let Some(plain) = get_secret(&key) {
-            out.insert(key, plain);
-        }
+        let plain = get_secret(&key)
+            .ok_or_else(|| anyhow::anyhow!("A vault entry is unreadable. Backup cancelled."))?;
+        out.insert(key, plain);
     }
     Ok(out)
 }
@@ -210,15 +210,69 @@ pub fn vault_kind() -> &'static str {
     if cfg!(windows) {
         "Windows DPAPI (per-user)"
     } else {
-        "0600 user file (no OS keyring available)"
+        "ChaCha20-Poly1305 · local 0600 key (same account)"
     }
+}
+
+#[cfg(not(windows))]
+fn cipher(create: bool) -> Result<chacha20poly1305::ChaCha20Poly1305> {
+    use chacha20poly1305::KeyInit;
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    let path = path()?.with_file_name("vault.key");
+    if create && !path.exists() {
+        fs::create_dir_all(path.parent().unwrap())?;
+        let mut key = [0u8; 32];
+        getrandom::fill(&mut key).map_err(|_| anyhow::anyhow!("No OS random source"))?;
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&path)?;
+        file.write_all(&key)?;
+        file.sync_all()?;
+    }
+    chacha20poly1305::ChaCha20Poly1305::new_from_slice(&fs::read(path)?)
+        .map_err(|_| anyhow::anyhow!("Invalid vault key"))
+}
+#[cfg(not(windows))]
+fn encrypt(id: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+    use chacha20poly1305::aead::{Aead, Payload};
+    let mut nonce = [0u8; 12];
+    getrandom::fill(&mut nonce).map_err(|_| anyhow::anyhow!("No OS random source"))?;
+    let data = cipher(true)?
+        .encrypt(
+            (&nonce).into(),
+            Payload {
+                msg: bytes,
+                aad: id.as_bytes(),
+            },
+        )
+        .map_err(|_| anyhow::anyhow!("Vault encryption failed"))?;
+    Ok([b"\xffXT1".as_slice(), &nonce, &data].concat())
+}
+#[cfg(not(windows))]
+fn decrypt(id: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+    use chacha20poly1305::aead::{Aead, Payload};
+    let Some(data) = bytes.strip_prefix(b"\xffXT1") else {
+        return Ok(bytes.to_vec());
+    };
+    anyhow::ensure!(data.len() >= 28, "Truncated vault entry");
+    cipher(false)?
+        .decrypt(
+            (&data[..12]).into(),
+            Payload {
+                msg: &data[12..],
+                aad: id.as_bytes(),
+            },
+        )
+        .map_err(|_| anyhow::anyhow!("Vault authentication failed"))
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn roundtrip_secret() {
-        let key = format!("test-secret-{}", std::process::id());
+        let key = format!("ssh-password:{}", std::process::id());
         super::set_secret(&key, "s3cret-привет").unwrap();
         assert_eq!(super::get_secret(&key).as_deref(), Some("s3cret-привет"));
         super::delete_secret(&key).unwrap();

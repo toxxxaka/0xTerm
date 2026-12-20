@@ -166,6 +166,9 @@ pub enum Request {
     Notifications,
     RunNotified(TaskSpec, CommandSpec),
     RunTunnel(String, CommandSpec),
+    /// Close an empty daemon after the last pane is removed. Appended for
+    /// compatibility with existing request discriminants.
+    StopIfIdle,
 }
 #[derive(Serialize, Deserialize)]
 pub enum Reply {

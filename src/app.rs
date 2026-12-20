@@ -5,6 +5,7 @@ mod containers_ui;
 mod management;
 mod ops;
 mod palette;
+mod profiles;
 mod projects;
 mod sftp;
 mod spaces;
@@ -29,6 +30,10 @@ pub(super) fn configure_style(
     density: session::Density,
 ) {
     use egui::ThemePreference;
+    context.options_mut(|o| {
+        o.zoom_with_keyboard = false;
+        o.quit_shortcuts.clear();
+    });
     context.set_theme(match mode {
         session::ThemeMode::Dark => ThemePreference::Dark,
         session::ThemeMode::Light => ThemePreference::Light,
@@ -244,6 +249,7 @@ struct ClosedTab {
 #[derive(Default)]
 struct Extras {
     projects: projects::ProjectsUi,
+    profiles: profiles::Editor,
     capture: Option<Action>,
     shortcut_search: String,
     shortcut_import: String,
@@ -276,6 +282,8 @@ struct Extras {
     palette_recent: Vec<String>,
     /// В кадре был открыт модальный диалог — вернуть фокус терминалу.
     dialog_was_open: bool,
+    exit: bool,
+    suppress_return: bool,
 }
 struct Dialog {
     #[allow(dead_code)]
@@ -290,6 +298,146 @@ struct Dialog {
     /// Выбранное действие палитры (глобальный поиск).
     palette_selected: Option<Action>,
 }
+/// The first focused control in destructive prompts is Cancel. The caller
+/// keeps its pending item until we have a decision, including backdrop/Esc.
+fn confirm(
+    ctx: &egui::Context,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    title: &str,
+    detail: &str,
+    action: &str,
+) -> Option<bool> {
+    let id = egui::Id::unique(("confirmation", id));
+    let first = ctx.data_mut(|d| d.get_temp::<bool>(id).is_none());
+    let mut decision = None;
+    let r = egui::Modal::new(id).show(ctx, |ui| {
+        ui.set_width((ctx.content_rect().width() - 60.).clamp(200., 420.));
+        ui.heading(title);
+        ui.label(detail);
+        ui.horizontal_wrapped(|ui| {
+            if primary(ui, "Cancel  Esc", first) {
+                decision = Some(false);
+            }
+            if ui
+                .button(RichText::new(action).color(Color32::LIGHT_RED))
+                .clicked()
+            {
+                decision = Some(true);
+            }
+        });
+    });
+    if r.should_close() {
+        decision = Some(false);
+    }
+    ctx.data_mut(|d| {
+        if decision.is_some() {
+            d.remove::<bool>(id);
+        } else {
+            d.insert_temp(id, true);
+        }
+    });
+    decision
+}
+fn fresh_enter(ui: &Ui) -> bool {
+    ui.input(|i|i.events.iter().any(|e|matches!(e,egui::Event::Key{key:Key::Enter,pressed:true,repeat:false,modifiers,..} if modifiers.is_none())))
+}
+fn primary(ui: &mut Ui, label: &str, focus: bool) -> bool {
+    let r = ui
+        .add(egui::Button::new(RichText::new(label).strong()).fill(ui.visuals().selection.bg_fill));
+    if focus {
+        r.request_focus();
+    }
+    if r.has_focus() {
+        ui.painter().rect_stroke(
+            r.rect.expand(2.),
+            5.,
+            egui::Stroke::new(1.5, chrome::MINT),
+            egui::StrokeKind::Outside,
+        );
+    }
+    r.clicked() || (ui.memory(|m| m.focused().is_none()) && fresh_enter(ui))
+}
+fn is_page(a: Action) -> bool {
+    matches!(
+        a,
+        Settings
+            | Ssh
+            | Keys
+            | Tunnels
+            | Logs
+            | Containers
+            | Backup
+            | Update
+            | Sftp
+            | Profiles
+            | Tasks
+            | Daemon
+            | Projects
+            | Spaces
+    )
+}
+fn page_title(a: Action, en: bool) -> &'static str {
+    if !en {
+        return match a {
+            Ssh => "SSH-хосты",
+            Keys => "SSH-ключи",
+            Tunnels => "Проброс портов",
+            Logs => "Журналы и диагностика",
+            Profiles => "Профили оболочек",
+            Containers => "Контейнеры",
+            Backup => "Резервные копии",
+            Update => "Обновления",
+            _ => COMMANDS.iter().find(|c| c.0 == a).unwrap().1,
+        };
+    }
+    match a {
+        Ssh => "Hosts",
+        Keys => "Keychain",
+        Tunnels => "Port forwarding",
+        Logs => "Logs & diagnostics",
+        Profiles => "Shell profiles",
+        Settings => "Settings",
+        Projects => "Projects",
+        Spaces => "Workspaces",
+        Tasks => "Background tasks",
+        Daemon => "Daemon",
+        Containers => "Containers",
+        Backup => "Backup & restore",
+        Update => "Updates",
+        Sidebar => "Toggle sidebar",
+        Find => "Search output",
+        Blocks => "Command Blocks",
+        Detach => "Detach and keep sessions running",
+        Save => "Save session",
+        Scheme => "Terminal themes",
+        Broadcast => "Broadcast input",
+        Custom => "Snippets",
+        Isolate => "Isolated container",
+        Forget => "Forget saved session",
+        New => "New tab",
+        Right => "Split right",
+        Down => "Split down",
+        Next => "Next tab",
+        Prev => "Previous tab",
+        Focus => "Next pane",
+        Rename => "Rename tab",
+        Label => "Rename pane",
+        Prompt => "Edit prompt",
+        Copy => "Copy",
+        Paste => "Paste",
+        Close => "Close pane",
+        CloseTab => "Close tab",
+        Palette => "Command palette",
+        Duplicate => "Duplicate tab",
+        PinTab => "Pin or unpin tab",
+        TabColor => "Tab color",
+        CloseOthers => "Close other tabs",
+        CloseLeft => "Close tabs to the left",
+        CloseRight => "Close tabs to the right",
+        Reopen => "Reopen tab",
+        Sftp => "SFTP",
+    }
+}
 pub struct TerminalApp {
     extras: Extras,
     tabs: Vec<Tab>,
@@ -303,6 +451,11 @@ pub struct TerminalApp {
 impl TerminalApp {
     pub fn new(cc: &eframe::CreationContext<'_>, args: Vec<OsString>) -> Result<Self> {
         let ctx = &cc.egui_ctx;
+        crate::logging::set_renderer(if cc.gl.is_some() {
+            "OpenGL (glow)"
+        } else {
+            "wgpu"
+        });
         xterm_core::platform::log_diagnostic("app", "creating terminal workspace");
         #[cfg(target_os = "windows")]
         crate::windows::apply_to_creation_context(cc);
@@ -595,7 +748,10 @@ impl TerminalApp {
                 search.open ^= true;
                 search.focus = search.open;
             }
-            Detach => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Detach => {
+                self.extras.manager.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+            }
             Ssh => {
                 let selected = match self.tab().pane().profile {
                     Profile::Ssh { id, .. } => Some(id),
@@ -822,7 +978,14 @@ impl TerminalApp {
         } else if !self.extras.spaces.others.is_empty() {
             self.take_space(0);
         } else {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            // The daemon must make the idle check atomically with stopping.
+            // Another GUI may have opened a pane since our last close.
+            if crate::ipc::request(xterm_core::Request::StopIfIdle).is_err() {
+                self.extras.exit = true;
+            } else {
+                self.extras.manager.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
         self.reveal = true;
     }
@@ -830,6 +993,47 @@ impl TerminalApp {
         ui.horizontal_centered(|ui| {
             chrome::icon_button(ui, Sidebar, action);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.menu_button("⌄", |ui| {
+                    if let Ok(library) = crate::profile::ShellLibrary::load() {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.extras.profiles.quick)
+                                .hint_text("Find shell"),
+                        );
+                        for (profile, name) in library.entries() {
+                            if !name
+                                .to_lowercase()
+                                .contains(&self.extras.profiles.quick.to_lowercase())
+                            {
+                                continue;
+                            }
+                            ui.horizontal(|ui| {
+                                for (a, title) in [(New, name.as_str()), (Right, "→"), (Down, "↓")]
+                                {
+                                    if ui
+                                        .button(title)
+                                        .on_hover_text(match a {
+                                            Right => "Split right",
+                                            Down => "Split down",
+                                            _ => "New tab",
+                                        })
+                                        .clicked()
+                                    {
+                                        self.extras.profiles.launch = Some((profile.clone(), a));
+                                        ui.close();
+                                    }
+                                }
+                                if library.default == profile {
+                                    ui.small("Default");
+                                }
+                            });
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("Manage profiles…").clicked() {
+                        *action = Some(Profiles);
+                        ui.close();
+                    }
+                });
                 for a in [Find, Down, Right, New] {
                     chrome::icon_button(ui, a, action);
                 }
@@ -907,6 +1111,9 @@ impl TerminalApp {
                             }
                             if r.clicked() || r.secondary_clicked() || r.middle_clicked() {
                                 self.current = i;
+                                if self.dialog.as_ref().is_some_and(|d| is_page(d.kind)) {
+                                    self.dialog = None;
+                                }
                             }
                             if r.double_clicked() {
                                 *action = Some(Rename);
@@ -1010,46 +1217,24 @@ impl TerminalApp {
     }
     fn dialog(&mut self, ctx: &egui::Context) -> Option<Action> {
         let mut d = self.dialog.take()?;
-        if d.kind == Settings {
-            return self.settings(ctx, d);
-        }
-        if matches!(
-            d.kind,
-            Spaces
-                | Projects
-                | Tasks
-                | Daemon
-                | Profiles
-                | Isolate
-                | Broadcast
-                | Scheme
-                | Custom
-                | Forget
-                | Ssh
-                | Containers
-                | Backup
-                | Update
-                | Sftp
-                | TabColor
-        ) {
+        if !matches!(d.kind, Close | CloseTab | Rename | Label | Prompt | Palette) {
             self.tool_dialog(ctx, d);
             return None;
         }
-        let selected = None;
         let mut apply = false;
         let modal = egui::Modal::new(egui::Id::unique(("commands", d.kind as u8)));
         let dialog = modal.show(ctx, |ui| {
-            ui.set_width(410.);
-            ui.heading(COMMANDS.iter().find(|c| c.0 == d.kind).unwrap().1);
+            ui.set_width(410_f32.min(ctx.content_rect().width()-44.));
+            let en=self.extras.prefs.appearance.english;ui.heading(page_title(d.kind,en));
             if matches!(d.kind, Close | CloseTab) {
                 let tab = self.tab();
                 let target = if d.kind == CloseTab {
-                    format!("{} (панелей {})", tab.name, tab.panes.len())
+                    if en{format!("{} ({} panes)",tab.name,tab.panes.len())}else{format!("{} (панелей {})", tab.name, tab.panes.len())}
                 } else {
                     tab.pane().name.clone()
                 };
                 ui.strong(target);
-                ui.label("Сеанс будет завершён. Несохранённые данные могут быть потеряны.");
+                ui.label(if en{"This ends the session. Unsaved work may be lost."}else{"Сеанс будет завершён. Несохранённые данные могут быть потеряны."});
             } else {
                 if d.kind == Prompt {
                     ui.label("Для новых сеансов Bash и sh. Пустое поле возвращает стандартное приглашение.");
@@ -1067,7 +1252,7 @@ impl TerminalApp {
                         }
                     });
                 }
-                let edit = ui.add(egui::TextEdit::singleline(&mut d.text).desired_width(f32::INFINITY).hint_text("Введите текст…"));
+                let edit = ui.add(egui::TextEdit::singleline(&mut d.text).desired_width(f32::INFINITY).hint_text(if en{match d.kind{Palette=>"Search commands, hosts and tabs",Prompt=>"Shell prompt",_=>"Name"}}else{"Введите текст…"}));
                 if d.first {
                     edit.request_focus();
                 }
@@ -1080,16 +1265,17 @@ impl TerminalApp {
                     palette::palette_ui(self, ui, &mut d);
                     return;
                 }
-                apply = ui.input(|i| i.key_pressed(Key::Enter));
+                apply = edit.lost_focus() && fresh_enter(ui);
             }
             if !d.error.is_empty() {
                 ui.colored_label(Color32::LIGHT_RED, &d.error);
             }
             ui.horizontal(|ui| {
-                if ui.button("Отмена (Esc)").clicked() {
+                if ui.button(if en{"Cancel (Esc)"}else{"Отмена (Esc)"}).clicked() {
                     ui.close();
                 }
-                apply |= ui.button(if matches!(d.kind, Close | CloseTab) { "Закрыть" } else { "Сохранить" }).clicked();
+                let closing=matches!(d.kind,Close|CloseTab);
+                apply |= primary(ui, match (closing,en){(true,true)=>"Close  ↵",(false,true)=>"Save  ↵",(true,false)=>"Закрыть  ↵",_=>"Сохранить  ↵"}, closing && d.first);
             });
         });
         d.first = false;
@@ -1098,9 +1284,6 @@ impl TerminalApp {
         }
         if dialog.should_close() {
             return None;
-        }
-        if selected.is_some() {
-            return selected;
         }
         if apply {
             match d.kind {
@@ -1145,6 +1328,7 @@ impl TerminalApp {
                     p.font_size = base;
                     p.base_font = base
                 }
+                p.line_height = appearance.line_height.clamp(100, 180) as f32 / 100.;
                 p.confirm_all = appearance.confirm;
                 p.scheme = self.extras.prefs.theme;
                 p.handle_terminal_events();
@@ -1172,6 +1356,7 @@ impl TerminalApp {
                         p.font_size = base;
                         p.base_font = base
                     }
+                    p.line_height = appearance.line_height.clamp(100, 180) as f32 / 100.;
                     p.confirm_all = appearance.confirm;
                     p.scheme = self.extras.prefs.theme;
                     p.handle_terminal_events();
@@ -1209,7 +1394,72 @@ impl TerminalApp {
         if stop {
             self.stop_live();
         }
-        let modal = self.dialog.is_some() || self.tab().pane().pending.is_some();
+        if let Err(e) = self.extras.tunnels.refresh(&ctx) {
+            self.extras.notice = format!("Port forwarding · {e:#}");
+        }
+        let a = &self.extras.prefs.appearance;
+        let scale = a.ui_scale.clamp(75, 200) as f32
+            / 100.
+            / if a.follow_dpi {
+                1.
+            } else {
+                ctx.native_pixels_per_point().unwrap_or(1.)
+            };
+        if (ctx.zoom_factor() - scale).abs() > 0.001 {
+            ctx.set_zoom_factor(scale);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            match a.close_behavior {
+                1 => return,
+                2 if crate::ipc::request(xterm_core::Request::Stop).is_ok() => {
+                    self.extras.manager.quitting = true;
+                    return;
+                }
+                _ => {}
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.extras.exit = true;
+        }
+        // Ignore auto-repeat until a fresh press or release after a modal.
+        if self.extras.suppress_return {
+            ctx.input_mut(|i| {
+                i.events.retain(|e| {
+                    if let egui::Event::Key {
+                        key: Key::Enter,
+                        pressed,
+                        repeat,
+                        ..
+                    } = e
+                    {
+                        if !pressed || !repeat {
+                            self.extras.suppress_return = false;
+                        } else if self.extras.suppress_return {
+                            return false;
+                        }
+                    }
+                    true
+                })
+            });
+        }
+        let page = self.dialog.as_ref().is_some_and(|d| is_page(d.kind));
+        let modal = self.dialog.is_some()
+            || self.tab().pane().pending.is_some()
+            || self.extras.snippets.has_modal()
+            || self.extras.exit;
+        let side_focus = self.extras.snippets_open && ctx.memory(|m| m.focused().is_some());
+        let shell = !modal
+            && !side_focus
+            && !self.tab().pane().backend.search.open
+            && !egui::Popup::is_any_open(&ctx);
+        if shell {
+            // Terminal navigation must not move egui focus to sidebar buttons.
+            ctx.memory_mut(|m| {
+                m.move_focus(egui::FocusDirection::None);
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+        }
         let enabled = !modal && !egui::Popup::is_any_open(&ctx);
         let keyboard_before = self.extras.keyboard.clone();
         let mut action = None;
@@ -1217,7 +1467,7 @@ impl TerminalApp {
             for event in &i.events {
                 self.extras.keyboard.observe(event);
 
-                if !enabled || action.is_some() {
+                if !enabled || side_focus || action.is_some() {
                     continue;
                 }
                 let egui::Event::Key {
@@ -1254,8 +1504,7 @@ impl TerminalApp {
                             "shortcuts",
                             "shortcut.dispatch",
                             &format!(
-                                "action={a:?} key={} ctrl={} alt={} shift={} repeat=false synced={}",
-                                key.name(),
+                                "action={a:?} ctrl={} alt={} shift={} repeat=false synced={}",
                                 modifiers.ctrl,
                                 modifiers.alt,
                                 modifiers.shift,
@@ -1269,8 +1518,7 @@ impl TerminalApp {
                             "shortcuts",
                             "shortcut.blocked",
                             &format!(
-                                "action={a:?} key={} event_ctrl={} event_alt={} event_shift={} tracked={:?} synced={}",
-                                key.name(),
+                                "action={a:?} event_ctrl={} event_alt={} event_shift={} tracked={:?} synced={}",
                                 modifiers.ctrl,
                                 modifiers.alt,
                                 modifiers.shift,
@@ -1300,7 +1548,7 @@ impl TerminalApp {
                 .show(ui, |ui| state.bar(ui, backend, enabled));
             backend.search = state;
         }
-        if self.extras.snippets_open {
+        if self.extras.snippets_open && !page {
             let max_w = (ctx.content_rect().width() * 0.55).clamp(280., 560.);
             let panel = egui::Panel::right("snippets_panel")
                 .resizable(true)
@@ -1315,28 +1563,135 @@ impl TerminalApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.inner_margin(4))
             .show(ui, |ui| {
-                ui.painter()
-                    .rect_filled(ui.max_rect(), 0., self.extras.prefs.theme.palette().0);
-                self.tab().draw(ui, enabled, &mut action)
+                ui.painter().rect_filled(
+                    ui.max_rect(),
+                    0.,
+                    if page {
+                        ui.visuals().panel_fill
+                    } else {
+                        self.extras.prefs.theme.palette().0
+                    },
+                );
+                if page && self.dialog.is_some() {
+                    let mut d = self.dialog.take().unwrap();
+                    let mut done = false;
+                    egui::Frame::NONE.inner_margin(16).show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.heading(page_title(d.kind, self.extras.prefs.appearance.english));
+                            if ui
+                                .button(if self.extras.prefs.appearance.english {
+                                    "← Terminal   Esc"
+                                } else {
+                                    "← Терминал   Esc"
+                                })
+                                .clicked()
+                            {
+                                done = true;
+                            }
+                        });
+                        ui.add_space(6.);
+                        ui.separator();
+                        if !d.error.is_empty() {
+                            ui.colored_label(Color32::LIGHT_RED, &d.error);
+                        }
+                        egui::ScrollArea::both()
+                            .id_salt(("workspace", d.kind as u8))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                match self.tool_contents(ui, &mut d) {
+                                    Ok(close) => done |= close,
+                                    Err(e) => d.error = format!("{e:#}"),
+                                }
+                            });
+                    });
+                    if d.kind == Settings && self.extras.capture.is_some() {
+                        ctx.request_repaint();
+                    }
+                    done |= !egui::Popup::is_any_open(&ctx)
+                        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+                    if done || action.is_some() {
+                        match d.kind {
+                            Tasks | Daemon => self.extras.manager.clear(),
+                            Containers => self.extras.containers.clear(),
+                            _ => {}
+                        }
+                    } else {
+                        self.dialog = Some(d);
+                    }
+                } else {
+                    self.tab().draw(ui, enabled, &mut action)
+                }
             });
-        if self.dialog.is_some() {
+        if self.extras.exit {
+            let mut detach = false;
+            let mut stop = false;
+            let r=egui::Modal::new(egui::Id::unique("exit")).show(&ctx,|ui|{
+                ui.heading("Exit 0xTerm?");
+                ui.label("Stopping the daemon ends all sessions, tasks and tunnels. Unsaved work may be lost.");
+                ui.horizontal_wrapped(|ui|{
+                    if primary(ui,"Cancel  Esc",false){ui.close();}
+                    detach=ui.button("Keep running in background").clicked();
+                    stop=ui.button("Stop all and exit").clicked();
+                });
+            });
+            if r.should_close() {
+                self.extras.exit = false;
+            } else if detach || stop {
+                if let Err(e) = if stop {
+                    crate::ipc::request(xterm_core::Request::Stop).map(|_| ())
+                } else {
+                    Ok(())
+                } {
+                    self.extras.notice = e.to_string();
+                    self.extras.exit = false;
+                } else {
+                    self.extras.manager.quitting = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            action = None;
+        } else if page {
+            // Page consumes input even on its closing frame.
+        } else if self.dialog.is_some() {
             action = self.dialog(&ctx);
         } else if self.tab().pane().pending.is_some() {
             if let Some(text) = self.tab().pane().confirm_paste(&ctx) {
                 self.mirror(|p| p.send_paste(&text));
             }
             action = None;
-        } else if !searching
+        } else if shell
+            && !self.extras.snippets.has_modal()
+            && ctx.memory(|m| m.focused().is_none())
+            && !searching
             && !finding
             && enabled
             && action.is_none()
             && !egui::Popup::is_any_open(&ctx)
         {
+            let before = self.tab().pane().font_size;
             self.tab()
                 .pane()
                 .handle_input(&ctx, false, &keyboard_before);
+            let after = self.tab().pane().font_size;
+            if before != after {
+                let current = self.current;
+                for (i, t) in self.tabs.iter_mut().enumerate() {
+                    if i == current || !self.extras.prefs.appearance.tab_zoom {
+                        for p in &mut t.panes {
+                            p.font_size = after;
+                        }
+                    }
+                }
+            }
             let mirror_kb = keyboard_before.clone();
             self.mirror(|p| p.handle_input(&ctx, true, &mirror_kb));
+        }
+        if let Some((profile, mode)) = self.extras.profiles.launch.take() {
+            self.dialog = None;
+            if let Err(e) = self.launch_shell(&ctx, profile, mode) {
+                self.extras.notice = e.to_string();
+            }
         }
         if let Some(a) = action {
             if let Err(e) = self.execute(a, &ctx) {
@@ -1347,8 +1702,12 @@ impl TerminalApp {
         // Клавиатурная доступность: когда модальный диалог (или подтверждение
         // вставки) закрылся, клавиатура возвращается терминалу — ни один
         // виджет не удерживает фокус.
-        let dialog_open_now = self.dialog.is_some() || self.tab().pane().pending.is_some();
+        let dialog_open_now = self.extras.exit
+            || self.extras.snippets.has_modal()
+            || self.dialog.is_some()
+            || self.tab().pane().pending.is_some();
         if self.extras.dialog_was_open && !dialog_open_now {
+            self.extras.suppress_return = true;
             if let Some(focused) = ctx.memory(|m| m.focused()) {
                 ctx.memory_mut(|m| m.surrender_focus(focused));
             }
@@ -1684,6 +2043,18 @@ mod tests {
                 .any(|id| id.starts_with("tab:")),
             "недавние заполнены"
         );
+        let pid = app.tab().pane().backend.pid();
+        app.create_space(&ctx, "Second").unwrap();
+        let other = app.tab().pane().backend.pid();
+        for expected in [pid, other] {
+            let entry = palette::collect(&app)
+                .into_iter()
+                .find(|e| e.kind == palette::Kind::Space(0))
+                .unwrap();
+            palette::run(&mut app, &ctx, &entry).unwrap();
+            assert_eq!(app.extras.spaces.others.len(), 1);
+            assert_eq!(app.tab().pane().backend.pid(), expected);
+        }
     }
     #[test]
     fn tab_pin_color_reorder_close_ranges_and_reopen() {
@@ -1867,7 +2238,12 @@ mod tests {
         assert_eq!(app.dialog.as_ref().unwrap().text, "переименовать вкладку");
         frame(&ctx, &mut app, vec![key(Key::Enter)]);
         assert_eq!(app.dialog.as_ref().unwrap().kind, Rename);
-        frame(&ctx, &mut app, vec![]);
+        // Model the physical release between two distinct Enter presses.
+        let mut up = key(Key::Enter);
+        if let Event::Key { pressed, .. } = &mut up {
+            *pressed = false;
+        }
+        frame(&ctx, &mut app, vec![up]);
         app.dialog.as_mut().unwrap().text = "Проект".into();
         frame(&ctx, &mut app, vec![key(Key::Enter)]);
         assert_eq!(app.tab().name, "Проект");

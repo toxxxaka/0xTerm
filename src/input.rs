@@ -13,6 +13,9 @@ pub enum KeyAction {
 
 /// Convert an egui key event to bytes understood by a terminal.
 pub fn key_action(key: Key, modifiers: Modifiers, mode: TermMode) -> KeyAction {
+    if modifiers.ctrl && modifiers.alt {
+        return KeyAction::None;
+    }
     if modifiers.ctrl && modifiers.shift {
         return match key {
             Key::Equals | Key::Plus => KeyAction::FontZoom(1),

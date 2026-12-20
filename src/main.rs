@@ -40,6 +40,14 @@ use std::ffi::OsString;
 use xterm_core::{Endpoint, Request};
 
 fn main() {
+    if let Ok(id) = std::env::var("XTERM_ASKPASS_ID") {
+        let prompt = std::env::args_os().nth(1).unwrap_or_default();
+        if let Some(value) = ssh::askpass(&id, &prompt.to_string_lossy()) {
+            println!("{value}");
+            return;
+        }
+        std::process::exit(1);
+    }
     xterm_core::platform::log_diagnostic("client", "process start");
     crate::logging::system(
         "INFO",
@@ -67,13 +75,6 @@ fn run() -> Result<()> {
         Some("--help" | "-h" | "--version" | "-V" | "--list" | "--stop-daemon" | "--cwd")
     ) {
         xterm_core::platform::attach_parent_console();
-    }
-    if option == Some("--askpass") {
-        println!(
-            "{}",
-            std::env::var("XTERM_ASKPASS_SECRET").unwrap_or_default()
-        );
-        return Ok(());
     }
     if option == Some("--daemon") {
         return xterm_daemon::run();

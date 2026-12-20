@@ -94,7 +94,7 @@ fn workload() {
         let mut rebuilds = vec![];
         for i in 0..100 {
             let start = Instant::now();
-            let out = ctx.run_ui(
+            let mut out = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -104,6 +104,7 @@ fn workload() {
                 },
                 |ui| draw_terminal_cached(ui, &backend, &view, Default::default(), &mut cache),
             );
+            out.textures_delta.clear(); // Headless benchmark has no GPU texture consumer.
             std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
             if i >= 10 {
                 frames.push(start.elapsed().as_nanos())
@@ -114,7 +115,7 @@ fn workload() {
         for i in 0..100 {
             backend.touch_view();
             let start = Instant::now();
-            let out = ctx.run_ui(
+            let mut out = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -124,6 +125,7 @@ fn workload() {
                 },
                 |ui| draw_terminal_cached(ui, &backend, &view, Default::default(), &mut cache),
             );
+            out.textures_delta.clear(); // Headless benchmark has no GPU texture consumer.
             std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
             if i >= 10 {
                 rebuilds.push(start.elapsed().as_nanos())

@@ -2,10 +2,7 @@
 use crate::{session, ssh::Connection};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::path::{Path, PathBuf};
 
 const FILE: &str = "keys.json";
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -32,7 +29,8 @@ impl KeyRecord {
             "Key name must be 1–80 visible characters"
         );
         ensure!(
-            Path::new(&self.private_path).is_absolute()
+            (Path::new(&self.private_path).is_absolute()
+                || (self.private_path.is_empty() && Path::new(&self.public_path).is_absolute()))
                 && !self.private_path.chars().any(char::is_control),
             "Private key path must be absolute"
         );
@@ -88,31 +86,9 @@ pub fn new_id(list: &[KeyRecord]) -> u64 {
     }
     id
 }
-fn run_keygen(args: &[&str], passphrase: Option<&str>) -> Result<String> {
-    let mut cmd = Command::new("ssh-keygen");
-    cmd.args(args);
-    // ssh-keygen accepts -N <passphrase>; never log args.
-    if let Some(p) = passphrase {
-        cmd.args(["-N", p]);
-    }
-    cmd.stdin(std::process::Stdio::null());
-    let out = cmd.output().context("run ssh-keygen (OpenSSH client)")?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    if !out.status.success() {
-        anyhow::bail!(
-            "ssh-keygen failed: {}",
-            xterm_core::security::redact_text(text.trim())
-        );
-    }
-    Ok(text)
-}
 pub fn probe(path: &Path) -> Result<(String, String, String, String)> {
     ensure!(path.is_file(), "Key file does not exist");
-    let out = Command::new("ssh-keygen")
+    let out = crate::exec::background(crate::exec::cached("ssh-keygen")?)
         .args(["-lf", &path.to_string_lossy()])
         .output()
         .context("run ssh-keygen -lf")?;
@@ -127,6 +103,7 @@ pub fn probe(path: &Path) -> Result<(String, String, String, String)> {
         .to_string();
     let key_type = text
         .split_whitespace()
+        .map(|p| p.trim_matches(['(', ')']))
         .find(|p| {
             p.starts_with("ED25519")
                 || p.starts_with("RSA")
@@ -158,18 +135,36 @@ pub fn probe(path: &Path) -> Result<(String, String, String, String)> {
     ))
 }
 pub fn import_path(name: &str, private: &Path, folder: &str) -> Result<KeyRecord> {
-    let (key_type, fingerprint, comment, public_path) = probe(private)?;
+    let (key_type, fingerprint, comment, mut public_path) = probe(private)?;
+    let public_only = russh::keys::PublicKey::read_openssh_file(private).is_ok();
+    if public_only {
+        public_path = private.to_string_lossy().into_owned();
+    } else if !public_path.is_empty() {
+        let pk = russh::keys::PublicKey::read_openssh_file(Path::new(&public_path))?;
+        ensure!(
+            pk.fingerprint(russh::keys::HashAlg::Sha256).to_string() == fingerprint,
+            "Public/private fingerprint mismatch"
+        );
+    }
     let mut list = load()?;
     let rec = KeyRecord {
         id: new_id(&list),
         name: name.trim().to_string(),
-        private_path: private.to_string_lossy().into_owned(),
+        private_path: if public_only {
+            String::new()
+        } else {
+            private.to_string_lossy().into_owned()
+        },
         public_path,
         key_type,
         fingerprint,
         comment,
         folder: folder.trim().to_string(),
-        encrypted: false,
+        encrypted: russh::keys::PrivateKey::read_openssh_file(private)
+            .is_ok_and(|k| k.is_encrypted()),
+        created: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs(),
         ..Default::default()
     };
     rec.validate()?;
@@ -181,6 +176,7 @@ pub fn generate(
     folder: &Path,
     name: &str,
     rsa: bool,
+    bits: usize,
     passphrase: &str,
     folder_tag: &str,
 ) -> Result<KeyRecord> {
@@ -199,28 +195,27 @@ pub fn generate(
         "Key name must contain letters or digits"
     );
     std::fs::create_dir_all(folder)?;
-    let path = folder.join(format!("{}-{}", slug, std::process::id()));
+    let path = folder.join(format!("{}-{}", slug, new_id(&[])));
     ensure!(!path.exists(), "Key file already exists");
-    let path_str = path.to_string_lossy().into_owned();
-    let mut args: Vec<&str> = vec!["-q", "-t"];
-    if rsa {
-        args.push("rsa");
-        args.extend(["-b", "3072"]);
+    use russh::keys::ssh_key::{
+        private::RsaKeypair, rand_core::OsRng, Algorithm, LineEnding, PrivateKey,
+    };
+    let mut key = if rsa {
+        PrivateKey::new(RsaKeypair::random(&mut OsRng, bits)?.into(), name)?
     } else {
-        args.push("ed25519");
-    }
-    args.extend(["-f", &path_str, "-C"]);
-    let comment = format!("0xTerm {}", name.trim());
-    args.push(&comment);
-    run_keygen(&args, Some(passphrase))?;
-    let mut rec = import_path(name, &path, folder_tag)?;
-    rec.encrypted = !passphrase.is_empty();
+        PrivateKey::random(&mut OsRng, Algorithm::Ed25519)?
+    };
+    key.set_comment(name);
+    let public = key.public_key().to_openssh()?;
     if !passphrase.is_empty() {
-        crate::vault::set_secret(&format!("ssh-key-pass:{}", rec.id), passphrase)?;
+        key = key.encrypt(&mut OsRng, passphrase)?;
     }
-    let list = load()?;
-    save(&list)?;
-    Ok(rec)
+    session::atomic(&path, key.to_openssh(LineEnding::LF)?.as_bytes())?;
+    session::atomic(
+        &path.with_extension("pub"),
+        format!("{public}\n").as_bytes(),
+    )?;
+    import_path(name, &path, folder_tag)
 }
 pub fn remove(id: u64, delete_files: bool) -> Result<()> {
     let mut list = load()?;
@@ -240,13 +235,51 @@ pub fn remove(id: u64, delete_files: bool) -> Result<()> {
     }
     Ok(())
 }
+fn write_new(dest: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    ensure!(dest.is_absolute(), "Select an absolute path for a new file");
+    let mut opts = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.write(true).create_new(true).open(dest)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    Ok(())
+}
+pub fn import_text(name: &str, material: &str, folder: &str, private: bool) -> Result<KeyRecord> {
+    ensure!(
+        !name.trim().is_empty() && name.len() <= 80 && !name.chars().any(char::is_control),
+        "Enter an identity name"
+    );
+    let dir = xterm_core::platform::config_root()?.join("ssh-keys");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("import-{}", new_id(&[])));
+    let public = path.with_extension("pub");
+    let text = material.trim();
+    if private {
+        let key = russh::keys::PrivateKey::from_openssh(text)
+            .map_err(|_| anyhow::anyhow!("Expected one OpenSSH private key"))?;
+        let pubkey = key.public_key().to_openssh()?;
+        write_new(&path, format!("{text}\n").as_bytes())?;
+        write_new(&public, format!("{pubkey}\n").as_bytes())?;
+        import_path(name, &path, folder)
+    } else {
+        let key = russh::keys::PublicKey::from_openssh(text)
+            .map_err(|_| anyhow::anyhow!("Expected one OpenSSH public key"))?;
+        write_new(&public, format!("{}\n", key.to_openssh()?).as_bytes())?;
+        import_path(name, &public, folder)
+    }
+}
 pub fn export_public(rec: &KeyRecord, dest: &Path) -> Result<()> {
     let pubkey = rec.public_key()?;
-    crate::session::atomic(dest, format!("{pubkey}\n").as_bytes())
+    write_new(dest, format!("{pubkey}\n").as_bytes())
 }
 pub fn export_private(rec: &KeyRecord, dest: &Path) -> Result<()> {
     let bytes = std::fs::read(&rec.private_path)?;
-    crate::session::atomic(dest, &bytes)
+    write_new(dest, &bytes)
 }
 /// Graphical ssh-copy-id: append public key preserving existing entries and
 /// avoid duplicates, set safe permissions, then verify using the key.
@@ -259,53 +292,25 @@ pub fn deploy_public_key(host: &Connection, rec: &KeyRecord) -> Result<String> {
     );
     let deploy = crate::ssh::run_ssh_command(host, Some(&remote))?;
     // Verify using the deployed key in batch mode.
-    let mut verify = Command::new("ssh");
-    verify.args([
-        "-F",
-        "none",
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "IdentitiesOnly=yes",
-        "-o",
-        "PasswordAuthentication=no",
-        "-o",
-        "ConnectTimeout=10",
-        "-i",
-        &rec.private_path,
-        "-p",
-        &host.port.to_string(),
-    ]);
-    if !host.user.is_empty() {
-        verify.args(["-l", &host.user]);
+    if rec.private_path.is_empty() || rec.encrypted {
+        return Ok("Deployed. Sign in with the corresponding private key to verify.".into());
     }
-    verify.args([&host.host, "true"]);
-    let check = verify.output().context("verify deployed key")?;
-    if check.status.success() {
-        Ok(format!(
-            "Public key deployed and verified for {}@{}:{} {}",
-            host.user,
-            host.host,
-            host.port,
-            if deploy.is_empty() {
-                ""
-            } else {
-                "(output captured)"
-            }
-        ))
-    } else {
-        Err(anyhow::anyhow!(
-            "Key appended but verification failed: {}",
-            String::from_utf8_lossy(&check.stderr).trim()
-        ))
-    }
+    let mut verify = host.clone();
+    verify.auth = crate::ssh::AuthMethod::Key;
+    verify.identity = rec.private_path.clone();
+    verify.password.clear();
+    verify.passphrase.clear();
+    crate::ssh::run_ssh_command(&verify, Some("true"))
+        .context("Key appended but verification failed")?;
+    let _ = deploy;
+    Ok(format!("Deployed and verified on {}", host.name))
 }
 pub fn associated_hosts(rec: &KeyRecord) -> Vec<String> {
     crate::ssh::load()
         .unwrap_or_default()
         .into_iter()
         .filter(|h| {
-            h.identity == rec.private_path
+            (!rec.private_path.is_empty() && h.identity == rec.private_path)
                 || (!h.identity.is_empty()
                     && Path::new(&h.identity) == Path::new(&rec.private_path))
         })

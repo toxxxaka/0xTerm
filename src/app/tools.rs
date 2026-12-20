@@ -66,7 +66,7 @@ impl TerminalApp {
                     Ssh => 680_f32.min(ctx.content_rect().width() - 48.),
                     _ => 410.,
                 });
-                ui.heading(COMMANDS.iter().find(|c| c.0 == d.kind).unwrap().1);
+                ui.heading(page_title(d.kind, self.extras.prefs.appearance.english));
                 let result = self.tool_contents(ui, &mut d);
                 if let Err(e) = &result {
                     d.error = format!("{e:#}");
@@ -87,8 +87,9 @@ impl TerminalApp {
             self.extras.containers.clear();
         }
     }
-    fn tool_contents(&mut self, ui: &mut Ui, d: &mut Dialog) -> Result<bool> {
+    pub(super) fn tool_contents(&mut self, ui: &mut Ui, d: &mut Dialog) -> Result<bool> {
         match d.kind {
+            Settings => return self.settings(ui, d),
             Projects => return self.projects_ui(ui, d),
             Spaces => return self.spaces_ui(ui, d),
             Tasks | Daemon => return self.manage(ui, d.kind),
@@ -113,20 +114,7 @@ impl TerminalApp {
                 self.logs_ui(ui, d)?;
                 return Ok(false);
             }
-            Profiles => {
-                ui.label("Запускается установленная на компьютере оболочка.");
-                for (profile, name) in Profile::choices() {
-                    if ui.button(name).clicked() {
-                        self.open_profile(ui.ctx(), profile)?;
-                        return Ok(true);
-                    }
-                }
-                if ui.button("Изолированный контейнер…").clicked() {
-                    d.kind = Isolate;
-                    d.text = "alpine:latest".into();
-                    d.error.clear();
-                }
-            }
+            Profiles => return self.profile_page(ui),
             Isolate => {
                 ui.label("Локальный Linux-образ с /bin/sh и sleep. Без сети и каталогов хоста. Контейнер остаётся на диске и продолжает работать после закрытия панели.");
                 let running = self.tab().pane().process_status.is_none();

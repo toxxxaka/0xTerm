@@ -13,6 +13,8 @@ pub struct Snippet {
     pub name: String,
     pub description: String,
     pub command: String,
+    pub parameterized: bool,
+    pub parameters: Vec<Parameter>,
     pub folder: String,
     pub tags: Vec<String>,
     pub favorite: bool,
@@ -30,10 +32,8 @@ impl Snippet {
             "Snippet name must be 1–80 visible characters"
         );
         ensure!(
-            !self.command.trim().is_empty()
-                && self.command.len() <= 65536
-                && !self.command.contains('\0'),
-            "Snippet command must be 1–65536 bytes without NUL"
+            self.command.len() <= 65536 && !self.command.contains('\0'),
+            "Snippet command must be at most 65536 bytes without NUL"
         );
         ensure!(
             self.description.chars().count() <= 500,
@@ -43,6 +43,9 @@ impl Snippet {
             !self.folder.chars().any(char::is_control) && self.folder.len() <= 200,
             "Invalid folder"
         );
+        if self.parameterized {
+            self.expand(&self.defaults(), false)?;
+        }
         Ok(())
     }
     pub fn matches(&self, query: &str) -> bool {
@@ -57,73 +60,73 @@ impl Snippet {
             || self.tags.iter().any(|t| t.to_lowercase().contains(&q))
     }
 }
-pub fn variables(command: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let chars: Vec<char> = command.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '{' && i + 1 < chars.len() && chars[i + 1] == '{' {
-            if let Some(end) = (i + 2..chars.len().saturating_sub(1))
-                .find(|&j| chars[j] == '}' && chars[j + 1] == '}')
-            {
-                let name: String = chars[i + 2..end].iter().collect();
-                if valid_var(&name) && !out.contains(&name) {
-                    out.push(name);
-                }
-                i = end + 2;
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Parameter {
+    pub name: String,
+    pub description: String,
+    pub default: String,
+    pub optional: bool,
+}
+impl Snippet {
+    pub fn defaults(&self) -> BTreeMap<String, String> {
+        self.parameters
+            .iter()
+            .map(|p| (p.name.clone(), p.default.clone()))
+            .collect()
+    }
+    /// Single pass. Substitutions never become templates themselves.
+    pub fn expand(&self, values: &BTreeMap<String, String>, required: bool) -> Result<String> {
+        if !self.parameterized {
+            return Ok(self.command.clone());
+        }
+        ensure!(self.parameters.len() <= 64, "At most 64 parameters");
+        let mut names = std::collections::HashSet::new();
+        for p in &self.parameters {
+            ensure!(
+                !p.name.is_empty()
+                    && p.name.len() <= 64
+                    && p.name
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || c == b'_'),
+                "Use letters, digits and underscore for parameter names"
+            );
+            ensure!(names.insert(&p.name), "Duplicate parameter {}", p.name);
+            ensure!(
+                !required || p.optional || !values.get(&p.name).unwrap_or(&p.default).is_empty(),
+                "{} is required",
+                p.name
+            );
+        }
+        let mut text = self.command.as_str();
+        let mut out = String::new();
+        while let Some(i) = text.find("@{") {
+            if i > 0 && text.as_bytes()[i - 1] == b'@' {
+                out.push_str(&text[..i - 1]);
+                out.push_str("@{");
+                text = &text[i + 2..];
                 continue;
             }
-        } else if chars[i] == '$' && i + 1 < chars.len() && chars[i + 1] == '{' {
-            if let Some(end) = (i + 2..chars.len()).find(|&j| chars[j] == '}') {
-                let name: String = chars[i + 2..end].iter().collect();
-                if valid_var(&name) && !out.contains(&name) {
-                    out.push(name);
-                }
-                i = end + 1;
-                continue;
-            }
+            out.push_str(&text[..i]);
+            let (name, rest) = text[i + 2..]
+                .split_once('}')
+                .context("Unclosed @{parameter}")?;
+            let p = self
+                .parameters
+                .iter()
+                .find(|p| p.name == name)
+                .with_context(|| format!("Undeclared parameter {name}"))?;
+            out.push_str(values.get(name).unwrap_or(&p.default));
+            ensure!(out.len() <= 65536, "Expanded command exceeds 65536 bytes");
+            text = rest;
         }
-        i += 1;
+        out.push_str(text);
+        ensure!(
+            out.len() <= 65536 && !out.contains('\0'),
+            "Invalid expanded command"
+        );
+        Ok(out)
     }
-    out
-}
-fn valid_var(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-')
-}
-pub fn fill(command: &str, values: &BTreeMap<String, String>) -> String {
-    let mut out = String::with_capacity(command.len());
-    let chars: Vec<char> = command.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '{' && i + 1 < chars.len() && chars[i + 1] == '{' {
-            if let Some(end) = (i + 2..chars.len().saturating_sub(1))
-                .find(|&j| chars[j] == '}' && chars[j + 1] == '}')
-            {
-                let name: String = chars[i + 2..end].iter().collect();
-                if valid_var(&name) {
-                    out.push_str(values.get(&name).map(String::as_str).unwrap_or(""));
-                    i = end + 2;
-                    continue;
-                }
-            }
-        } else if chars[i] == '$' && i + 1 < chars.len() && chars[i + 1] == '{' {
-            if let Some(end) = (i + 2..chars.len()).find(|&j| chars[j] == '}') {
-                let name: String = chars[i + 2..end].iter().collect();
-                if valid_var(&name) {
-                    out.push_str(values.get(&name).map(String::as_str).unwrap_or(""));
-                    i = end + 1;
-                    continue;
-                }
-            }
-        }
-        out.push(chars[i]);
-        i += 1;
-    }
-    out
 }
 pub fn parse_tags(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -252,26 +255,30 @@ pub fn sorted_view(
 mod tests {
     use super::*;
     #[test]
-    fn variables_fill_and_search() {
-        let cmd = "ssh {{user}}@${host} -p {{port}} -- echo {{user}}";
-        assert_eq!(variables(cmd), vec!["user", "host", "port"]);
-        let mut m = BTreeMap::new();
-        m.insert("user".into(), "admin".into());
-        m.insert("host".into(), "srv.example".into());
-        m.insert("port".into(), "2222".into());
-        assert_eq!(fill(cmd, &m), "ssh admin@srv.example -p 2222 -- echo admin");
-        let s = Snippet {
-            id: 1,
-            name: "Disk usage".into(),
-            command: cmd.into(),
-            tags: vec!["ops".into()],
-            folder: "Linux".into(),
+    fn literal_and_explicit_parameters() {
+        for cmd in ["","docker inspect -f '{{.Name}} {{.State.Status}} {{.Config.Image}} {{.HostConfig.NetworkMode}}'","docker ps --format '{{.Names}}'","$HOME ${PATH} ${s} $env:HOME $(pwd) {{x}}","cat <<'EOF'\nПривет 🐧\nEOF\n",r#"{"a":{"b":"@{x}"}}"#,"key: {{ .Values.x }}","\x1b[31m$USER"]{
+            let s:Snippet=serde_json::from_value(serde_json::json!({"command":cmd})).unwrap();
+            assert_eq!(s.expand(&BTreeMap::new(),true).unwrap(),cmd);
+        }
+        let mut s = Snippet {
+            parameterized: true,
+            command: "@@{x} @{x} @{y} ${HOME}".into(),
+            parameters: vec![
+                Parameter {
+                    name: "x".into(),
+                    ..Default::default()
+                },
+                Parameter {
+                    name: "y".into(),
+                    optional: true,
+                    ..Default::default()
+                },
+            ],
             ..Default::default()
         };
-        assert!(s.validate().is_ok());
-        assert!(s.matches("OPS"));
-        assert!(s.matches("SSH"));
-        assert!(variables("echo {{bad var}}").is_empty());
+        assert!(s.expand(&s.defaults(), true).is_err());
+        s.parameters[0].default = "@{y}".into();
+        assert_eq!(s.expand(&s.defaults(), true).unwrap(), "@{x} @{y}  ${HOME}");
     }
     #[test]
     fn sorted_favorites_and_pins() {

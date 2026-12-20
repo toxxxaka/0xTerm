@@ -171,14 +171,10 @@ pub fn store_secrets(c: &Connection) -> Result<()> {
     if c.id == 0 {
         return Ok(());
     }
-    if c.password.is_empty() {
-        let _ = crate::vault::delete_secret(&format!("ssh-password:{}", c.id));
-    } else {
+    if !c.password.is_empty() {
         crate::vault::set_secret(&format!("ssh-password:{}", c.id), &c.password)?;
     }
-    if c.passphrase.is_empty() {
-        let _ = crate::vault::delete_secret(&format!("ssh-passphrase:{}", c.id));
-    } else {
+    if !c.passphrase.is_empty() {
         crate::vault::set_secret(&format!("ssh-passphrase:{}", c.id), &c.passphrase)?;
     }
     Ok(())
@@ -259,7 +255,7 @@ impl Connection {
                     && self
                         .proxy_jump
                         .bytes()
-                        .all(|b| !b.is_ascii_control() && !b.is_ascii_whitespace())),
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-@,:[]".contains(&b))),
             "Недопустимый ProxyJump"
         );
         ensure!(
@@ -335,6 +331,17 @@ impl Connection {
             args.push("-o".into());
             args.push(option.into());
         }
+        let known = xterm_core::platform::config_root()?.join("known_hosts");
+        if known.is_file() {
+            args.extend([
+                "-o".into(),
+                format!(
+                    "UserKnownHostsFile=\"{}\" ~/.ssh/known_hosts",
+                    known.display()
+                )
+                .into(),
+            ]);
+        }
         if self.auth == AuthMethod::Password {
             args.extend([
                 "-o".into(),
@@ -342,6 +349,14 @@ impl Connection {
                 "-o".into(),
                 "PubkeyAuthentication=no".into(),
             ]);
+        }
+        if self.auth == AuthMethod::Agent
+            || (self.auth == AuthMethod::Key && !self.identity.is_empty())
+        {
+            args.extend(["-o".into(), "PreferredAuthentications=publickey".into()]);
+        }
+        if self.auth == AuthMethod::Agent {
+            args.extend(["-o".into(), "IdentityFile=none".into()]);
         }
         if !self.proxy_jump.is_empty() {
             args.extend(["-J".into(), self.proxy_jump.clone().into()]);
@@ -394,6 +409,9 @@ impl Connection {
                 remote.push_str(commands);
             }
             if !remote.is_empty() {
+                if commands.is_empty() {
+                    remote.push_str("exec \"$SHELL\" -l");
+                }
                 args.push(remote.into());
             }
         }
@@ -428,18 +446,25 @@ impl Connection {
             format!("[{}]:{}", self.host, self.port)
         };
         let keygen = crate::exec::cached("ssh-keygen").ok()?;
-        let out = std::process::Command::new(&keygen)
-            .args(["-F", &key, "-l"])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
+        let known = xterm_core::platform::config_root()
+            .ok()?
+            .join("known_hosts");
+        for file in [None, Some(known)] {
+            let mut cmd = crate::exec::background(&keygen);
+            cmd.args(["-F", &key, "-l"]);
+            if let Some(path) = file {
+                cmd.arg("-f").arg(path);
+            }
+            if let Ok(out) = cmd.output() {
+                if let Some(fp) = String::from_utf8_lossy(&out.stdout)
+                    .split_whitespace()
+                    .find(|w| w.starts_with("SHA256:") || w.starts_with("MD5:"))
+                {
+                    return Some(fp.to_string());
+                }
+            }
         }
-        let text = String::from_utf8_lossy(&out.stdout);
-        let line = text.lines().next()?.trim();
-        line.split_whitespace()
-            .find(|w| w.contains("SHA256:") || w.contains("MD5:"))
-            .map(|w| w.to_string())
+        None
     }
     pub fn pac(&self) -> Result<String> {
         self.validate()?;
@@ -468,43 +493,56 @@ impl Connection {
     }
 }
 
-/// Configure SSH_ASKPASS for saved password/key passphrase without putting
-/// secrets on the command line, in logs or in terminal output.
-pub fn apply_askpass_env(command: &mut portable_pty::CommandBuilder, c: &Connection) {
-    let secret = if !c.password.is_empty() {
-        Some(c.password.as_str())
-    } else if !c.passphrase.is_empty() {
-        Some(c.passphrase.as_str())
-    } else {
-        None
-    };
-    let Some(secret) = secret else { return };
-    if let Ok(exe) = std::env::current_exe() {
-        command.env("SSH_ASKPASS", exe);
-        command.env("SSH_ASKPASS_REQUIRE", "force");
-        command.env("DISPLAY", "0xterm");
-        command.env("XTERM_ASKPASS_SECRET", secret);
-    } else {
-        command.env("SSH_ASKPASS_REQUIRE", "never");
+/// OpenSSH supplies a prompt as argv[1], not an application subcommand.
+/// Bind the helper to one vault entry and never answer host trust, jump-host
+/// or arbitrary keyboard-interactive prompts with a password.
+pub fn askpass_env(c: &Connection) -> Vec<(String, String)> {
+    if !c.proxy_jump.is_empty() {
+        return vec![];
     }
-}
-fn apply_askpass_std(cmd: &mut std::process::Command, c: &Connection) {
-    let secret = if !c.password.is_empty() {
-        Some(c.password.as_str())
-    } else if !c.passphrase.is_empty() {
-        Some(c.passphrase.as_str())
-    } else {
-        None
+    let id = match c.auth {
+        AuthMethod::Password if !c.password.is_empty() => format!("ssh-password:{}", c.id),
+        AuthMethod::Key if !c.passphrase.is_empty() && !c.identity.is_empty() => {
+            format!("ssh-passphrase:{}", c.id)
+        }
+        _ => return vec![],
     };
-    if let (Some(secret), Ok(exe)) = (secret, std::env::current_exe()) {
-        cmd.env("SSH_ASKPASS", exe)
-            .env("SSH_ASKPASS_REQUIRE", "force")
-            .env("DISPLAY", "0xterm")
-            .env("XTERM_ASKPASS_SECRET", secret);
+    let Ok(exe) = std::env::current_exe() else {
+        return vec![];
+    };
+    vec![
+        ("SSH_ASKPASS".into(), exe.to_string_lossy().into_owned()),
+        ("SSH_ASKPASS_REQUIRE".into(), "force".into()),
+        ("DISPLAY".into(), "0xterm".into()),
+        ("XTERM_ASKPASS_ID".into(), id),
+    ]
+}
+pub fn askpass(id: &str, prompt: &str) -> Option<String> {
+    let p = prompt.trim().to_ascii_lowercase();
+    if std::env::var_os("SSH_ASKPASS_PROMPT").is_some() || p.contains('\n') {
+        return None;
+    }
+    let (kind, n) = id.split_once(':')?;
+    n.parse::<u64>().ok()?;
+    match kind {
+        "ssh-password" if p == "password:" || p.ends_with("'s password:") => {}
+        "ssh-passphrase" | "ssh-key-pass" if p.starts_with("enter passphrase for key ") => {}
+        _ => return None,
+    }
+    crate::vault::get_secret(id)
+}
+pub fn apply_askpass_env(command: &mut portable_pty::CommandBuilder, c: &Connection) {
+    for (key, value) in askpass_env(c) {
+        command.env(key, value);
     }
 }
 pub fn run_ssh_command(c: &Connection, extra_after_host: Option<&str>) -> Result<String> {
-    let args = c.arguments(Mode::Shell)?;
+    let mut connection = c.clone();
+    if extra_after_host.is_some() {
+        connection.startup_commands.clear();
+        connection.startup_dir.clear();
+    }
+    let args = connection.arguments(Mode::Shell)?;
     // arguments() начинается с литерала "ssh"; выкидываем его.
     let mut owned: Vec<OsString> = args.into_iter().skip(1).collect();
     if let Some(extra) = extra_after_host {
@@ -512,9 +550,10 @@ pub fn run_ssh_command(c: &Connection, extra_after_host: Option<&str>) -> Result
     }
     let ssh = crate::exec::cached("ssh")
         .map_err(|e| anyhow::anyhow!("{e:#}. Установите OpenSSH-клиент для этой операции"))?;
-    let mut cmd = std::process::Command::new(&ssh);
-    cmd.args(&owned);
-    apply_askpass_std(&mut cmd, c);
+    let mut cmd = crate::exec::background(&ssh);
+    cmd.args(&owned)
+        .envs(askpass_env(c))
+        .stdin(std::process::Stdio::null());
     let out = cmd.output().context("launch ssh")?;
     let text = format!(
         "{}{}",
@@ -619,6 +658,96 @@ pub fn import_openssh_config(text: &str) -> Vec<Connection> {
         c.id = (i + 1) as u64;
     }
     out
+}
+
+/// Fetch a server key without starting authentication. The owner must compare
+/// the displayed fingerprint independently before saving it.
+pub struct ServerKey {
+    host: String,
+    port: u16,
+    key: russh::keys::PublicKey,
+}
+impl ServerKey {
+    pub fn read(c: &Connection) -> Result<Self> {
+        ensure!(
+            host(&c.host) && c.port != 0 && c.proxy_jump.is_empty(),
+            "Direct SSH hostname and port required"
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        struct Probe(std::sync::mpsc::Sender<russh::keys::PublicKey>);
+        impl russh::client::Handler for Probe {
+            type Error = anyhow::Error;
+            async fn check_server_key(&mut self, key: &russh::keys::PublicKey) -> Result<bool> {
+                self.0.send(key.clone())?;
+                Ok(false)
+            }
+        }
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        rt.block_on(async {
+            let connect =
+                russh::client::connect(Default::default(), (c.host.as_str(), c.port), Probe(tx));
+            let result = tokio::time::timeout(std::time::Duration::from_secs(8), connect).await?;
+            match rx.try_recv() {
+                Ok(key) => Ok(Self {
+                    host: c.host.clone(),
+                    port: c.port,
+                    key,
+                }),
+                Err(_) => {
+                    result?;
+                    anyhow::bail!("Server did not present a key")
+                }
+            }
+        })
+    }
+    fn fingerprint(&self) -> String {
+        self.key
+            .fingerprint(russh::keys::HashAlg::Sha256)
+            .to_string()
+    }
+    pub fn description(&self) -> String {
+        format!("{}:{}  ·  {}\n{}\nCompare this fingerprint with the administrator before trusting this server.",self.host,self.port,self.key.algorithm(),self.fingerprint())
+    }
+    pub fn trust(&self) -> Result<()> {
+        use std::io::Write;
+        let c = Connection {
+            host: self.host.clone(),
+            port: self.port,
+            ..Default::default()
+        };
+        let fp = self.fingerprint();
+        if let Some(old) = c.known_host_fingerprint() {
+            ensure!(old == fp, "Existing host key differs. No key was replaced.");
+        }
+        let mut store = crate::sftpnet::KnownHosts::load()?;
+        ensure!(
+            !matches!(
+                store.check(&format!("{}:{}", self.host, self.port), &fp)?,
+                crate::sftpnet::HostKeyDecision::Mismatch { .. }
+            ),
+            "Stored SFTP key differs. No key was replaced."
+        );
+        let host = if self.port == 22 {
+            self.host.clone()
+        } else {
+            format!("[{}]:{}", self.host, self.port)
+        };
+        let path = xterm_core::platform::config_root()?.join("known_hosts");
+        let line = format!("{host} {}", self.key.to_openssh()?);
+        if path.exists() && std::fs::read_to_string(&path)?.lines().any(|l| l == line) {
+            return Ok(());
+        }
+        writeln!(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)?,
+            "\n{line}"
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

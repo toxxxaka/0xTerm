@@ -114,7 +114,7 @@ fn search_dirs(path_var: Option<&OsStr>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     dirs.extend(bundled_dirs());
     if let Some(paths) = path_var.map(std::env::split_paths) {
-        dirs.extend(paths.filter(|d| !d.as_os_str().is_empty()));
+        dirs.extend(paths.filter(|d| d.is_absolute()));
     }
     dirs.extend(SYSTEM_DIRS.iter().map(PathBuf::from));
     dirs.extend(windows_user_dirs());
@@ -167,6 +167,12 @@ fn describe(dir: &Path) -> String {
 ///
 /// Принимает либо имя (`docker`), либо путь (абсолютный или относительный).
 /// Ошибка содержит категорию и полный список каталогов поиска.
+pub fn available(program: &str) -> bool {
+    let names = name_candidates(program);
+    search_dirs(std::env::var_os("PATH").as_deref())
+        .iter()
+        .any(|dir| names.iter().any(|name| is_executable(&dir.join(name))))
+}
 pub fn find(program: &str) -> Result<PathBuf> {
     find_with(program, std::env::var_os("PATH"))
 }
@@ -236,10 +242,23 @@ fn resolve_path(program: &str) -> Result<PathBuf> {
     Ok(absolute)
 }
 
+/// Captured helpers must not create or focus a console on Windows.
+pub fn background(program: impl AsRef<OsStr>) -> std::process::Command {
+    let command = std::process::Command::new(program);
+    #[cfg(windows)]
+    let command = {
+        use std::os::windows::process::CommandExt;
+        let mut command = command;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        command
+    };
+    command
+}
+
 /// Запустить найденный исполняемый файл и получить вывод.
 /// Ошибки запуска различают «не найден», «нет прав» и прочее.
 pub fn run(program: &Path, args: &[&OsStr]) -> Result<std::process::Output> {
-    let mut command = std::process::Command::new(program);
+    let mut command = background(program);
     command.args(args);
     command.output().map_err(|error| {
         let text = spawn_error_text(&error, program);

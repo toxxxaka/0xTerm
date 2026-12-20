@@ -156,6 +156,11 @@ pub enum HostKeyDecision {
 }
 
 /// Fingerprint отпечатка публичного ключа сервера (SHA256, формат OpenSSH).
+pub fn safe_component(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && !name.contains(['/', '\\', ':', '\0'])
+        && !name.chars().any(char::is_control)
+}
 fn fingerprint(key: &russh::keys::PublicKey) -> String {
     key.fingerprint(russh::keys::HashAlg::Sha256).to_string()
 }
@@ -329,6 +334,10 @@ impl Client {
             .channel_open_session()
             .await
             .map_err(|e| anyhow!("Не удалось открыть канал: {}", error_text(&e)))?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .context("Request SFTP subsystem")?;
         let sftp = SftpSession::new(channel.into_stream())
             .await
             .map_err(|e| anyhow!("SFTP-подсистема недоступна: {e}"))?;
@@ -349,6 +358,10 @@ impl Client {
             .channel_open_session()
             .await
             .map_err(|e| anyhow!("Не удалось открыть канал: {}", error_text(&e)))?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .context("Request transfer subsystem")?;
         SftpSession::new(channel.into_stream())
             .await
             .map_err(|e| anyhow!("SFTP-подсистема недоступна: {e}"))
@@ -370,6 +383,9 @@ impl Client {
             .await
             .map_err(|e| anyhow!("Не удалось прочитать {path}: {e}"))?;
         for entry in entries {
+            if !safe_component(&entry.file_name()) {
+                continue;
+            }
             let meta = entry.metadata();
             out.push(RemoteEntry {
                 name: entry.file_name(),
@@ -445,6 +461,7 @@ impl Client {
         local: &Path,
         cancel: &AtomicBool,
         progress: &(dyn Fn(u64, u64) + Send + Sync),
+        overwrite: bool,
     ) -> Result<()> {
         let meta = self.metadata(remote).await?;
         let total = meta.len();
@@ -459,7 +476,20 @@ impl Client {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("Не удалось создать каталог {}", parent.display()))?;
         }
-        let mut local_file = std::fs::File::create(local)
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random)?;
+        let tmp =
+            local.with_file_name(format!(".0xterm-{:032x}.part", u128::from_le_bytes(random)));
+        let mut options = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut local_file = options
+            .create_new(true)
+            .write(true)
+            .open(&tmp)
             .with_context(|| format!("Не удалось создать {}", local.display()))?;
         let mut buffer = vec![0u8; 128 * 1024];
         let mut transferred: u64 = 0;
@@ -468,7 +498,7 @@ impl Client {
         loop {
             if cancel.load(Ordering::Relaxed) {
                 drop(local_file);
-                let _ = std::fs::remove_file(local);
+                let _ = std::fs::remove_file(&tmp);
                 bail!("Передача отменена");
             }
             let read = file
@@ -484,13 +514,22 @@ impl Client {
             transferred += read as u64;
             progress(transferred, total);
         }
-        local_file.sync_all().ok();
+        local_file.sync_all()?;
+        drop(local_file);
         // Целостность: сравнение размеров (SFTP-записи подтверждаются
         // сервером покомандно).
         ensure!(
             transferred == total,
             "Размер не совпал: получено {transferred} из {total}"
         );
+        if overwrite {
+            std::fs::rename(&tmp, local)?;
+        } else {
+            // A destination created after the listing must not be overwritten.
+            let result = std::fs::hard_link(&tmp, local);
+            let _ = std::fs::remove_file(&tmp);
+            result?;
+        }
         Ok(())
     }
 
@@ -502,45 +541,84 @@ impl Client {
         remote: &str,
         cancel: &AtomicBool,
         progress: &(dyn Fn(u64, u64) + Send + Sync),
+        overwrite: bool,
     ) -> Result<()> {
         let mut local_file = std::fs::File::open(local)
             .with_context(|| format!("Не удалось открыть {}", local.display()))?;
         let total = local_file.metadata()?.len();
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random)?;
+        let tmp = format!("{remote}.{:032x}.part", u128::from_le_bytes(random));
         let mut file = sftp
             .open_with_flags(
-                remote,
+                tmp.as_str(),
                 russh_sftp::protocol::OpenFlags::CREATE
                     | russh_sftp::protocol::OpenFlags::WRITE
-                    | russh_sftp::protocol::OpenFlags::TRUNCATE,
+                    | russh_sftp::protocol::OpenFlags::EXCLUDE,
             )
             .await
             .map_err(|e| anyhow!("Не удалось создать {remote}: {e}"))?;
         let mut buffer = vec![0u8; 128 * 1024];
         let mut transferred: u64 = 0;
         use tokio::io::AsyncWriteExt;
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                file.shutdown().await.ok();
-                let _ = self.remove_file(remote).await;
-                bail!("Передача отменена");
+        let result: Result<()> = async {
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    file.shutdown().await.ok();
+
+                    bail!("Передача отменена");
+                }
+                let read = local_file.read(&mut buffer)?;
+                if read == 0 {
+                    break;
+                }
+                file.write_all(&buffer[..read])
+                    .await
+                    .map_err(|e| anyhow!("Ошибка записи {remote}: {e}"))?;
+                transferred += read as u64;
+                progress(transferred, total);
             }
-            let read = local_file.read(&mut buffer)?;
-            if read == 0 {
-                break;
+            file.flush().await?;
+            file.shutdown().await?;
+            ensure!(
+                transferred == total,
+                "Размер не совпал: отправлено {transferred} из {total}"
+            );
+            ensure!(!cancel.load(Ordering::Relaxed), "Transfer cancelled");
+            ensure!(
+                sftp.metadata(tmp.as_str()).await?.len() == total,
+                "Server reported a different size"
+            );
+            if sftp.try_exists(remote).await? {
+                ensure!(overwrite, "Destination already exists");
+                let attrs = sftp.symlink_metadata(remote).await?;
+                ensure!(
+                    !attrs.is_dir() && !attrs.is_symlink(),
+                    "Refusing to overwrite a directory or link"
+                );
+                // SFTP v3 rename cannot portably replace a destination. Retain
+                // the old data until the completed upload has been installed.
+                let backup = format!("{tmp}.original");
+                sftp.rename(remote, backup.as_str()).await?;
+                if let Err(e) = sftp.rename(tmp.as_str(), remote).await {
+                    sftp.rename(backup.as_str(), remote)
+                        .await
+                        .with_context(|| format!("Restore original from {backup}"))?;
+                    return Err(e.into());
+                }
+                sftp.remove_file(backup.as_str())
+                    .await
+                    .with_context(|| format!("Upload complete. Original remains at {backup}"))?;
+            } else {
+                sftp.rename(tmp.as_str(), remote).await?;
             }
-            file.write_all(&buffer[..read])
-                .await
-                .map_err(|e| anyhow!("Ошибка записи {remote}: {e}"))?;
-            transferred += read as u64;
-            progress(transferred, total);
+            Ok(())
         }
-        file.flush().await.ok();
-        file.sync_all().await.ok();
-        ensure!(
-            transferred == total,
-            "Размер не совпал: отправлено {transferred} из {total}"
-        );
-        Ok(())
+        .await;
+        if result.is_err() {
+            let _ = sftp.remove_file(tmp.as_str()).await;
+        }
+        result
     }
 
     /// Рекурсивная передача каталога (в одном направлении).
@@ -551,8 +629,10 @@ impl Client {
         local: &'a Path,
         cancel: &'a AtomicBool,
         progress: &'a (dyn Fn(u64, u64) + Send + Sync),
+        overwrite: bool,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
+            ensure!(!local.is_symlink(), "Refusing to follow directory symlink");
             std::fs::create_dir_all(local)?;
             for entry in self.list(remote).await? {
                 if cancel.load(Ordering::Relaxed) {
@@ -561,11 +641,25 @@ impl Client {
                 let child_remote = format!("{}/{}", remote.trim_end_matches('/'), entry.name);
                 let child_local = local.join(&entry.name);
                 if entry.is_dir {
-                    self.download_dir(sftp, &child_remote, &child_local, cancel, progress)
-                        .await?;
+                    self.download_dir(
+                        sftp,
+                        &child_remote,
+                        &child_local,
+                        cancel,
+                        progress,
+                        overwrite,
+                    )
+                    .await?;
                 } else {
-                    self.download(sftp, &child_remote, &child_local, cancel, progress)
-                        .await?;
+                    self.download(
+                        sftp,
+                        &child_remote,
+                        &child_local,
+                        cancel,
+                        progress,
+                        overwrite,
+                    )
+                    .await?;
                 }
             }
             Ok(())
@@ -579,11 +673,16 @@ impl Client {
         remote: &'a str,
         cancel: &'a AtomicBool,
         progress: &'a (dyn Fn(u64, u64) + Send + Sync),
+        overwrite: bool,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
-            if let Err(e) = self.mkdir(remote).await {
-                // Каталог уже существует — не ошибка.
-                let _ = e;
+            if sftp.try_exists(remote).await? {
+                ensure!(
+                    sftp.symlink_metadata(remote).await?.is_dir(),
+                    "Destination must be a directory"
+                );
+            } else {
+                self.mkdir(remote).await?;
             }
             for entry in std::fs::read_dir(local)
                 .with_context(|| format!("Не удалось прочитать {}", local.display()))?
@@ -592,6 +691,9 @@ impl Client {
                     bail!("Передача отменена");
                 }
                 let entry = entry?;
+                if entry.file_type()?.is_symlink() {
+                    continue;
+                }
                 let child_local = entry.path();
                 let child_remote = format!(
                     "{}/{}",
@@ -599,11 +701,25 @@ impl Client {
                     entry.file_name().to_string_lossy()
                 );
                 if entry.file_type()?.is_dir() {
-                    self.upload_dir(sftp, &child_local, &child_remote, cancel, progress)
-                        .await?;
+                    self.upload_dir(
+                        sftp,
+                        &child_local,
+                        &child_remote,
+                        cancel,
+                        progress,
+                        overwrite,
+                    )
+                    .await?;
                 } else {
-                    self.upload(sftp, &child_local, &child_remote, cancel, progress)
-                        .await?;
+                    self.upload(
+                        sftp,
+                        &child_local,
+                        &child_remote,
+                        cancel,
+                        progress,
+                        overwrite,
+                    )
+                    .await?;
                 }
             }
             Ok(())

@@ -6,7 +6,7 @@ use crate::workspace::{self, Action};
 use alacritty_terminal::event::Event;
 use alacritty_terminal::term::TermMode;
 use anyhow::{Context, Result};
-use egui::{vec2, FontId, Sense, Ui};
+use egui::{vec2, Sense, Ui};
 
 use crate::colors;
 use crate::input::{key_action, text_payload, KeyAction};
@@ -34,6 +34,7 @@ pub struct Pane {
     pub origin: PathBuf,
     pub launcher: u32,
     pub scheme: colors::Scheme,
+    pub line_height: f32,
     pub recipient: bool,
     mouse: crate::mouse::Mouse,
     pub pending: Option<String>,
@@ -51,6 +52,15 @@ impl Pane {
         command_args: Vec<OsString>,
         prompt: &str,
     ) -> Result<Self> {
+        if command_args.is_empty() {
+            let default = crate::profile::ShellLibrary::load()?.default;
+            if !matches!(
+                default,
+                Profile::Default | Profile::Ssh { .. } | Profile::Container { .. }
+            ) {
+                return Self::open(context, id, default, std::env::current_dir()?, prompt);
+            }
+        }
         let prompt = if command_args.is_empty() { prompt } else { "" };
         let cwd = std::env::current_dir().context("resolve current directory for pane")?;
         Self::spawn(
@@ -117,29 +127,23 @@ impl Pane {
         origin: PathBuf,
         env: &crate::project::Env,
     ) -> Result<Self> {
+        let mut env = env.clone();
+        let mut origin = origin;
+        if let Profile::Saved(id) = profile {
+            let s = crate::profile::ShellLibrary::get(id)?;
+            env.extend(s.env()?);
+            if !s.cwd.is_empty() {
+                origin = s.cwd.into();
+            }
+        }
         let terminal_size = TerminalSize::new(INITIAL_COLUMNS, INITIAL_ROWS);
         let host = if profile.isolated() {
             std::env::current_dir()?
         } else {
             origin.clone()
         };
-        let mut env = env.clone();
         if let Profile::Ssh { id, .. } = profile {
-            if let Ok(connection) = crate::ssh::find(id) {
-                let secret = if !connection.password.is_empty() {
-                    Some(&connection.password)
-                } else if !connection.passphrase.is_empty() {
-                    Some(&connection.passphrase)
-                } else {
-                    None
-                };
-                if let (Some(secret), Ok(exe)) = (secret, std::env::current_exe()) {
-                    env.insert("SSH_ASKPASS".into(), exe.to_string_lossy().into_owned());
-                    env.insert("SSH_ASKPASS_REQUIRE".into(), "force".into());
-                    env.insert("DISPLAY".into(), "0xterm".into());
-                    env.insert("XTERM_ASKPASS_SECRET".into(), secret.clone());
-                }
-            }
+            env.extend(crate::ssh::askpass_env(&crate::ssh::find(id)?));
         }
         let (backend, events) =
             TerminalBackend::new(terminal_size, context, command_args, prompt, &host, &env)?;
@@ -210,6 +214,7 @@ impl Pane {
             mouse: Default::default(),
             pending: None,
             paste_focus_done: false,
+            line_height: 1.,
             process_status: None,
             io_error: None,
             render_cache: std::cell::RefCell::new(RenderCache::new()),
@@ -226,7 +231,7 @@ impl Pane {
             let fit = (ui.available_width() / size.columns as f32 / 0.64)
                 .min(ui.available_height() / size.screen_lines as f32 / 1.3);
             let font_size = fit.clamp(5., self.font_size);
-            let font = FontId::monospace(font_size);
+            let font = crate::render::terminal_font(ui.ctx(), font_size);
             let (cell_width, row_height) =
                 ui.fonts_mut(|f| (f.glyph_width(&font, 'M'), f.row_height(&font)));
             ui.painter()
@@ -286,12 +291,12 @@ impl Pane {
                     } else {
                         fallback_modifiers
                     };
-                    if mods.ctrl {
+                    if mods.ctrl && !mods.alt {
                         continue;
                     }
 
                     let mut payload = text_payload(&text);
-                    if mods.alt {
+                    if mods.alt && !mods.ctrl {
                         payload.insert(0, 0x1b);
                     }
                     self.write_bytes(&payload);
@@ -354,6 +359,7 @@ impl Pane {
             || clean != text
             || clean.len() > 4096
         {
+            self.paste_focus_done = false;
             self.pending = Some(clean);
             self.mouse = Default::default();
         } else {
@@ -418,21 +424,36 @@ impl Pane {
 
     /// Insert a snippet command into the terminal; when `execute` is true a
     /// carriage return is sent after the (optionally bracketed) payload.
-    pub fn snippet_input(&mut self, text: &str, execute: bool) {
-        if self.process_status.is_some() || text.is_empty() {
-            return;
+    pub fn snippet_input(&mut self, text: &str, execute: bool) -> anyhow::Result<()> {
+        anyhow::ensure!(self.process_status.is_none(), "Terminal process exited");
+        if text.is_empty() {
+            return Ok(());
         }
         let bracketed = self.backend.mode().contains(TermMode::BRACKETED_PASTE);
-        let mut payload = crate::input::paste_payload(text, bracketed);
+        anyhow::ensure!(
+            !text.contains("\x1b[201~") && !text.contains("\u{9b}201~") && !text.contains('\0'),
+            "Unsafe terminal control sequence"
+        );
+        anyhow::ensure!(
+            bracketed
+                || !text.chars().any(char::is_control)
+                || (execute
+                    && text
+                        .chars()
+                        .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))),
+            "This shell does not support safe bracketed paste. Use Copy."
+        );
+        let mut payload = if bracketed {
+            format!("\x1b[200~{text}\x1b[201~").into_bytes()
+        } else {
+            text.as_bytes().to_vec()
+        };
         if execute {
             payload.push(b'\r');
         }
         self.backend.scroll_to_bottom();
-        if let Err(error) = self.backend.write(&payload) {
-            self.io_error = Some(format!("PTY write error: {error}"));
-        } else {
-            self.io_error = None;
-        }
+        self.backend.write(&payload)?;
+        Ok(())
     }
     pub fn send_paste(&mut self, text: &str) {
         let bracketed = self.backend.mode().contains(TermMode::BRACKETED_PASTE);
@@ -451,10 +472,11 @@ impl Pane {
         enabled: bool,
         action: &mut Option<Action>,
     ) {
-        let font_id = FontId::monospace(self.font_size);
+        let font_id = crate::render::terminal_font(ui.ctx(), self.font_size);
         let (cell_width, row_height) =
             ui.fonts_mut(|fonts| (fonts.glyph_width(&font_id, 'M'), fonts.row_height(&font_id)));
 
+        let row_height = row_height * self.line_height;
         let available = ui.available_size();
         let columns = ((available.x / cell_width).floor() as usize).clamp(2, 500);
         let rows = ((available.y / row_height).floor() as usize).clamp(1, 300);
