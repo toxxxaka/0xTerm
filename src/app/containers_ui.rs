@@ -79,7 +79,8 @@ impl Manager {
     fn detected(&self) -> Engine {
         self.statuses
             .iter()
-            .find(|s| s.program.is_some())
+            .find(|s| s.server_ok)
+            .or_else(|| self.statuses.iter().find(|s| s.program.is_some()))
             .map(|s| s.engine)
             .unwrap_or(Engine::Docker)
     }
@@ -435,14 +436,10 @@ fn containers_list(app: &mut TerminalApp, ui: &mut Ui) -> Result<()> {
                                             app.extras.containers.exec_target = Some(id);
                                         }
                                         let id = c.id.clone();
-                                        if ui.small_button("Подключиться").clicked() {
-                                            match containers::full_id(engine, &id) {
-                                                Ok(full) => {
-                                                    app.extras.containers.pending_open =
-                                                        Some((engine, full));
-                                                }
-                                                Err(e) => app.extras.notice = format!("{e:#}"),
-                                            }
+                                        if c.owned_by_xterm
+                                            && ui.small_button("Подключиться").clicked()
+                                        {
+                                            app.extras.containers.pending_open = Some((engine, id));
                                         }
                                     } else if ui.small_button("Старт").clicked() {
                                         app.extras.containers.start(
@@ -560,7 +557,7 @@ fn images_list(app: &mut TerminalApp, ui: &mut Ui) -> Result<()> {
                         ui.add_enabled_ui(!busy, |ui| {
                             if ui.small_button("Запустить изолированно").clicked()
                             {
-                                let tag = image.repository.clone();
+                                let tag = format!("{}:{}", image.repository, image.tag);
                                 app.extras.containers.start(Job::Create(engine), move || {
                                     let id = containers::create(
                                         engine,

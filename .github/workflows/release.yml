@@ -152,6 +152,7 @@ jobs:
       - name: Smoke test portable ZIP, installer lifecycle and daemon IPC
         shell: pwsh
         env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
           VERSION: ${{ needs.validate.outputs.version }}
         run: ./scripts/smoke-windows.ps1 -Version $env:VERSION
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

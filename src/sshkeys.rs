@@ -210,8 +210,8 @@ pub fn generate(
     if !passphrase.is_empty() {
         key = key.encrypt(&mut OsRng, passphrase)?;
     }
-    session::atomic(&path, key.to_openssh(LineEnding::LF)?.as_bytes())?;
-    session::atomic(
+    write_new(&path, key.to_openssh(LineEnding::LF)?.as_bytes())?;
+    write_new(
         &path.with_extension("pub"),
         format!("{public}\n").as_bytes(),
     )?;
@@ -223,10 +223,10 @@ pub fn remove(id: u64, delete_files: bool) -> Result<()> {
         let rec = list.remove(pos);
         if delete_files {
             let managed = xterm_core::platform::config_root()?.join("ssh-keys");
-            if Path::new(&rec.private_path).starts_with(managed) {
-                let _ = std::fs::remove_file(&rec.private_path);
-                if !rec.public_path.is_empty() {
-                    let _ = std::fs::remove_file(&rec.public_path);
+            for path in [&rec.private_path, &rec.public_path] {
+                let file = Path::new(path);
+                if file.parent() == Some(managed.as_path()) && file.is_file() {
+                    std::fs::remove_file(file)?;
                 }
             }
         }
@@ -327,4 +327,44 @@ mod tests {
         assert!(validate_public_key("ssh-ed25519 AAA\nrm -rf /").is_err());
         assert!(validate_public_key("command=evil ssh-rsa x").is_err());
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires an empty, isolated XDG_CONFIG_HOME and ssh-keygen"]
+fn encrypted_identity_lifecycle() -> Result<()> {
+    let root = xterm_core::platform::config_root()?;
+    ensure!(
+        !root.exists()
+            && root
+                .parent()
+                .is_some_and(|p| p.join("fixture-marker").is_file()),
+        "use a fresh test directory"
+    );
+    let keys = root.join("ssh-keys");
+    let external = root.join("external");
+    let rsa = generate(&keys, "test rsa", true, 3072, "fixture password", "lab")?;
+    assert!(rsa.encrypted);
+    let pk = russh::keys::PrivateKey::read_openssh_file(Path::new(&rsa.private_path))?;
+    assert!(pk.decrypt("incorrect").is_err());
+    assert_eq!(
+        pk.decrypt("fixture password")?.public_key().to_openssh()?,
+        rsa.public_key()?
+    );
+    export_private(&rsa, &external)?;
+    assert!(export_private(&rsa, &external).is_err());
+    export_public(&rsa, &external.with_extension("pub"))?;
+    let reference = import_path("external", &external, "")?;
+    let public = import_text("public", &rsa.public_key()?, "", false)?;
+    let private = import_text("private", &std::fs::read_to_string(&external)?, "", true)?;
+    assert!(public.private_path.is_empty() && private.encrypted);
+    let saved = load()?;
+    assert_eq!(saved.len(), 4);
+    for rec in [&rsa, &reference, &public, &private] {
+        assert_eq!(rec.fingerprint, rsa.fingerprint);
+        remove(rec.id, true)?;
+    }
+    assert!(load()?.is_empty() && external.is_file() && external.with_extension("pub").is_file());
+    assert_eq!(std::fs::read_dir(keys)?.count(), 0);
+    Ok(())
 }

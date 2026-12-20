@@ -131,11 +131,18 @@ pub struct Image {
 }
 
 fn engine() -> Result<(Engine, PathBuf)> {
-    for status in available_engines() {
-        // Возвращаем первый обнаруженный бинарник; доступность демона
-        // проверяет конкретная операция и вернёт понятную ошибку.
-        if let Some(program) = status.program {
-            return Ok((status.engine, program));
+    #[cfg(test)]
+    if std::env::var("XTERM_DOCKER_FIXTURE").as_deref() == Ok("1") {
+        return Ok((Engine::Docker, crate::exec::cached("docker")?));
+    }
+    let statuses = available_engines();
+    if let Some(status) = statuses
+        .iter()
+        .find(|s| s.server_ok)
+        .or_else(|| statuses.iter().find(|s| s.program.is_some()))
+    {
+        if let Some(program) = &status.program {
+            return Ok((status.engine, program.clone()));
         }
     }
     bail!("Ни docker, ни podman не найдены. Установите контейнерный движок и повторите")
@@ -152,7 +159,7 @@ pub fn parse_ps_line(line: &str, labels: &str) -> Option<Container> {
     if parts.len() < 6 {
         return None;
     }
-    let id: String = parts[0].chars().take(12).collect();
+    let id = parts[0].to_owned();
     let owned_by_xterm = labels.lines().any(|owned| owned.starts_with(&id));
     Some(Container {
         id,
@@ -173,6 +180,7 @@ pub fn list_containers() -> Result<Vec<Container>> {
         &[
             "ps".as_ref(),
             "-a".as_ref(),
+            "--no-trunc".as_ref(),
             "--format".as_ref(),
             "{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}\t{{.Ports}}".as_ref(),
         ],
@@ -202,6 +210,7 @@ fn owned_labels(engine: &Engine, program: &Path) -> String {
         &[
             "ps".as_ref(),
             "-a".as_ref(),
+            "--no-trunc".as_ref(),
             "--filter".as_ref(),
             "label=xterm.session=1".as_ref(),
             "--format".as_ref(),
@@ -300,7 +309,7 @@ pub fn stats(id: &str) -> Result<Option<String>> {
     match out {
         Ok(out) if out.status.success() => {
             let text = String::from_utf8_lossy(&out.stdout).into_owned();
-            Ok(text.lines().next().map(str::to_owned))
+            Ok(text.lines().last().map(str::to_owned))
         }
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr);
@@ -539,21 +548,23 @@ pub fn create(engine: Engine, spec: &CreateSpec) -> Result<String> {
         );
     }
     for v in &spec.volumes {
-        let Some((host, rest)) = v.split_once(':') else {
+        // Skip a Windows drive prefix when finding the bind separator.
+        let skip = if cfg!(windows) && v.as_bytes().get(1) == Some(&b':') {
+            2
+        } else {
+            0
+        };
+        let Some(separator) = v[skip..].find(':').map(|i| i + skip) else {
             bail!("Том: формат /хост:/контейнер[:ro] ({v})");
         };
         ensure!(
-            std::path::Path::new(host).is_absolute() && !rest.starts_with('-'),
+            Path::new(&v[..separator]).is_absolute() && v[separator + 1..].starts_with('/'),
             "Хост-путь тома должен быть абсолютным ({v})"
         );
     }
-    let mut args: Vec<String> = vec![
-        "create".into(),
-        "--label".into(),
-        "xterm.session=1".into(),
-        "--name".into(),
-    ];
+    let mut args: Vec<String> = vec!["create".into(), "--label".into(), "xterm.session=1".into()];
     if let Some(name) = &spec.name {
+        args.push("--name".into());
         args.push(name.clone());
     }
     for e in &spec.env {
@@ -606,7 +617,6 @@ pub fn create(engine: Engine, spec: &CreateSpec) -> Result<String> {
         // способом, что и быстрый Isolate-профиль (проверено временем).
         args.extend(["--entrypoint".to_owned(), "/bin/sh".to_owned()]);
         args.push(image_full.clone());
-        args.push("--".into());
         args.push("-c".into());
         args.push("while sleep 3600; do :; done".into());
     } else {
@@ -616,8 +626,7 @@ pub fn create(engine: Engine, spec: &CreateSpec) -> Result<String> {
                 !command.contains('\0') && command.len() <= 8192,
                 "Недопустимая команда"
             );
-            // Команда идёт отдельными аргументами после `--` — без оболочки.
-            args.push("--".into());
+            // Команда идёт отдельными аргументами после имени образа — без оболочки.
             args.extend(command.split_whitespace().map(str::to_owned));
         }
     }
@@ -648,36 +657,6 @@ pub fn create(engine: Engine, spec: &CreateSpec) -> Result<String> {
     Ok(id)
 }
 
-/// Полный 64-символьный ID по короткому (для открытия терминала в контейнере).
-pub fn full_id(engine: Engine, short: &str) -> Result<String> {
-    ensure!(
-        short.chars().all(|c| c.is_ascii_hexdigit()) && (12..=64).contains(&short.len()),
-        "Неверный ID контейнера"
-    );
-    let program = crate::exec::cached(engine.bin())?;
-    let out = crate::exec::run(
-        &program,
-        &[
-            "inspect".as_ref(),
-            "--format".as_ref(),
-            "{{.Id}}".as_ref(),
-            short.as_ref(),
-        ],
-    )?;
-    ensure!(
-        out.status.success(),
-        "Контейнер не найден: {}",
-        String::from_utf8_lossy(&out.stderr)
-            .chars()
-            .take(200)
-            .collect::<String>()
-    );
-    let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    check_id(&id)?;
-    Ok(id)
-}
-
-/// Маппинг портов при создании.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PortMapping {
     pub host_bind: String,
@@ -760,6 +739,10 @@ mod tests {
         let line = "abc123\tweb\tnginx:latest\trunning\tUp 2 min\t8080->80/tcp";
         let c = parse_ps_line(line, "").unwrap();
         assert_eq!(c.id, "abc123");
+        let full = "a".repeat(64);
+        let row = parse_ps_line(&line.replace("abc123", &full), &full).unwrap();
+        assert!(row.owned_by_xterm);
+        check_id(&row.id).unwrap();
         assert_eq!(c.name, "web");
         assert_eq!(c.state, "running");
         assert_eq!(c.ports, "8080->80/tcp");
@@ -830,4 +813,93 @@ mod tests {
             let _ = &mut status;
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a disposable GitHub-hosted Docker runner"]
+fn docker_lifecycle() -> Result<()> {
+    ensure!(
+        std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted"),
+        "requires a disposable runner"
+    );
+    ensure!(
+        std::env::var("XTERM_DOCKER_FIXTURE").as_deref() == Ok("1"),
+        "fixture disabled"
+    );
+    let docker = Engine::Docker;
+    assert!(engine_status(docker).server_ok);
+    let image = "docker.io/library/busybox:1.37";
+    pull(image)?;
+    assert!(list_images()?
+        .iter()
+        .any(|i| i.repository.ends_with("busybox") && i.tag == "1.37"));
+    let root = std::env::temp_dir().join(format!("xterm-fixture-{}", std::process::id()));
+    std::fs::create_dir(&root)?;
+    std::fs::write(root.join("marker"), "mounted")?;
+    let id = create(
+        docker,
+        &CreateSpec {
+            image: image.into(),
+            env: vec!["FIXTURE=ready".into()],
+            ports: vec![PortMapping {
+                host_bind: "127.0.0.1".into(),
+                host: 39179,
+                guest: 8080,
+            }],
+            network: Some("bridge".into()),
+            volumes: vec![format!("{}:/fixture:ro", root.display())],
+            command: Some("sleep 180".into()),
+            ..Default::default()
+        },
+    )?;
+    struct Cleanup(String);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = simple(Engine::Docker, "rm", &self.0);
+        }
+    }
+    let cleanup = Cleanup(id.clone());
+    simple(docker, "start", &id)?;
+    let row = list_containers()?
+        .into_iter()
+        .find(|c| c.id == id)
+        .context("created container missing")?;
+    assert!(row.owned_by_xterm && row.ports.contains("39179"));
+    assert_eq!(
+        exec_capture(&row.id, "cat /fixture/marker")?.trim(),
+        "mounted"
+    );
+    assert_eq!(exec_capture(&row.id, "printenv FIXTURE")?.trim(), "ready");
+    assert_eq!(inspect_summary(&id)?.state, "running");
+    assert!(stats(&id)?.is_some());
+    logs(&id, 10)?;
+    // Launch the same interactive profile as the Attach button. Confirm the
+    // shell actually executed the line, independently of terminal echo.
+    use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+    use std::io::Write;
+    let profile = crate::profile::Profile::Container {
+        engine: docker,
+        id: id.clone(),
+    };
+    let (argv, _) = profile.launch(1, Path::new("/"), false)?;
+    let pty = native_pty_system().openpty(PtySize::default())?;
+    let mut command = CommandBuilder::new(&argv[0]);
+    command.args(&argv[1..]);
+    let mut child = pty.slave.spawn_command(command)?;
+    let mut input = pty.master.take_writer()?;
+    input.write_all(b"echo connected > /tmp/pty-test\rexit\r")?;
+    for _ in 0..100 {
+        if child.try_wait()?.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(exec_capture(&id, "cat /tmp/pty-test")?.trim(), "connected");
+    simple(docker, "restart", &id)?;
+    simple(docker, "stop", &id)?;
+    drop(cleanup);
+    assert!(!list_containers()?.iter().any(|c| c.id == id));
+    std::fs::remove_dir_all(root)?;
+    Ok(())
 }

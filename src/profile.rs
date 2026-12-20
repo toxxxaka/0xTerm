@@ -95,6 +95,26 @@ pub enum Profile {
 }
 impl Profile {
     pub fn choices() -> Vec<(Self, &'static str)> {
+        // The palette and profile editor ask on every repaint. Bound PATH
+        // probes (including UNC paths) without persisting availability.
+        type Choices = Vec<(Profile, &'static str)>;
+        thread_local! {
+            static CACHE: std::cell::RefCell<Option<(std::time::Instant, Choices)>> =
+                const { std::cell::RefCell::new(None) };
+        }
+        CACHE.with_borrow_mut(|cache| {
+            if let Some((at, entries)) = cache {
+                if at.elapsed() < std::time::Duration::from_secs(3) {
+                    return entries.clone();
+                }
+            }
+            let entries = Self::discover();
+            *cache = Some((std::time::Instant::now(), entries.clone()));
+            entries
+        })
+    }
+
+    fn discover() -> Vec<(Self, &'static str)> {
         let mut entries = vec![(Self::Default, "System shell")];
         for (profile, name, bin) in [
             (Self::Bash, "Bash", "bash"),
@@ -419,4 +439,21 @@ impl ShellLibrary {
         });
         entries
     }
+}
+
+#[test]
+#[ignore = "manual shell discovery benchmark"]
+fn shell_picker_cost() {
+    let mut samples = Vec::new();
+    for _ in 0..501 {
+        let start = std::time::Instant::now();
+        std::hint::black_box(Profile::choices());
+        samples.push(start.elapsed().as_nanos());
+    }
+    let first = samples.remove(0);
+    samples.sort_unstable();
+    println!(
+        "picker ns first={first} median={} p95={}",
+        samples[249], samples[474]
+    );
 }

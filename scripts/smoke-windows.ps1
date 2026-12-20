@@ -101,6 +101,25 @@ if (!(Test-Path $uninstaller)) { throw "Uninstaller missing" }
 $u = Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
 if ($u.ExitCode -ne 0) { throw "Silent uninstall failed: $($u.ExitCode)" }
 if (!(Test-Path $sentinel)) { throw "Uninstall removed user configuration" }
+# Exercise an actual cross-version upgrade on a disposable hosted runner.
+if ($env:GITHUB_ACTIONS -eq "true" -and $env:RUNNER_ENVIRONMENT -eq "github-hosted") {
+    $previous = Join-Path $env:RUNNER_TEMP "0xTerm-v1.0.7-windows-x64-setup.exe"
+    Invoke-WebRequest "https://github.com/toxxxaka/0xTerm/releases/download/v1.0.7/0xTerm-v1.0.7-windows-x64-setup.exe" -OutFile $previous
+    if ((Get-FileHash $previous -Algorithm SHA256).Hash -ne "f2fab4019aeebfb16a70adde1f9111b05c44ff37fbddbdf835c41bed6561feea") {
+        throw "Unexpected v1.0.7 installer digest"
+    }
+    foreach ($installer in @($previous, $setup)) {
+        $install = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+        if ($install.ExitCode -ne 0) { throw "Upgrade fixture install failed for $installer" }
+        $expected = if ($installer -eq $previous) { "1.0.7" } else { $Version }
+        $actual = Invoke-XtermCli $xterm @("--version")
+        if (!$actual.Contains("0xTerm $expected")) { throw "Upgrade version mismatch: $actual" }
+        if ((Get-Content $sentinel -Raw).Trim() -ne "preserve-me") { throw "Upgrade changed profile data" }
+    }
+    Write-Host "Upgrade from v1.0.7 to $Version passed"
+    $remove = Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+    if ($remove.ExitCode -ne 0) { throw "Upgrade fixture uninstall failed" }
+}
 # Optional CLI integration is opt-in and removed on uninstall.
 $p3 = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/TASKS=addtopath,explorercontext","/LOG=path-install.log" -Wait -PassThru
 if ($p3.ExitCode -ne 0) { throw "Silent install with PATH task failed: $($p3.ExitCode)" }
