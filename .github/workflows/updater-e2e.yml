@@ -1,0 +1,56 @@
+name: Windows updater E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: updater-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  updater-e2e:
+    name: Windows x64 updater end-to-end (isolated test build)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install NASM (required by the ring crate on Windows MSVC)
+        shell: pwsh
+        run: |
+          choco install nasm -y --no-progress
+          echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Install pinned Rust toolchain
+        shell: pwsh
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Generate isolated test signing key and build updater-e2e binaries
+        shell: pwsh
+        run: |
+          python -m pip install --quiet cryptography
+          $key = Join-Path $env:RUNNER_TEMP "updater-e2e-key.pem"
+          $gen = Join-Path $env:RUNNER_TEMP "gen-updater-e2e-key.py"
+          $code = @'
+import sys
+from cryptography.hazmat.primitives import serialization as s
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+k = Ed25519PrivateKey.generate()
+open(sys.argv[1], "wb").write(k.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption()))
+print(k.public_key().public_bytes(s.Encoding.Raw, s.PublicFormat.Raw).hex())
+'@
+          Set-Content -Path $gen -Value $code -Encoding UTF8
+          $pub = (& python $gen $key)
+          if ($LASTEXITCODE -ne 0 -or -not $pub) { throw "test key generation failed" }
+          $env:XTERM_UPDATE_PUBKEY_E2E = "$pub".Trim()
+          "XTERM_UPDATE_PUBKEY_E2E=$env:XTERM_UPDATE_PUBKEY_E2E" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "XTERM_UPDATE_E2E_KEYFILE=$key" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $env:XTERM_UPDATE_E2E_KEYFILE = $key
+          # Compile-time test key substitution is only enabled by the
+          # isolated updater-e2e feature; release builds never enable it.
+          cargo build --locked --features updater-e2e --bin xterm --bin xterm-update-helper
+      - name: Run Windows updater E2E
+        shell: pwsh
+        run: ./scripts/smoke-updater-windows.ps1

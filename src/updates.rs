@@ -1083,10 +1083,16 @@ pub fn make_pending_install(
 ) -> Result<PendingInstall> {
     verify_staged_file(staged, &candidate.manifest)?;
     let exe = std::env::current_exe().context("Cannot locate current executable")?;
-    let install_dir = exe
+    let mut install_dir = exe
         .parent()
         .context("Executable has no install directory")?
         .to_path_buf();
+    #[cfg(feature = "updater-e2e")]
+    if let Ok(dir) = std::env::var("XTERM_UPDATE_E2E_INSTALL_DIR") {
+        if !dir.is_empty() {
+            install_dir = PathBuf::from(dir);
+        }
+    }
     let root = xterm_core::platform::config_root()?.join("updates");
     let rollback_dir = root
         .join("rollback")
@@ -1236,24 +1242,22 @@ pub fn update_e2e_cli(args: &[String]) -> Result<()> {
         }
         i += 1;
     }
-    let installed = env!("CARGO_PKG_VERSION");
+    let installed = std::env::var("XTERM_UPDATE_E2E_INSTALLED")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     let candidate =
-        find_candidate(channel, installed)?.context("No verified newer update is available")?;
+        find_candidate(channel, &installed)?.context("No verified newer update is available")?;
     let manifest = candidate.manifest.clone();
     let handle = spawn_download(candidate.clone())?;
-    let mut staged: Option<PathBuf> = None;
-    loop {
+    let staged = loop {
         match handle.rx.recv().context("download worker stopped")? {
-            DownloadEvent::Verified { path } => {
-                staged = Some(path);
-                break;
-            }
+            DownloadEvent::Verified { path } => break path,
             DownloadEvent::Failed(e) => bail!("download failed: {e}"),
             DownloadEvent::Cancelled => bail!("download cancelled"),
             _ => {}
         }
-    }
-    let staged = staged.context("download produced no staged file")?;
+    };
     let mut plan = make_pending_install(&candidate, &staged, false)?;
     plan.wait_pid = 0;
     let plan_path = write_pending_install(&plan)?;
