@@ -9,6 +9,16 @@ authors.workspace = true
 default-run = "xterm"
 build = "build.rs"
 
+[[bin]]
+name = "xterm-update-helper"
+path = "src/update_helper.rs"
+
+[features]
+# Isolated Windows updater end-to-end test builds only. Enables a loopback
+# mock update API and a compile-time test public key. Never enable for release
+# or production builds.
+updater-e2e = []
+
 [dependencies]
 xterm-core = { path = "crates/core" }
 xterm-daemon = { path = "crates/daemon" }
@@ -21,6 +31,7 @@ getrandom = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 portable-pty = "0.9"
+ring = "0.17"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10"
@@ -40,7 +51,7 @@ rustix = { version = "1", features = ["process"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 lto = "thin"
@@ -52,7 +63,7 @@ default-members = [".", "crates/core", "crates/daemon"]
 resolver = "2"
 
 [workspace.package]
-version = "1.0.8"
+version = "1.0.9"
 edition = "2021"
 license-file = "LICENSE"
 repository = "https://github.com/toxxxaka/0xTerm"

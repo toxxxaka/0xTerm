@@ -144,6 +144,34 @@ impl TunnelRule {
         }
         Ok(())
     }
+    pub fn loopback_bind(&self) -> bool {
+        matches!(self.bind.as_str(), "127.0.0.1" | "::1" | "localhost")
+    }
+    /// Copyable OpenSSH equivalent for the assistant.
+    pub fn preview_command(&self, host: &Connection) -> String {
+        let user = if host.user.trim().is_empty() {
+            "user"
+        } else {
+            host.user.trim()
+        };
+        let mut cmd = String::from("ssh -N");
+        if host.port != 22 {
+            cmd.push_str(&format!(" -p {}", host.port));
+        }
+        match self.kind {
+            TunnelKind::Local => cmd.push_str(&format!(
+                " -L {}:{}:{}:{}",
+                self.bind, self.listen, self.dest_host, self.dest_port
+            )),
+            TunnelKind::Remote => cmd.push_str(&format!(
+                " -R {}:{}:{}:{}",
+                self.bind, self.listen, self.dest_host, self.dest_port
+            )),
+            TunnelKind::Socks => cmd.push_str(&format!(" -D {}:{}", self.bind, self.listen)),
+        }
+        cmd.push_str(&format!(" {}@{}", user, host.host));
+        cmd
+    }
     pub fn summary(&self) -> String {
         match self.kind {
             TunnelKind::Socks => format!("SOCKS5 {}:{}", self.bind, self.listen),

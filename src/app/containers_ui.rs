@@ -6,7 +6,7 @@ use super::*;
 use crate::containers::{self, Container, CreateSpec, Image, PortMapping};
 use crate::profile::Engine;
 use anyhow::Result;
-use egui::{Color32, RichText, Ui};
+use egui::{Color32, Frame, RichText, Stroke, Ui};
 
 #[derive(Clone, Copy, PartialEq, Default)]
 enum View {
@@ -51,11 +51,15 @@ struct Form {
     network: String,
     command: String,
     isolated: bool,
+    port_rows: Vec<(String, String, String)>,
+    env_rows: Vec<(String, String)>,
+    volume_rows: Vec<(String, String)>,
 }
 
 #[derive(Default)]
 pub(super) struct Manager {
     statuses: Vec<crate::containers::EngineStatus>,
+    discovery: Option<std::sync::mpsc::Receiver<Vec<crate::containers::EngineStatus>>>,
     list: Vec<Container>,
     images: Vec<Image>,
     view: View,
@@ -85,6 +89,15 @@ impl Manager {
             .unwrap_or(Engine::Docker)
     }
 
+    fn discover(&mut self, ctx: &egui::Context) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.discovery = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(containers::available_engines());
+            ctx.request_repaint();
+        });
+    }
     fn busy(&self) -> bool {
         self.job.is_some()
     }
@@ -189,9 +202,37 @@ fn job_kind(job: &Job) -> String {
 
 pub(super) fn containers_ui(app: &mut TerminalApp, ui: &mut Ui, _d: &mut Dialog) -> Result<bool> {
     collect(&mut app.extras.containers);
-    if app.extras.containers.statuses.is_empty() {
-        app.extras.containers.statuses = containers::available_engines();
-        app.extras.containers.refresh();
+    if app.extras.containers.statuses.is_empty() && app.extras.containers.discovery.is_none() {
+        app.extras.containers.discover(ui.ctx());
+    }
+    let en = app.extras.prefs.appearance.english;
+    let m = &mut app.extras.containers;
+    if let Some(rx) = &m.discovery {
+        match rx.try_recv() {
+            Ok(statuses) => {
+                m.discovery = None;
+                m.statuses = statuses;
+                if m.statuses.iter().any(|s| s.server_ok) {
+                    m.refresh();
+                } else {
+                    m.list.clear();
+                    m.images.clear();
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ui.spinner();
+                ui.label(if en {
+                    "Checking Docker and Podman…"
+                } else {
+                    "Проверка Docker и Podman…"
+                });
+                return Ok(false);
+            }
+            Err(_) => {
+                m.discovery = None;
+                anyhow::bail!("Container discovery interrupted");
+            }
+        }
     }
     // Открыть панель созданного контейнера.
     if let Some((engine, id)) = app.extras.containers.pending_open.take() {
@@ -199,6 +240,8 @@ pub(super) fn containers_ui(app: &mut TerminalApp, ui: &mut Ui, _d: &mut Dialog)
         return Ok(true);
     }
     if app.extras.containers.busy() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
         ui.colored_label(
             Color32::YELLOW,
             app.extras.containers.job.as_ref().unwrap().0.label(),
@@ -225,85 +268,86 @@ pub(super) fn containers_ui(app: &mut TerminalApp, ui: &mut Ui, _d: &mut Dialog)
 }
 
 fn engine_status_rows(m: &mut Manager, ui: &mut Ui, en: bool) {
-    for status in &m.statuses {
+    reference::panel(ui, true).show(ui, |ui| {
+        ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
-            let (icon, color) = if status.server_ok {
-                ("●", Color32::LIGHT_GREEN)
-            } else if status.program.is_some() {
-                ("◐", Color32::YELLOW)
-            } else {
-                ("○", Color32::GRAY)
-            };
-            ui.colored_label(color, icon);
-            ui.label(format!(
-                "{} — {}",
-                status.engine.bin(),
-                if status.program.is_some() {
-                    if status.server_ok {
-                        if en {
-                            "connected"
-                        } else {
-                            "подключён"
-                        }
-                    } else {
-                        if en {
-                            "daemon unavailable"
-                        } else {
-                            "демон недоступен"
-                        }
-                    }
+            for status in &m.statuses {
+                let ink = design::Ink::of(ui);
+                let (state, color) = if status.server_ok {
+                    (if en { "Connected" } else { "Подключён" }, ink.live)
+                } else if status.program.is_some() {
+                    (if en { "Daemon unavailable" } else { "Демон недоступен" }, ink.warn)
                 } else {
-                    if en {
-                        "missing"
-                    } else {
-                        "не найден"
-                    }
-                }
-            ));
-            if !status.client_version.is_empty() {
-                ui.weak(status.client_version.clone());
-            }
-            if let Some(hint) = &status.hint {
-                ui.weak(
-                    RichText::new(if en && status.program.is_none() {
-                        "Install the engine or add it to PATH".to_string()
-                    } else {
-                        hint.clone()
+                    (if en { "Not installed" } else { "Не установлен" }, ink.muted)
+                };
+                ui.label(RichText::new(status.engine.bin()).strong().color(ink.text));
+                let response = ui
+                    .horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.;
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(8., 8.), egui::Sense::hover());
+                        ui.painter().circle_filled(rect.center(), 4., color);
+                        ui.label(RichText::new(state).size(design::META).color(color));
                     })
-                    .small(),
-                );
+                    .response;
+                if status.server_ok {
+                    response.on_hover_text(&status.client_version);
+                } else if let Some(hint) = &status.hint {
+                    response.on_hover_text(hint);
+                }
+                ui.add_space(16.);
             }
         });
-    }
+        if !m.statuses.iter().any(|s| s.server_ok) {
+            ui.add_space(2.);
+            ui.weak(if en {
+                "Install a container engine or start its daemon, then refresh. Hover over the status for diagnostics."
+            } else {
+                "Установите движок или запустите демон и обновите список. Наведите указатель на статус для диагностики."
+            });
+        }
+    });
 }
 
 fn view_switch(m: &mut Manager, ui: &mut Ui, en: bool) {
     ui.horizontal(|ui| {
-        for (view, title) in [
-            (
-                View::Containers,
-                if en {
-                    "Containers"
-                } else {
-                    "Контейнеры"
-                },
-            ),
-            (View::Images, if en { "Images" } else { "Образы" }),
-            (View::Create, if en { "Create" } else { "Создать" }),
-        ] {
-            if ui
-                .add(egui::Button::new(title).selected(m.view == view))
-                .clicked()
-            {
-                m.view = view;
-                m.output.clear();
-                m.inspect = None;
-            }
+        let mut view = if m.view == View::Images {
+            View::Images
+        } else {
+            View::Containers
+        };
+        if reference::tabs(
+            ui,
+            &mut view,
+            &[
+                (
+                    View::Containers,
+                    if en {
+                        "Containers"
+                    } else {
+                        "Контейнеры"
+                    },
+                ),
+                (View::Images, if en { "Images" } else { "Образы" }),
+            ],
+        ) {
+            m.view = view;
+            m.output.clear();
+            m.inspect = None;
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if !m.busy() && ui.button(if en { "Refresh" } else { "Обновить" }).clicked() {
-                m.statuses = containers::available_engines();
-                m.refresh();
+                m.discover(ui.ctx());
+            }
+            if ui
+                .add(reference::primary_ui(
+                    ui,
+                    if en { "Create" } else { "Создать" },
+                ))
+                .clicked()
+            {
+                m.view = View::Create;
+                m.output.clear();
+                m.inspect = None;
             }
         });
     });
@@ -339,144 +383,317 @@ fn delete_confirm_dialog(app: &mut TerminalApp, ui: &mut Ui) {
     }
 }
 
+// Reserve the action column first. Hide optional cells before any can collapse.
+fn table_columns(width: f32) -> [f32; 6] {
+    let mut cols = [0., 0., 110., 0., 0., 100.];
+    if width >= 540. {
+        cols[1] = width * 0.28;
+    }
+    if width >= 770. {
+        cols[3] = width * 0.19;
+    }
+    if width >= 970. {
+        cols[4] = width * 0.14;
+    }
+    if width < 380. {
+        cols[2] = 0.;
+    }
+    cols[0] = (width - cols.iter().sum::<f32>() - 12.).max(112.);
+    cols
+}
+fn table_cell(ui: &mut Ui, width: f32, text: &str, color: Color32, header: bool) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, if header { 36. } else { 46. }),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_width(width);
+            ui.set_height(if header { 36. } else { 46. });
+            ui.add_space(10.);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(text)
+                        .size(if header { 14. } else { 15. })
+                        .color(color),
+                )
+                .truncate(),
+            )
+            .on_hover_text(text);
+        },
+    );
+}
+#[test]
+fn metadata_never_collapses() {
+    for width in 320..1500 {
+        let cols = table_columns(width as f32);
+        assert!(cols[0] >= 112. && cols.iter().all(|w| *w == 0. || *w >= 100.));
+        assert!(cols.iter().sum::<f32>() <= width as f32);
+    }
+}
 fn containers_list(app: &mut TerminalApp, ui: &mut Ui) -> Result<()> {
     let en = app.extras.prefs.appearance.english;
-    let items = app.extras.containers.list.clone();
-    let query = app.extras.containers.search.to_lowercase();
-    let engine = app.extras.containers.detected();
-    let busy = app.extras.containers.busy();
 
-    ui.horizontal(|ui| {
-        ui.label(if en { "Search" } else { "Поиск:" });
-        ui.text_edit_singleline(&mut app.extras.containers.search);
+    let m = &mut app.extras.containers;
+    let engine = m.detected();
+    let busy = m.busy();
+    ui.horizontal_wrapped(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut m.search)
+                .hint_text(if en {
+                    "Filter by name or image"
+                } else {
+                    "Поиск по имени или образу"
+                })
+                .margin(egui::Margin::symmetric(10, 8))
+                .desired_width(300.),
+        );
+        let running = m.list.iter().filter(|c| c.state == "running").count();
+        reference::status(
+            ui,
+            &if en {
+                format!("{running} running")
+            } else {
+                format!("Запущено: {running}")
+            },
+            design::Ink::of(ui).live,
+        );
+        ui.weak(format!(
+            "·  {} {}",
+            m.list.len(),
+            if en { "total" } else { "всего" }
+        ));
     });
-    if items.is_empty() {
-        ui.weak(if en {
-            "No containers to display. Check engine availability above."
-        } else {
-            "Контейнеров нет. Создайте на вкладке «Создать» или загрузите образ."
-        });
-        return Ok(());
+    let query = m.search.trim().to_lowercase();
+    let indices: Vec<_> = m
+        .list
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| {
+            query.is_empty()
+                || c.name.to_lowercase().contains(&query)
+                || c.image.to_lowercase().contains(&query)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    if indices.is_empty() && !busy {
+        design::empty(
+            ui,
+            if en {
+                "No matching containers"
+            } else {
+                "Нет контейнеров"
+            },
+            if !query.is_empty() {
+                if en {
+                    "Try another search."
+                } else {
+                    "Измените запрос."
+                }
+            } else if m.statuses.iter().any(|s| s.server_ok) {
+                if en {
+                    "Open Create to run your first image."
+                } else {
+                    "Откройте вкладку создания."
+                }
+            } else if en {
+                "Start Docker or Podman and refresh the engine list."
+            } else {
+                "Запустите Docker или Podman и обновите список."
+            },
+        );
     }
-    egui::ScrollArea::vertical()
-        .max_height(300.)
+    let width = ui.available_width();
+    let columns = table_columns(width);
+    let headers = if en {
+        ["Name", "Image", "Status", "Ports", "Uptime", "Actions"]
+    } else {
+        ["Имя", "Образ", "Статус", "Порты", "Время", "Действия"]
+    };
+    let ink = design::Ink::of(ui);
+    ui.add_space(4.);
+    egui::Frame::NONE
+        .fill(ink.control)
+        .stroke(egui::Stroke::new(1., ink.border))
+        .corner_radius(design::RADIUS_CONTROL)
         .show(ui, |ui| {
-            egui::Grid::new("container-rows")
-                .num_columns(2)
-                .spacing([10., 4.])
-                .show(ui, |ui| {
-                    for c in items {
-                        if !query.is_empty()
-                            && !c.name.to_lowercase().contains(&query)
-                            && !c.image.to_lowercase().contains(&query)
-                        {
-                            continue;
-                        }
-                        ui.vertical(|ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                let state_color = match c.state.as_str() {
-                                    "running" => Color32::LIGHT_GREEN,
-                                    "exited" | "created" => Color32::GRAY,
-                                    _ => Color32::YELLOW,
-                                };
-                                ui.colored_label(
-                                    state_color,
-                                    if c.state == "running" { "▶" } else { "■" },
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.;
+                for (&w, title) in columns.iter().zip(headers) {
+                    if w > 0. {
+                        table_cell(ui, w, title, ink.muted, true);
+                    }
+                }
+            });
+        });
+    egui::ScrollArea::vertical()
+        .id_salt(("containers", &query))
+        .max_height(ui.available_height().clamp(210., 540.))
+        .show_rows(ui, 46., indices.len(), |ui, range| {
+            for &idx in &indices[range] {
+                let c = app.extras.containers.list[idx].clone();
+                let state = if c.state == "running" {
+                    ink.live
+                } else {
+                    ink.muted
+                };
+                let uptime = if c.state == "running" {
+                    c.status.strip_prefix("Up ").unwrap_or(&c.status)
+                } else {
+                    "—"
+                };
+                let values = [
+                    c.name.as_str(),
+                    &c.image,
+                    &c.state,
+                    if c.ports.is_empty() { "—" } else { &c.ports },
+                    uptime,
+                ];
+                ui.push_id(&c.id, |ui| {
+                    let rect = egui::Rect::from_min_size(
+                        ui.next_widget_position(),
+                        egui::vec2(width, 46.),
+                    );
+                    ui.painter().rect_filled(
+                        rect,
+                        design::RADIUS_CONTROL,
+                        if ui.rect_contains_pointer(rect) {
+                            ink.hover
+                        } else {
+                            ink.card
+                        },
+                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.;
+                        for (i, v) in values.iter().enumerate() {
+                            if columns[i] > 0. {
+                                table_cell(
+                                    ui,
+                                    columns[i],
+                                    v,
+                                    if i == 2 {
+                                        state
+                                    } else if i == 0 {
+                                        ink.text
+                                    } else {
+                                        ink.muted
+                                    },
+                                    false,
                                 );
-                                ui.label(RichText::new(c.name.clone()).strong());
-                                ui.weak(format!("{} · {}", c.image, c.status));
+                            }
+                        }
+                        ui.add_enabled_ui(!busy, |ui| {
+                            ui.menu_button(if en { "More" } else { "Меню" }, |ui| {
+                                ui.set_width(268.);
+                                ui.add(egui::Label::new(RichText::new(&c.name).strong()).wrap());
+                                ui.monospace(&c.image);
+                                ui.label(&c.status);
                                 if c.owned_by_xterm {
-                                    ui.colored_label(Color32::LIGHT_BLUE, "0xTerm");
+                                    ui.label("0xTerm");
                                 }
                                 if !c.ports.is_empty() {
-                                    ui.weak(c.ports.clone());
+                                    ui.label(&c.ports);
+                                }
+                                ui.separator();
+                                let id = c.id.clone();
+                                if c.state == "running" {
+                                    if ui.button(if en { "Stop" } else { "Стоп" }).clicked() {
+                                        ui.close();
+                                        app.extras.containers.start(
+                                            Job::Action(id.clone()),
+                                            move || {
+                                                containers::simple(engine, "stop", &id)?;
+                                                Ok("Остановлен".into())
+                                            },
+                                        );
+                                    }
+                                    let id = c.id.clone();
+                                    if ui.button(if en { "Logs" } else { "Логи" }).clicked() {
+                                        ui.close();
+                                        app.extras
+                                            .containers
+                                            .start(Job::Logs(id.clone()), move || {
+                                                containers::logs(&id, 200)
+                                            });
+                                    }
+                                    let id = c.id.clone();
+                                    if ui.button("Inspect").clicked() {
+                                        ui.close();
+                                        app.extras.containers.start(
+                                            Job::Inspect(id.clone()),
+                                            move || {
+                                                let summary = containers::inspect_summary(&id)?;
+                                                let stats =
+                                                    containers::stats(&id)?.unwrap_or_default();
+                                                Ok(serde_json::json!({
+                                                    "summary": summary,
+                                                    "stats": stats
+                                                })
+                                                .to_string())
+                                            },
+                                        );
+                                    }
+                                    let id = c.id.clone();
+                                    if ui.button("Exec…").clicked() {
+                                        ui.close();
+                                        app.extras.containers.exec_target = Some(id);
+                                    }
+                                    let id = c.id.clone();
+                                    if c.owned_by_xterm
+                                        && ui
+                                            .button(if en {
+                                                "Open shell"
+                                            } else {
+                                                "Подключиться"
+                                            })
+                                            .clicked()
+                                    {
+                                        app.extras.containers.pending_open = Some((engine, id));
+                                    }
+                                } else if ui.button(if en { "Start" } else { "Старт" }).clicked()
+                                {
+                                    ui.close();
+                                    app.extras.containers.start(
+                                        Job::Action(id.clone()),
+                                        move || {
+                                            containers::simple(engine, "start", &id)?;
+                                            Ok("Запущен".into())
+                                        },
+                                    );
+                                }
+                                let id = c.id.clone();
+                                if ui
+                                    .button(if en {
+                                        "Restart"
+                                    } else {
+                                        "Перезапуск"
+                                    })
+                                    .clicked()
+                                {
+                                    ui.close();
+                                    app.extras.containers.start(
+                                        Job::Action(id.clone()),
+                                        move || {
+                                            containers::simple(engine, "restart", &id)?;
+                                            Ok("Перезапущен".into())
+                                        },
+                                    );
+                                }
+                                let id = c.id.clone();
+                                if ui
+                                    .button(
+                                        RichText::new(if en { "Delete" } else { "Удалить" })
+                                            .color(design::Ink::of(ui).danger),
+                                    )
+                                    .clicked()
+                                {
+                                    // Необратимое действие: требуется явное
+                                    // подтверждение отдельным диалогом.
+                                    app.extras.containers.pending_delete = Some(id);
                                 }
                             });
                         });
-                        ui.vertical(|ui| {
-                            ui.add_enabled_ui(!busy, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    let id = c.id.clone();
-                                    if c.state == "running" {
-                                        if ui.small_button("Стоп").clicked() {
-                                            app.extras.containers.start(
-                                                Job::Action(id.clone()),
-                                                move || {
-                                                    containers::simple(engine, "stop", &id)?;
-                                                    Ok("Остановлен".into())
-                                                },
-                                            );
-                                        }
-                                        let id = c.id.clone();
-                                        if ui.small_button("Логи").clicked() {
-                                            app.extras
-                                                .containers
-                                                .start(Job::Logs(id.clone()), move || {
-                                                    containers::logs(&id, 200)
-                                                });
-                                        }
-                                        let id = c.id.clone();
-                                        if ui.small_button("Inspect").clicked() {
-                                            app.extras.containers.start(
-                                                Job::Inspect(id.clone()),
-                                                move || {
-                                                    let summary = containers::inspect_summary(&id)?;
-                                                    let stats =
-                                                        containers::stats(&id)?.unwrap_or_default();
-                                                    Ok(serde_json::json!({
-                                                        "summary": summary,
-                                                        "stats": stats
-                                                    })
-                                                    .to_string())
-                                                },
-                                            );
-                                        }
-                                        let id = c.id.clone();
-                                        if ui.small_button("Exec…").clicked() {
-                                            app.extras.containers.exec_target = Some(id);
-                                        }
-                                        let id = c.id.clone();
-                                        if c.owned_by_xterm
-                                            && ui.small_button("Подключиться").clicked()
-                                        {
-                                            app.extras.containers.pending_open = Some((engine, id));
-                                        }
-                                    } else if ui.small_button("Старт").clicked() {
-                                        app.extras.containers.start(
-                                            Job::Action(id.clone()),
-                                            move || {
-                                                containers::simple(engine, "start", &id)?;
-                                                Ok("Запущен".into())
-                                            },
-                                        );
-                                    }
-                                    let id = c.id.clone();
-                                    if ui.small_button("Перезапуск").clicked() {
-                                        app.extras.containers.start(
-                                            Job::Action(id.clone()),
-                                            move || {
-                                                containers::simple(engine, "restart", &id)?;
-                                                Ok("Перезапущен".into())
-                                            },
-                                        );
-                                    }
-                                    let id = c.id.clone();
-                                    if ui
-                                        .small_button(
-                                            RichText::new("Удалить").color(Color32::LIGHT_RED),
-                                        )
-                                        .clicked()
-                                    {
-                                        // Необратимое действие: требуется явное
-                                        // подтверждение отдельным диалогом.
-                                        app.extras.containers.pending_delete = Some(id);
-                                    }
-                                });
-                            });
-                        });
-                        ui.end_row();
-                    }
+                    });
                 });
+            }
         });
     // Одноразовое выполнение команды в выбранном контейнере.
     if let Some(target) = app.extras.containers.exec_target.clone() {
@@ -602,55 +819,354 @@ fn images_list(app: &mut TerminalApp, ui: &mut Ui) -> Result<()> {
 }
 
 fn create_form(app: &mut TerminalApp, ui: &mut Ui) -> Result<()> {
+    let en = app.extras.prefs.appearance.english;
     let engine = app.extras.containers.detected();
     let busy = app.extras.containers.busy();
+    let images = app.extras.containers.images.clone();
     let form = &mut app.extras.containers.form;
+    let ink = design::Ink::of(ui);
+    let mut remove_port = None;
+    let mut remove_env = None;
+    let mut remove_volume = None;
+    let mut create_spec: Option<CreateSpec> = None;
+
+    reference::section(
+        ui,
+        if en {
+            "Create a container"
+        } else {
+            "Создание контейнера"
+        },
+    );
     ui.label(
-        "Изолированная среда: без сети, без привилегий, лимит 1 ГБ памяти и 256 процессов. \
-         Обычный контейнер — с указанными портами, томами и сетью.",
+        RichText::new(if en {
+            "Fill the sections below or keep the safe defaults. The container is created only after you review the configuration and press Create."
+        } else {
+            "Заполните разделы ниже или оставьте безопасные значения по умолчанию. Контейнер создаётся только после проверки конфигурации и нажатия «Создать»."
+        })
+        .size(design::SMALL)
+        .color(ink.muted),
     );
-    ui.checkbox(
-        &mut form.isolated,
-        "Изолированная среда (безопасный профиль)",
-    );
-    egui::Grid::new("container-create")
-        .num_columns(2)
-        .spacing([8., 6.])
-        .show(ui, |ui| {
-            ui.label("Образ");
-            ui.text_edit_singleline(&mut form.image);
-            ui.label("Имя (необязательно)");
-            ui.text_edit_singleline(&mut form.name);
-            ui.label("Порты (8080:80 — по одному в строке)");
-            ui.add(egui::TextEdit::multiline(&mut form.ports).desired_rows(2));
-            ui.label("Переменные (KEY=VALUE)");
-            ui.add(egui::TextEdit::multiline(&mut form.env).desired_rows(2));
-            ui.label("Томы (/хост:/контейнер)");
-            ui.add(egui::TextEdit::multiline(&mut form.volumes).desired_rows(2));
-            if !form.isolated {
-                ui.label("Сеть (необязательно)");
-                ui.text_edit_singleline(&mut form.network);
-                ui.label("Команда (необязательно)");
-                ui.text_edit_singleline(&mut form.command);
+    ui.add_space(8.);
+
+    // 1 · Image
+    reference::panel(ui, false).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        reference::caption(ui, if en { "1 · IMAGE" } else { "1 · ОБРАЗ" });
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut form.image)
+                    .hint_text("nginx:stable-alpine")
+                    .desired_width(260.)
+                    .background_color(ink.field),
+            );
+            if !images.is_empty() {
+                egui::ComboBox::from_id_salt("container-image-pick")
+                    .selected_text(if en { "Local images…" } else { "Локальные образы…" })
+                    .show_ui(ui, |ui| {
+                        for img in &images {
+                            let tag = format!("{}:{}", img.repository, img.tag);
+                            if ui.selectable_label(form.image == tag, &tag).clicked() {
+                                form.image = tag;
+                            }
+                        }
+                    });
             }
         });
-    let spec_ok = !form.image.trim().is_empty();
-    let spec = build_spec(&app.extras.containers.form);
-    if !busy && spec_ok {
-        if let Err(e) = validate_spec(&spec) {
-            ui.colored_label(Color32::LIGHT_RED, format!("{e:#}"));
+        ui.label(
+            RichText::new(if en {
+                "Use any local image name. Pull missing images on the Images tab before creating."
+            } else {
+                "Используйте локальное имя образа. Недостающие образы загрузите на вкладке «Образы»."
+            })
+            .size(design::SMALL)
+            .color(ink.subtle),
+        );
+    });
+    ui.add_space(8.);
+    // 2 · Name
+    reference::panel(ui, false).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        reference::caption(
+            ui,
+            if en {
+                "2 · CONTAINER NAME"
+            } else {
+                "2 · ИМЯ КОНТЕЙНЕРА"
+            },
+        );
+        ui.add(
+            egui::TextEdit::singleline(&mut form.name)
+                .hint_text(if en {
+                    "optional, e.g. web-dev"
+                } else {
+                    "необязательно, например web-dev"
+                })
+                .desired_width(300.)
+                .background_color(ink.field),
+        );
+    });
+    ui.add_space(8.);
+    // 3 · Network and ports
+    reference::panel(ui, false).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        reference::caption(ui, if en { "3 · NETWORK AND PORTS" } else { "3 · СЕТЬ И ПОРТЫ" });
+        ui.label(
+            RichText::new(if en {
+                "Map host port to container port. Bind 127.0.0.1 to keep the service local."
+            } else {
+                "Сопоставьте порт хоста и порт контейнера. Привязка 127.0.0.1 оставляет сервис локальным."
+            })
+            .size(design::SMALL)
+            .color(ink.subtle),
+        );
+        if form.port_rows.is_empty() {
+            form.port_rows.push(("127.0.0.1".into(), "8080".into(), "80".into()));
         }
-    }
-    ui.add_enabled_ui(!busy && spec_ok, |ui| {
-        if ui.button("Создать контейнер и открыть панель").clicked() {
-            app.extras.containers.start(Job::Create(engine), move || {
-                containers::create(engine, &spec)
+        for (i, row) in form.port_rows.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.;
+                ui.add(egui::TextEdit::singleline(&mut row.0).hint_text(if en { "bind (optional)" } else { "адрес (необяз.)" }).desired_width(120.).background_color(ink.field));
+                ui.label(":");
+                ui.add(egui::TextEdit::singleline(&mut row.1).hint_text("8080").desired_width(64.).background_color(ink.field));
+                ui.label("→");
+                ui.add(egui::TextEdit::singleline(&mut row.2).hint_text("80").desired_width(64.).background_color(ink.field));
+                if ui.small_button("×").clicked() {
+                    remove_port = Some(i);
+                }
             });
         }
+        if ui.small_button(if en { "+ Add port mapping" } else { "+ Добавить порт" }).clicked() {
+            form.port_rows.push((String::new(), String::new(), String::new()));
+        }
+        if !form.isolated {
+            ui.add_space(6.);
+            reference::field(
+                ui,
+                if en { "Docker network (optional)" } else { "Сеть Docker (необязательно)" },
+                &mut form.network,
+                false,
+            );
+        }
     });
+    ui.add_space(8.);
+    // 4 · Environment
+    reference::panel(ui, false).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        reference::caption(
+            ui,
+            if en {
+                "4 · ENVIRONMENT VARIABLES"
+            } else {
+                "4 · ПЕРЕМЕННЫЕ ОКРУЖЕНИЯ"
+            },
+        );
+        for (i, row) in form.env_rows.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut row.0)
+                        .hint_text("KEY")
+                        .desired_width(150.)
+                        .background_color(ink.field),
+                );
+                ui.label("=");
+                ui.add(
+                    egui::TextEdit::singleline(&mut row.1)
+                        .hint_text("value")
+                        .desired_width(220.)
+                        .background_color(ink.field),
+                );
+                if ui.small_button("×").clicked() {
+                    remove_env = Some(i);
+                }
+            });
+        }
+        if ui
+            .small_button(if en {
+                "+ Add variable"
+            } else {
+                "+ Добавить переменную"
+            })
+            .clicked()
+        {
+            form.env_rows.push((String::new(), String::new()));
+        }
+        ui.label(
+            RichText::new(if en {
+                "Do not paste long-lived secrets here; they become visible in Docker inspect."
+            } else {
+                "Не вставляйте сюда долгоживущие секреты: они видны в docker inspect."
+            })
+            .size(design::SMALL)
+            .color(ink.subtle),
+        );
+    });
+    ui.add_space(8.);
+    // 5 · Volumes
+    reference::panel(ui, false).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        reference::caption(ui, if en { "5 · VOLUMES" } else { "5 · ТОМА" });
+        for (i, row) in form.volume_rows.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut row.0)
+                        .hint_text(if en {
+                            "host path or named volume"
+                        } else {
+                            "путь хоста или том"
+                        })
+                        .desired_width(220.)
+                        .background_color(ink.field),
+                );
+                ui.label("→");
+                ui.add(
+                    egui::TextEdit::singleline(&mut row.1)
+                        .hint_text("/data")
+                        .desired_width(150.)
+                        .background_color(ink.field),
+                );
+                if ui.small_button("×").clicked() {
+                    remove_volume = Some(i);
+                }
+            });
+        }
+        if ui
+            .small_button(if en {
+                "+ Add volume"
+            } else {
+                "+ Добавить том"
+            })
+            .clicked()
+        {
+            form.volume_rows.push((String::new(), String::new()));
+        }
+    });
+    ui.add_space(8.);
+    // 6-8 · Limits, security profile and review
+    reference::panel(ui, false).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        reference::caption(ui, if en { "6 · RESOURCE LIMITS AND SECURITY PROFILE" } else { "6 · ЛИМИТЫ И ПРОФИЛЬ БЕЗОПАСНОСТИ" });
+        ui.checkbox(
+            &mut form.isolated,
+            if en {
+                "Isolated sandbox profile: no network, all capabilities dropped, 1 GiB RAM, 256 processes"
+            } else {
+                "Изолированный профиль: без сети, все capabilities сняты, 1 ГиБ памяти, 256 процессов"
+            },
+        );
+        if form.isolated {
+            ui.label(
+                RichText::new(if en {
+                    "Recommended for untrusted images. The container stays on disk after closing the pane; open it later from Containers to stop or remove it."
+                } else {
+                    "Рекомендуется для недоверенных образов. Контейнер остаётся на диске после закрытия панели; остановить или удалить его можно позже в разделе «Контейнеры»."
+                })
+                .size(design::SMALL)
+                .color(ink.subtle),
+            );
+        } else {
+            ui.label(
+                RichText::new(if en {
+                    "Standard container: network and port mappings are enabled. Resource limits are not enforced by 0xTerm in this mode."
+                } else {
+                    "Обычный контейнер: сеть и проброс портов включены. Лимиты ресурсов в этом режиме 0xTerm не применяет."
+                })
+                .size(design::SMALL)
+                .color(ink.warn),
+            );
+            reference::field(
+                ui,
+                if en { "Command override (optional)" } else { "Переопределение команды (необязательно)" },
+                &mut form.command,
+                false,
+            );
+        }
+    });
+    if let Some(i) = remove_port {
+        if i < form.port_rows.len() {
+            form.port_rows.remove(i);
+        }
+    }
+    if let Some(i) = remove_env {
+        if i < form.env_rows.len() {
+            form.env_rows.remove(i);
+        }
+    }
+    if let Some(i) = remove_volume {
+        if i < form.volume_rows.len() {
+            form.volume_rows.remove(i);
+        }
+    }
+
+    ui.add_space(10.);
+    ui.horizontal_wrapped(|ui| {
+        let spec_ok = !form.image.trim().is_empty();
+        if let Err(e) = validate_spec(&build_spec(form)) {
+            ui.colored_label(
+                ink.warn,
+                format!(
+                    "{} · {e:#}",
+                    if en {
+                        "Check configuration"
+                    } else {
+                        "Проверьте конфигурацию"
+                    }
+                ),
+            );
+        } else if spec_ok {
+            reference::status(
+                ui,
+                if en {
+                    "Configuration valid"
+                } else {
+                    "Конфигурация корректна"
+                },
+                ink.live,
+            );
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_enabled_ui(!busy && spec_ok, |ui| {
+                if ui
+                    .add(reference::primary_ui(
+                        ui,
+                        if en {
+                            "8 · Review and create"
+                        } else {
+                            "8 · Проверить и создать"
+                        },
+                    ))
+                    .clicked()
+                {
+                    create_spec = Some(build_spec(form));
+                }
+            });
+            if ui
+                .button(if en { "Clear form" } else { "Очистить" })
+                .clicked()
+            {
+                *form = Form {
+                    isolated: form.isolated,
+                    ..Default::default()
+                };
+            }
+        });
+    });
+    if let Some(spec) = create_spec {
+        app.extras.containers.start(Job::Create(engine), move || {
+            containers::create(engine, &spec)
+        });
+    }
     let output = app.extras.containers.output.clone();
     if !output.is_empty() {
-        ui.colored_label(Color32::LIGHT_RED, output);
+        Frame::NONE
+            .fill(ink.field)
+            .stroke(Stroke::new(1., ink.border))
+            .corner_radius(design::RADIUS_CONTROL)
+            .inner_margin(8)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.colored_label(ink.danger, output);
+            });
     }
     Ok(())
 }
@@ -663,19 +1179,43 @@ fn build_spec(form: &Form) -> CreateSpec {
             (!n.is_empty()).then_some(n)
         },
         env: form
-            .env
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(str::to_owned)
+            .env_rows
+            .iter()
+            .filter(|(k, _)| !k.trim().is_empty())
+            .map(|(k, v)| format!("{}={}", k.trim(), v.trim()))
+            .chain(
+                form.env
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_owned),
+            )
             .collect(),
-        ports: form.ports.lines().filter_map(parse_port_line).collect(),
+        ports: form
+            .port_rows
+            .iter()
+            .filter(|(_, h, c)| !h.trim().is_empty() && !c.trim().is_empty())
+            .filter_map(|(bind, host, guest)| {
+                Some(PortMapping {
+                    host_bind: bind.trim().to_owned(),
+                    host: host.trim().parse().ok()?,
+                    guest: guest.trim().parse().ok()?,
+                })
+            })
+            .chain(form.ports.lines().filter_map(parse_port_line))
+            .collect(),
         volumes: form
-            .volumes
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(str::to_owned)
+            .volume_rows
+            .iter()
+            .filter(|(h, c)| !h.trim().is_empty() && !c.trim().is_empty())
+            .map(|(h, c)| format!("{}:{}", h.trim(), c.trim()))
+            .chain(
+                form.volumes
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_owned),
+            )
             .collect(),
         network: {
             let n = form.network.trim().to_owned();
@@ -711,4 +1251,25 @@ fn parse_port_line(line: &str) -> Option<PortMapping> {
         host,
         guest: guest.parse().ok()?,
     })
+}
+
+#[test]
+fn rendered_cells_reserve_width_for_short_and_long_values() {
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        reference::style(ui);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            for value in [
+                "x",
+                "database-registry.example.invalid/team/service:version-with-very-long-tag",
+            ] {
+                let before = ui.next_widget_position();
+                table_cell(ui, 172., value, Color32::WHITE, false);
+                assert!((ui.next_widget_position().x - before.x - 172.).abs() < 1.);
+                assert!(ui.min_rect().height() <= 47.);
+            }
+        });
+    });
+    output.textures_delta.clear();
 }

@@ -70,10 +70,25 @@ fn run() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let option = args.first().and_then(|s| s.to_str()).map(str::to_owned);
     let option = option.as_deref();
-    if matches!(
-        option,
-        Some("--help" | "-h" | "--version" | "-V" | "--list" | "--stop-daemon" | "--cwd")
-    ) {
+    #[cfg(feature = "updater-e2e")]
+    let e2e_update = option == Some("--update-e2e");
+    #[cfg(not(feature = "updater-e2e"))]
+    let e2e_update = false;
+    if e2e_update
+        || matches!(
+            option,
+            Some(
+                "--help"
+                    | "-h"
+                    | "--version"
+                    | "-V"
+                    | "--list"
+                    | "--stop-daemon"
+                    | "--cwd"
+                    | "--verify-update-manifest"
+            )
+        )
+    {
         xterm_core::platform::attach_parent_console();
     }
     if option == Some("--daemon") {
@@ -89,6 +104,34 @@ fn run() -> Result<()> {
     if option == Some("--version") || option == Some("-V") {
         println!("0xTerm {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
+    }
+    if option == Some("--verify-update-manifest") {
+        let path = args
+            .get(1)
+            .context("usage: xterm --verify-update-manifest <manifest.json>")?;
+        let body = std::fs::read_to_string(path)?;
+        let manifest = updates::parse_manifest(&body)?;
+        updates::verify_signature(&manifest, updates::UPDATE_PUBLIC_KEY_HEX)?;
+        println!(
+            "verified version={} channel={:?} platform={}/{} package={} size={} sha256={}",
+            manifest.version,
+            manifest.channel,
+            manifest.platform,
+            manifest.arch,
+            manifest.package_type,
+            manifest.size,
+            manifest.sha256
+        );
+        return Ok(());
+    }
+    #[cfg(feature = "updater-e2e")]
+    if option == Some("--update-e2e") {
+        let rest: Vec<String> = args
+            .iter()
+            .skip(1)
+            .filter_map(|a| a.to_str().map(str::to_owned))
+            .collect();
+        return updates::update_e2e_cli(&rest);
     }
     let endpoint = Endpoint::current()?;
     match option {

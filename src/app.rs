@@ -2,11 +2,13 @@ mod backup_ui;
 mod chrome;
 mod connections;
 mod containers_ui;
+mod design;
 mod management;
 mod ops;
 mod palette;
 mod profiles;
 mod projects;
+mod reference;
 mod sftp;
 mod spaces;
 mod storage;
@@ -23,58 +25,41 @@ use egui::{Color32, FontId, Key, RichText, Sense, TextStyle, Theme, Ui};
 use std::ffi::OsString;
 use Action::*;
 
-const DEFAULT_FONT_SIZE: f32 = 15.;
 pub(super) fn configure_style(
     context: &egui::Context,
     mode: session::ThemeMode,
     density: session::Density,
+    app_theme: session::AppTheme,
+    custom_accent: Option<u32>,
 ) {
     use egui::ThemePreference;
+    design::ensure_fonts(context);
+    design::set_theme(context, app_theme, custom_accent);
     context.options_mut(|o| {
         o.zoom_with_keyboard = false;
         o.quit_shortcuts.clear();
     });
-    context.set_theme(match mode {
-        session::ThemeMode::Dark => ThemePreference::Dark,
-        session::ThemeMode::Light => ThemePreference::Light,
-        session::ThemeMode::System => ThemePreference::System,
-    });
+    let pref = if app_theme == session::AppTheme::Junction {
+        match mode {
+            session::ThemeMode::Dark => ThemePreference::Dark,
+            session::ThemeMode::Light => ThemePreference::Light,
+            session::ThemeMode::System => ThemePreference::System,
+        }
+    } else if app_theme.dark() {
+        ThemePreference::Dark
+    } else {
+        ThemePreference::Light
+    };
+    context.set_theme(pref);
     for (theme, dark) in [(Theme::Dark, true), (Theme::Light, false)] {
         let mut style = (*context.style_of(theme)).clone();
-        if dark {
-            style.visuals.panel_fill = Color32::from_rgb(24, 27, 36);
-            style.visuals.window_fill = Color32::from_rgb(28, 32, 44);
-            style.visuals.selection.bg_fill = Color32::from_rgb(54, 73, 118);
-            style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(40, 46, 62);
-            style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(40, 46, 62);
-            style.visuals.widgets.noninteractive.bg_stroke.color = Color32::from_rgb(44, 49, 65);
-            style.visuals.widgets.noninteractive.fg_stroke.color = colors::FOREGROUND;
-            style.visuals.extreme_bg_color = colors::BACKGROUND;
-            style.visuals.hyperlink_color = Color32::from_rgb(129, 161, 193);
-        } else {
-            style.visuals.panel_fill = Color32::from_rgb(240, 243, 248);
-            style.visuals.window_fill = Color32::from_rgb(250, 251, 253);
-            style.visuals.selection.bg_fill = Color32::from_rgb(180, 205, 240);
-            style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(225, 230, 238);
-            style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(225, 230, 238);
-            style.visuals.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(35, 42, 55);
-            style.visuals.extreme_bg_color = Color32::from_rgb(255, 255, 255);
-            style.visuals.hyperlink_color = Color32::from_rgb(36, 92, 170);
-        }
-        let compact = density == session::Density::Compact;
-        style.spacing.button_padding =
-            egui::vec2(if compact { 6. } else { 8. }, if compact { 2. } else { 4. });
-        style.spacing.item_spacing =
-            egui::vec2(if compact { 5. } else { 8. }, if compact { 3. } else { 4. });
-        style.spacing.window_margin = egui::Margin::same(if compact { 10 } else { 16 });
-        // Клавиатурная доступность: явная рамка фокуса в цвете темы,
-        // одинаковая для светлой и тёмной тем (у focused-виджетов egui
-        // применяет активный стиль).
-        let focus_stroke = egui::Stroke::new(1.6, colors::CURSOR);
-        style.visuals.widgets.active.bg_stroke = focus_stroke;
-        style
-            .text_styles
-            .insert(TextStyle::Monospace, FontId::monospace(DEFAULT_FONT_SIZE));
+        design::style_for(
+            &mut style,
+            dark,
+            density == session::Density::Compact,
+            app_theme,
+            custom_accent,
+        );
         context.set_style_of(theme, style);
     }
 }
@@ -149,7 +134,8 @@ impl Tab {
             let pane = self.panes.iter_mut().find(|p| p.id == id).unwrap();
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
             child.set_clip_rect(rect);
-            let tint = if active { chrome::MINT } else { Color32::GRAY };
+            let ink = design::Ink::of(ui);
+            let tint = if active { ink.primary } else { ink.subtle };
             if split
                 || pane.name != self.name
                 || pane.recipient
@@ -160,7 +146,7 @@ impl Tab {
             {
                 let header = child.horizontal(|ui| {
                     if pane.recipient {
-                        ui.colored_label(Color32::LIGHT_RED, "LIVE");
+                        ui.colored_label(ink.danger, "LIVE");
                     }
                     if let Profile::Ssh { mode, .. } = pane.profile {
                         let label = if mode == crate::ssh::Mode::Tunnel {
@@ -177,7 +163,7 @@ impl Tab {
                         }
                     }
                     if pane.profile.isolated() {
-                        ui.colored_label(Color32::LIGHT_GREEN, "BOX");
+                        ui.colored_label(design::route(Containers).color_ui(ui), "BOX");
                     }
                     ui.set_height(22.);
                     ui.label(RichText::new(if active { "●" } else { "○" }).color(tint));
@@ -190,7 +176,7 @@ impl Tab {
                         *action = Some(Label);
                     }
                     if let Some(status) = pane.io_error.as_ref().or(pane.process_status.as_ref()) {
-                        ui.colored_label(Color32::LIGHT_RED, status);
+                        ui.colored_label(ink.danger, status);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
@@ -246,8 +232,24 @@ struct ClosedTab {
     panes: Vec<ClosedPane>,
 }
 
+#[derive(Default, Clone)]
+pub(super) struct DiagSnapshot {
+    pub daemon_rss_kib: Option<u64>,
+    pub daemon_pid: Option<u32>,
+    pub daemon_uptime: u64,
+    pub daemon_tasks: usize,
+    pub daemon_panels: usize,
+}
 #[derive(Default)]
 struct Extras {
+    motion: design::Motion,
+    startup_ms: u128,
+    frame_ema_us: f32,
+    diag: Option<(std::time::Instant, DiagSnapshot)>,
+    diag_cpu: Option<(std::time::Instant, u64)>,
+    host_options: std::sync::Arc<Vec<crate::ssh::Connection>>,
+    #[cfg(windows)]
+    native_dark: Option<bool>,
     projects: projects::ProjectsUi,
     profiles: profiles::Editor,
     capture: Option<Action>,
@@ -280,6 +282,7 @@ struct Extras {
     closed: Vec<ClosedTab>,
     /// Недавние выборы в палитре (глобальный поиск).
     palette_recent: Vec<String>,
+    palette_entries: Vec<palette::Entry>,
     /// В кадре был открыт модальный диалог — вернуть фокус терминалу.
     dialog_was_open: bool,
     exit: bool,
@@ -342,16 +345,15 @@ fn fresh_enter(ui: &Ui) -> bool {
     ui.input(|i|i.events.iter().any(|e|matches!(e,egui::Event::Key{key:Key::Enter,pressed:true,repeat:false,modifiers,..} if modifiers.is_none())))
 }
 fn primary(ui: &mut Ui, label: &str, focus: bool) -> bool {
-    let r = ui
-        .add(egui::Button::new(RichText::new(label).strong()).fill(ui.visuals().selection.bg_fill));
+    let r = ui.add(design::primary_button(ui, label));
     if focus {
         r.request_focus();
     }
     if r.has_focus() {
         ui.painter().rect_stroke(
             r.rect.expand(2.),
-            5.,
-            egui::Stroke::new(1.5, chrome::MINT),
+            design::RADIUS_CONTROL + 1,
+            egui::Stroke::new(1.5, design::Ink::of(ui).primary),
             egui::StrokeKind::Outside,
         );
     }
@@ -374,12 +376,15 @@ fn is_page(a: Action) -> bool {
             | Daemon
             | Projects
             | Spaces
+            | Snippets
     )
 }
 fn page_title(a: Action, en: bool) -> &'static str {
     if !en {
         return match a {
             Ssh => "SSH-хосты",
+            Custom | Snippets => "Сниппеты",
+            Blocks => "Блоки команд",
             Keys => "SSH-ключи",
             Tunnels => "Проброс портов",
             Logs => "Журналы и диагностика",
@@ -411,7 +416,7 @@ fn page_title(a: Action, en: bool) -> &'static str {
         Save => "Save session",
         Scheme => "Terminal themes",
         Broadcast => "Broadcast input",
-        Custom => "Snippets",
+        Custom | Snippets => "Snippets",
         Isolate => "Isolated container",
         Forget => "Forget saved session",
         New => "New tab",
@@ -450,6 +455,7 @@ pub struct TerminalApp {
 }
 impl TerminalApp {
     pub fn new(cc: &eframe::CreationContext<'_>, args: Vec<OsString>) -> Result<Self> {
+        let init_started = std::time::Instant::now();
         let ctx = &cc.egui_ctx;
         crate::logging::set_renderer(if cc.gl.is_some() {
             "OpenGL (glow)"
@@ -467,6 +473,8 @@ impl TerminalApp {
             ctx,
             boot_prefs.appearance.theme_mode,
             boot_prefs.appearance.density,
+            boot_prefs.appearance.app_theme,
+            boot_prefs.appearance.custom_accent,
         );
         crate::logging::system(
             "INFO",
@@ -614,6 +622,7 @@ impl TerminalApp {
             xterm_core::platform::log_diagnostic("layout.publish", &message);
             app.extras.notice = format!("Не удалось сохранить раскладку: {message}");
         }
+        app.extras.startup_ms = init_started.elapsed().as_millis();
         crate::logging::system("INFO", "startup", "workspace.ready", "workspace ready");
         crate::logging::activity(
             &app.extras.prefs.activity,
@@ -740,6 +749,15 @@ impl TerminalApp {
         let _ = ctx;
     }
     fn execute(&mut self, a: Action, ctx: &egui::Context) -> Result<()> {
+        if a == Profiles {
+            self.extras.profiles.cache = None;
+        }
+        if a == Sftp && self.extras.sftp_manager.connected.is_none() {
+            self.extras.sftp_manager.reload_hosts()?;
+        }
+        if matches!(a, Keys | Tunnels) {
+            self.extras.host_options = std::sync::Arc::new(crate::ssh::load()?);
+        }
         match a {
             Sidebar => self.extras.prefs.appearance.sidebar ^= true,
             Blocks => self.extras.blocks ^= true,
@@ -805,6 +823,20 @@ impl TerminalApp {
                     tab.active = tab.panes.len();
                     tab.panes.push(pane);
                 }
+            }
+            Snippets => {
+                self.extras.snippets_open = false;
+                self.dialog = Some(Dialog {
+                    kind: a,
+                    extra: String::new(),
+                    text: String::new(),
+                    targets: vec![],
+                    windows: false,
+                    index: 0,
+                    first: true,
+                    error: String::new(),
+                    palette_selected: None,
+                });
             }
             Custom => {
                 self.extras.snippets_open = !self.extras.snippets_open;
@@ -990,10 +1022,18 @@ impl TerminalApp {
         self.reveal = true;
     }
     fn bar(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
+        let ink = design::Ink::of(ui);
         ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.;
             chrome::icon_button(ui, Sidebar, action);
+            let (rule, _) = ui.allocate_exact_size(egui::vec2(1., 20.), Sense::hover());
+            ui.painter().vline(
+                rule.center().x,
+                rule.y_range(),
+                egui::Stroke::new(1., ink.border),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.menu_button("⌄", |ui| {
+                ui.menu_button(RichText::new("⌄").size(16.), |ui| {
                     if let Ok(library) = crate::profile::ShellLibrary::load() {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.extras.profiles.quick)
@@ -1037,7 +1077,12 @@ impl TerminalApp {
                 for a in [Find, Down, Right, New] {
                     chrome::icon_button(ui, a, action);
                 }
-                ui.separator();
+                let (rule, _) = ui.allocate_exact_size(egui::vec2(1., 20.), Sense::hover());
+                ui.painter().vline(
+                    rule.center().x,
+                    rule.y_range(),
+                    egui::Stroke::new(1., ink.border),
+                );
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let compact = self.extras.prefs.appearance.density == session::Density::Compact;
                     egui::ScrollArea::horizontal().show(ui, |ui| {
@@ -1050,7 +1095,7 @@ impl TerminalApp {
                                 label.push('•');
                             }
                             if t.pinned {
-                                label.push('\u{1F4CC}');
+                                label.push_str("◆ ");
                             }
                             if t.panes
                                 .iter()
@@ -1062,13 +1107,29 @@ impl TerminalApp {
                             if t.panes.len() > 1 {
                                 label = format!("{label} · {}", t.panes.len());
                             }
+                            let text = RichText::new(label)
+                                .font(if active {
+                                    design::display(13.5)
+                                } else {
+                                    design::body(13.5)
+                                })
+                                .color(if active { ink.text } else { ink.muted });
                             let r = ui
                                 .add(
-                                    egui::Button::new(RichText::new(label).size(14.))
-                                        .selected(active)
-                                        .frame(active)
+                                    egui::Button::new(text)
+                                        .fill(if active {
+                                            ink.raised
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        })
+                                        .stroke(if active {
+                                            egui::Stroke::new(1., ink.border)
+                                        } else {
+                                            egui::Stroke::NONE
+                                        })
+                                        .corner_radius(design::RADIUS)
                                         .min_size(egui::vec2(
-                                            if compact { 80. } else { 102. },
+                                            if compact { 84. } else { 108. },
                                             30.,
                                         )),
                                 )
@@ -1086,24 +1147,33 @@ impl TerminalApp {
                                 .map(|c| {
                                     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
                                 })
-                                .unwrap_or(chrome::MINT);
+                                .unwrap_or(ink.accent);
+                            let fraction = design::tween(ui, r.id.with("active-tab"), active);
                             if active {
                                 let bottom = r.rect.left_bottom();
                                 ui.painter().line_segment(
                                     [
-                                        bottom + egui::vec2(6., 0.),
-                                        r.rect.right_bottom() - egui::vec2(6., 0.),
+                                        bottom + egui::vec2(7., -1.),
+                                        r.rect.right_bottom()
+                                            - egui::vec2(
+                                                7. + (1. - fraction) * r.rect.width() * 0.35,
+                                                1.,
+                                            ),
                                     ],
-                                    egui::Stroke::new(2., accent),
+                                    egui::Stroke::new(2.5, accent),
                                 );
                             } else if t.color.is_some() {
                                 let bottom = r.rect.left_bottom();
                                 ui.painter().line_segment(
                                     [
-                                        bottom + egui::vec2(6., 0.),
-                                        r.rect.right_bottom() - egui::vec2(6., 0.),
+                                        bottom + egui::vec2(7., -1.),
+                                        r.rect.right_bottom()
+                                            - egui::vec2(
+                                                7. + (1. - fraction) * r.rect.width() * 0.35,
+                                                1.,
+                                            ),
                                     ],
-                                    egui::Stroke::new(2., accent.gamma_multiply(0.4)),
+                                    egui::Stroke::new(2., accent.gamma_multiply(0.45)),
                                 );
                             }
                             if self.reveal && active {
@@ -1214,6 +1284,12 @@ impl TerminalApp {
             }
             self.reveal = false;
         });
+        let rect = ui.max_rect();
+        ui.painter().hline(
+            rect.x_range(),
+            rect.bottom() - 0.5,
+            egui::Stroke::new(1., ink.border),
+        );
     }
     fn dialog(&mut self, ctx: &egui::Context) -> Option<Action> {
         let mut d = self.dialog.take()?;
@@ -1224,58 +1300,157 @@ impl TerminalApp {
         let mut apply = false;
         let modal = egui::Modal::new(egui::Id::unique(("commands", d.kind as u8)));
         let dialog = modal.show(ctx, |ui| {
-            ui.set_width(410_f32.min(ctx.content_rect().width()-44.));
-            let en=self.extras.prefs.appearance.english;ui.heading(page_title(d.kind,en));
-            if matches!(d.kind, Close | CloseTab) {
-                let tab = self.tab();
-                let target = if d.kind == CloseTab {
-                    if en{format!("{} ({} panes)",tab.name,tab.panes.len())}else{format!("{} (панелей {})", tab.name, tab.panes.len())}
-                } else {
-                    tab.pane().name.clone()
-                };
-                ui.strong(target);
-                ui.label(if en{"This ends the session. Unsaved work may be lost."}else{"Сеанс будет завершён. Несохранённые данные могут быть потеряны."});
+            self.extras.motion.reveal(ui);
+            let ink = design::Ink::of(ui);
+            let en = self.extras.prefs.appearance.english;
+            let route = design::route(d.kind);
+            let rc = route.color_ui(ui);
+            ui.set_width(if d.kind == Palette {
+                620_f32.min(ctx.content_rect().width() - 44.)
             } else {
-                if d.kind == Prompt {
-                    ui.label("Для новых сеансов Bash и sh. Пустое поле возвращает стандартное приглашение.");
-                    ui.label("Нажмите, чтобы добавить поле. Git и путь обновляются в Bash.");
-                    ui.horizontal_wrapped(|ui|{
-                        for token in ["{ip}","{branch}","{commit}","{dir}","{cwd}","{user}","{host}"]{
-                            if ui.button(token).clicked(){d.text.push_str(token);d.text.push(' ');}
-                        }
+                440_f32.min(ctx.content_rect().width() - 44.)
+            });
+            if d.kind == Palette {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.;
+                    let (tile, _) = ui.allocate_exact_size(egui::vec2(30., 30.), Sense::hover());
+                    ui.painter()
+                        .rect_filled(tile, 8, ink.surface.lerp_to_gamma(rc, 0.18));
+                    chrome::glyph(ui, Palette, tile.center(), rc);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.;
+                        design::kicker_text(ui, &format!("{} / {}", route.code, route.name), rc);
+                        ui.label(
+                            RichText::new(page_title(d.kind, en))
+                                .font(design::display(18.))
+                                .color(ink.text),
+                        );
                     });
-                    ui.horizontal(|ui| {
-                        for s in ["❯ ", "{dir} › ", "{user}@{host} {cwd} ❯ ", ""] {
-                            if ui.button(if s.is_empty() { "Сброс" } else { s }).clicked() {
-                                d.text = s.into();
-                            }
-                        }
-                    });
-                }
-                let edit = ui.add(egui::TextEdit::singleline(&mut d.text).desired_width(f32::INFINITY).hint_text(if en{match d.kind{Palette=>"Search commands, hosts and tabs",Prompt=>"Shell prompt",_=>"Name"}}else{"Введите текст…"}));
+                });
+                ui.add_space(6.);
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut d.text)
+                        .font(design::body(16.))
+                        .desired_width(f32::INFINITY)
+                        .hint_text(if en {
+                            "Search commands, hosts, tabs and snippets…"
+                        } else {
+                            "Поиск команд, хостов, вкладок и сниппетов…"
+                        })
+                        .background_color(ink.field)
+                        .margin(egui::Margin::symmetric(12, 10)),
+                );
                 if d.first {
                     edit.request_focus();
                 }
                 if edit.changed() {
                     d.index = 0;
                 }
-                if d.kind == Palette {
-                    // Глобальный поиск: действия, вкладки, SSH-хосты,
-                    // сниппеты, пространства, оболочки (fuzzy + недавние).
-                    palette::palette_ui(self, ui, &mut d);
-                    return;
+                palette::palette_ui(self, ui, &mut d);
+                return;
+            }
+            design::kicker_text(ui, &format!("{} / {}", route.code, route.name), rc);
+            ui.label(
+                RichText::new(page_title(d.kind, en))
+                    .font(design::display(22.))
+                    .color(ink.text),
+            );
+            ui.add_space(4.);
+            if matches!(d.kind, Close | CloseTab) {
+                let tab = self.tab();
+                let target = if d.kind == CloseTab {
+                    if en {
+                        format!("{} ({} panes)", tab.name, tab.panes.len())
+                    } else {
+                        format!("{} (панелей {})", tab.name, tab.panes.len())
+                    }
+                } else {
+                    tab.pane().name.clone()
+                };
+                ui.label(
+                    RichText::new(target)
+                        .font(design::display(16.))
+                        .color(ink.text),
+                );
+                ui.label(if en {
+                    "This ends the session. Unsaved work may be lost."
+                } else {
+                    "Сеанс будет завершён. Несохранённые данные могут быть потеряны."
+                });
+            } else {
+                if d.kind == Prompt {
+                    ui.label("Для новых сеансов Bash и sh. Пустое поле возвращает стандартное приглашение.");
+                    ui.label("Нажмите, чтобы добавить поле. Git и путь обновляются в Bash.");
+                    ui.horizontal_wrapped(|ui| {
+                        for token in [
+                            "{ip}", "{branch}", "{commit}", "{dir}", "{cwd}", "{user}", "{host}",
+                        ] {
+                            if ui
+                                .add(egui::Button::new(RichText::new(token).font(design::mono(12.))))
+                                .clicked()
+                            {
+                                d.text.push_str(token);
+                                d.text.push(' ');
+                            }
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        for s in ["❯ ", "{dir} › ", "{user}@{host} {cwd} ❯ ", ""] {
+                            if ui
+                                .button(if s.is_empty() { "Сброс" } else { s })
+                                .clicked()
+                            {
+                                d.text = s.into();
+                            }
+                        }
+                    });
+                }
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut d.text)
+                        .desired_width(f32::INFINITY)
+                        .hint_text(if en {
+                            match d.kind {
+                                Palette => "Search commands, hosts and tabs",
+                                Prompt => "Shell prompt",
+                                _ => "Name",
+                            }
+                        } else {
+                            "Введите текст…"
+                        })
+                        .background_color(ink.field)
+                        .margin(egui::Margin::symmetric(11, 9)),
+                );
+                if d.first {
+                    edit.request_focus();
+                }
+                if edit.changed() {
+                    d.index = 0;
                 }
                 apply = edit.lost_focus() && fresh_enter(ui);
             }
             if !d.error.is_empty() {
-                ui.colored_label(Color32::LIGHT_RED, &d.error);
+                ui.colored_label(ink.danger, &d.error);
             }
-            ui.horizontal(|ui| {
-                if ui.button(if en{"Cancel (Esc)"}else{"Отмена (Esc)"}).clicked() {
+            ui.add_space(4.);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let closing = matches!(d.kind, Close | CloseTab);
+                apply |= primary(
+                    ui,
+                    match (closing, en) {
+                        (true, true) => "Close",
+                        (false, true) => "Save",
+                        (true, false) => "Закрыть",
+                        _ => "Сохранить",
+                    },
+                    closing && d.first,
+                );
+                if ui
+                    .button(if en { "Cancel" } else { "Отмена" })
+                    .on_hover_text("Esc")
+                    .clicked()
+                {
                     ui.close();
                 }
-                let closing=matches!(d.kind,Close|CloseTab);
-                apply |= primary(ui, match (closing,en){(true,true)=>"Close  ↵",(false,true)=>"Save  ↵",(true,false)=>"Закрыть  ↵",_=>"Сохранить  ↵"}, closing && d.first);
             });
         });
         d.first = false;
@@ -1317,11 +1492,16 @@ impl TerminalApp {
     }
     fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        let frame_started = std::time::Instant::now();
         if self.extras.manager.quitting {
+            self.finish_pending_update();
             return;
         }
+        let live_source = self.tabs.get(self.current).map(|t| t.panes[t.active].id);
+        let live_on = self.extras.live;
         for (ti, t) in self.tabs.iter_mut().enumerate() {
             for p in &mut t.panes {
+                p.broadcast_source = live_on && Some(p.id) == live_source;
                 let appearance = &self.extras.prefs.appearance;
                 let base = appearance.font.clamp(8, 32) as f32;
                 if p.base_font != base {
@@ -1534,10 +1714,22 @@ impl TerminalApp {
         if searching && matches!(action, Some(Paste | Copy)) {
             action = None;
         }
+        self.extras.motion.begin(
+            ui,
+            &self.extras.prefs.appearance,
+            self.dialog
+                .as_ref()
+                .map(|d| d.kind)
+                .or_else(|| self.extras.snippets_open.then_some(Custom)),
+        );
         self.chrome(ui, &mut action);
 
+        let tab_frame = egui::Frame::NONE
+            .fill(design::Ink::of(ui).surface)
+            .inner_margin(egui::Margin::symmetric(9, 0));
         egui::Panel::top("tabs")
-            .exact_size(42.)
+            .exact_size(46.)
+            .frame(tab_frame)
             .show(ui, |ui| self.bar(ui, &mut action));
         let backend = &mut self.tab().pane().backend;
         let finding = backend.search.open;
@@ -1549,62 +1741,83 @@ impl TerminalApp {
             backend.search = state;
         }
         if self.extras.snippets_open && !page {
-            let max_w = (ctx.content_rect().width() * 0.55).clamp(280., 560.);
+            let max_w = (ctx.content_rect().width() * 0.55).clamp(300., 580.);
             let panel = egui::Panel::right("snippets_panel")
                 .resizable(true)
-                .default_size(330.)
-                .size_range(260.0..=max_w);
-            panel.show(ui, |ui| {
-                if let Err(e) = self.snippets_ui(ui) {
-                    self.extras.notice = format!("Snippets: {e:#}");
-                }
-            });
+                .default_size(352.)
+                .size_range(280.0..=max_w);
+            let rail = design::Ink::of(ui).rail;
+            let border = design::Ink::of(ui).border;
+            panel
+                .frame(
+                    egui::Frame::NONE
+                        .inner_margin(12)
+                        .fill(rail)
+                        .stroke(egui::Stroke::new(1., border)),
+                )
+                .show(ui, |ui| {
+                    self.extras.motion.reveal(ui);
+                    if let Err(e) = self.snippets_ui(ui) {
+                        self.extras.notice = format!("Snippets: {e:#}");
+                    }
+                });
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.inner_margin(4))
+            .frame(egui::Frame::NONE.inner_margin(4).fill(if page {
+                ui.visuals().panel_fill
+            } else {
+                self.extras.prefs.theme.palette().0
+            }))
             .show(ui, |ui| {
-                ui.painter().rect_filled(
-                    ui.max_rect(),
-                    0.,
-                    if page {
-                        ui.visuals().panel_fill
-                    } else {
-                        self.extras.prefs.theme.palette().0
-                    },
-                );
                 if page && self.dialog.is_some() {
                     let mut d = self.dialog.take().unwrap();
                     let mut done = false;
-                    egui::Frame::NONE.inner_margin(16).show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.heading(page_title(d.kind, self.extras.prefs.appearance.english));
-                            if ui
-                                .button(if self.extras.prefs.appearance.english {
-                                    "← Terminal   Esc"
-                                } else {
-                                    "← Терминал   Esc"
-                                })
-                                .clicked()
-                            {
-                                done = true;
-                            }
-                        });
-                        ui.add_space(6.);
-                        ui.separator();
-                        if !d.error.is_empty() {
-                            ui.colored_label(Color32::LIGHT_RED, &d.error);
-                        }
-                        egui::ScrollArea::both()
-                            .id_salt(("workspace", d.kind as u8))
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                match self.tool_contents(ui, &mut d) {
-                                    Ok(close) => done |= close,
-                                    Err(e) => d.error = format!("{e:#}"),
+                    egui::Frame::NONE
+                        .inner_margin(design::INSET)
+                        .show(ui, |ui| {
+                            reference::style(ui);
+                            self.extras.motion.reveal(ui);
+                            let en = self.extras.prefs.appearance.english;
+                            let ink = design::Ink::of(ui);
+                            reference::page_header(ui, d.kind, page_title(d.kind, en), |ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(if en {
+                                                "← Terminal"
+                                            } else {
+                                                "← Терминал"
+                                            })
+                                            .size(13.),
+                                        )
+                                        .fill(ink.control)
+                                        .stroke(egui::Stroke::new(1., ink.border))
+                                        .corner_radius(design::RADIUS_CONTROL)
+                                        .min_size(egui::vec2(0., 32.))
+                                        .shortcut_text("Esc"),
+                                    )
+                                    .clicked()
+                                {
+                                    done = true;
                                 }
                             });
-                    });
+                            ui.add_space(10.);
+                            reference::route_rule(ui, d.kind);
+                            ui.add_space(10.);
+                            if !d.error.is_empty() {
+                                ui.colored_label(ink.danger, &d.error);
+                            }
+                            egui::ScrollArea::both()
+                                .id_salt(("workspace", d.kind as u8))
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    match self.tool_contents(ui, &mut d) {
+                                        Ok(close) => done |= close,
+                                        Err(e) => d.error = format!("{e:#}"),
+                                    }
+                                });
+                        });
                     if d.kind == Settings && self.extras.capture.is_some() {
                         ctx.request_repaint();
                     }
@@ -1627,12 +1840,16 @@ impl TerminalApp {
             let mut detach = false;
             let mut stop = false;
             let r=egui::Modal::new(egui::Id::unique("exit")).show(&ctx,|ui|{
-                ui.heading("Exit 0xTerm?");
+                let ink = design::Ink::of(ui);
+                ui.set_width(450_f32.min(ctx.content_rect().width() - 44.));
+                design::kicker_text(ui, "S-00 / SESSION", ink.accent);
+                ui.label(RichText::new("Exit 0xTerm?").font(design::display(22.)).color(ink.text));
                 ui.label("Stopping the daemon ends all sessions, tasks and tunnels. Unsaved work may be lost.");
+                ui.add_space(4.);
                 ui.horizontal_wrapped(|ui|{
                     if primary(ui,"Cancel  Esc",false){ui.close();}
                     detach=ui.button("Keep running in background").clicked();
-                    stop=ui.button("Stop all and exit").clicked();
+                    stop=ui.add(design::danger_button(ui, "Stop all and exit")).clicked();
                 });
             });
             if r.should_close() {
@@ -1696,6 +1913,11 @@ impl TerminalApp {
         if let Some(a) = action {
             if let Err(e) = self.execute(a, &ctx) {
                 self.extras.notice = format!("{e:#}");
+            } else if is_page(a) || matches!(a, Next | Prev | CloseTab | Close) {
+                // Dispatch happens after layout so the incoming event cannot reach
+                // the new focus owner. Skip presenting the obsolete scene. egui
+                // takes events only on the first pass and bounds the pass count.
+                ctx.request_discard("navigation changed the visible workspace");
             }
             ctx.request_repaint();
         }
@@ -1714,8 +1936,15 @@ impl TerminalApp {
         }
         self.extras.dialog_was_open = dialog_open_now;
         if self.extras.manager.quitting {
+            self.finish_pending_update();
             return;
         }
+        let frame_us = frame_started.elapsed().as_micros() as f32;
+        self.extras.frame_ema_us = if self.extras.frame_ema_us <= 0.0 {
+            frame_us
+        } else {
+            self.extras.frame_ema_us * 0.9 + frame_us * 0.1
+        };
         if let Err(e) = self.publish() {
             self.extras.notice = format!("Нет связи с демоном: {e}");
         }
@@ -1727,6 +1956,9 @@ impl TerminalApp {
             format!("{} — {} — 0xTerm", tab.name, pane.title)
         };
         let title = format!("{} · {title}", self.extras.spaces.name);
+        if !modal || page {
+            self.extras.motion.toast(ui, &mut self.extras.notice);
+        }
         if self.title != title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
@@ -1735,6 +1967,14 @@ impl TerminalApp {
 }
 impl eframe::App for TerminalApp {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        {
+            let dark = ui.visuals().dark_mode;
+            if self.extras.native_dark != Some(dark) {
+                crate::windows::sync_theme(frame, dark);
+                self.extras.native_dark = Some(dark);
+            }
+        }
         if let Some(window) = frame.winit_window() {
             window.set_ime_allowed(true);
         }
@@ -1747,6 +1987,67 @@ impl eframe::App for TerminalApp {
             .palette()
             .0
             .to_normalized_gamma_f32()
+    }
+}
+
+#[allow(clippy::needless_return)]
+pub(super) fn process_rss_kib() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;
+        return line.split_whitespace().nth(1)?.parse().ok();
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::ProcessStatus::{
+            GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        unsafe {
+            let mut counters: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+            counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            if GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) != 0 {
+                return Some((counters.WorkingSetSize / 1024) as u64);
+            }
+        }
+        None
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        None
+    }
+}
+
+#[allow(clippy::needless_return)]
+pub(super) fn process_cpu_ticks() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+        let close = stat.rfind(')')?;
+        let rest: Vec<&str> = stat[close + 2..].split_whitespace().collect();
+        let utime: u64 = rest.get(11)?.parse().ok()?;
+        let stime: u64 = rest.get(12)?.parse().ok()?;
+        return Some(utime + stime);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+#[allow(clippy::needless_return)]
+pub(super) fn pid_rss_kib(pid: u32) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+        let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;
+        return line.split_whitespace().nth(1)?.parse().ok();
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
     }
 }
 
@@ -1779,6 +2080,63 @@ mod tests {
             } else {
                 Modifiers::CTRL | Modifiers::SHIFT
             },
+        }
+    }
+    #[test]
+    #[ignore = "manual CPU frame timing in an isolated profile"]
+    fn workspace_timing() {
+        let ctx = egui::Context::default();
+        let p = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
+        let mut app = TerminalApp {
+            extras: Default::default(),
+            tabs: vec![Tab::new(p)],
+            current: 0,
+            serial: 1,
+            dialog: None,
+            prompt: String::new(),
+            reveal: false,
+            title: String::new(),
+        };
+        configure_style(
+            &ctx,
+            app.extras.prefs.appearance.theme_mode,
+            app.extras.prefs.appearance.density,
+            app.extras.prefs.appearance.app_theme,
+            app.extras.prefs.appearance.custom_accent,
+        );
+        for (page, count) in [
+            (None, 0),
+            (Some(Ssh), 1000),
+            (Some(Settings), 0),
+            (Some(Profiles), 0),
+        ] {
+            if let Some(a) = page {
+                app.execute(a, &ctx).unwrap();
+            }
+            if count > 0 {
+                app.extras.ssh.list = (1..=count)
+                    .map(|id| crate::ssh::Connection {
+                        id,
+                        name: format!("Server {id}"),
+                        host: "localhost".into(),
+                        user: "guest".into(),
+                        ..Default::default()
+                    })
+                    .collect();
+            }
+            let mut times = vec![];
+            for n in 0..105 {
+                let t = std::time::Instant::now();
+                frame(&ctx, &mut app, vec![]);
+                if n >= 5 {
+                    times.push(t.elapsed().as_micros());
+                }
+            }
+            times.sort_unstable();
+            println!(
+                "CPU {page:?} {count} median/p95/p99 us {} {} {}",
+                times[49], times[94], times[98]
+            );
         }
     }
     #[test]
@@ -2267,5 +2625,85 @@ mod tests {
         }
         assert_eq!(app.tab().active, 0);
         assert!(egui::Popup::is_any_open(&ctx));
+    }
+    #[test]
+    fn broadcast_delivers_input_only_to_selected_panes() {
+        use alacritty_terminal::grid::Dimensions;
+        use alacritty_terminal::index::{Column, Line, Point};
+        let ctx = egui::Context::default();
+        let p1 = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
+        let p2 = Pane::new(&ctx, 2, vec!["/bin/cat".into()], "").unwrap();
+        let p3 = Pane::new(&ctx, 3, vec!["/bin/cat".into()], "").unwrap();
+        let mut tab = Tab::new(p1);
+        tab.panes.push(p2);
+        tab.panes.push(p3);
+        tab.tree = Tree::Split {
+            horizontal: true,
+            fraction: 0.5,
+            children: Box::new([
+                Tree::Leaf(1),
+                Tree::Split {
+                    horizontal: false,
+                    fraction: 0.5,
+                    children: Box::new([Tree::Leaf(2), Tree::Leaf(3)]),
+                },
+            ]),
+        };
+        let mut app = TerminalApp {
+            extras: Default::default(),
+            tabs: vec![tab],
+            current: 0,
+            serial: 3,
+            dialog: None,
+            prompt: String::new(),
+            reveal: false,
+            title: String::new(),
+        };
+        app.extras.live = true;
+        app.tabs[0].panes[1].recipient = true;
+        app.tabs[0].panes[2].recipient = true;
+        let events = vec![egui::Event::Text("broadcast-probe".into())];
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900., 620.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        output.textures_delta.clear();
+        let read_all = |pane: &mut Pane| -> String {
+            pane.backend.with_term(|term| {
+                let first = term.topmost_line().max(Line(-1000));
+                term.bounds_to_string(
+                    Point::new(first, Column(0)),
+                    Point::new(term.bottommost_line(), term.last_column()),
+                )
+            })
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let texts: Vec<String> = app.tabs[0].panes.iter_mut().map(read_all).collect();
+            if texts.iter().all(|t| t.contains("broadcast-probe"))
+                || std::time::Instant::now() > deadline
+            {
+                for (i, t) in texts.iter().enumerate() {
+                    assert_eq!(
+                        t.matches("broadcast-probe").count(),
+                        1,
+                        "pane {} received unexpected copy count: {t:?}",
+                        i + 1
+                    );
+                }
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        assert!(app.extras.live);
+        app.stop_live();
+        assert!(app.tabs[0].panes.iter().all(|p| !p.recipient));
     }
 }

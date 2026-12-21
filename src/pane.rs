@@ -36,6 +36,8 @@ pub struct Pane {
     pub scheme: colors::Scheme,
     pub line_height: f32,
     pub recipient: bool,
+    /// Active pane is the live-broadcast source: pastes must always confirm.
+    pub broadcast_source: bool,
     mouse: crate::mouse::Mouse,
     pub pending: Option<String>,
     /// Фокус кнопки «Вставить» уже передан в текущем подтверждении.
@@ -202,6 +204,7 @@ impl Pane {
             launcher: std::process::id(),
             scheme: Default::default(),
             recipient: false,
+            broadcast_source: false,
             name: format!("{program} {id}"),
             title: String::new(),
             ssh_info: String::new(),
@@ -355,6 +358,7 @@ impl Pane {
         }
         if self.confirm_all
             || self.recipient
+            || self.broadcast_source
             || clean.contains(['\n', '\t'])
             || clean != text
             || clean.len() > 4096
@@ -372,10 +376,14 @@ impl Pane {
         let dialog = egui::Modal::new(egui::Id::unique("paste")).show(ctx, |ui| {
             ui.set_width(390.);
             ui.heading("Подтвердить вставку");
-            if self.recipient {
+            if self.recipient || self.broadcast_source {
                 ui.colored_label(
                     egui::Color32::LIGHT_RED,
-                    "LIVE · Текст получат все отмеченные панели.",
+                    if self.recipient {
+                        "LIVE · Текст получат все отмеченные панели."
+                    } else {
+                        "LIVE · Вставка будет отправлена во все выбранные панели."
+                    },
                 );
             }
             ui.label(

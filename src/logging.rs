@@ -10,6 +10,9 @@ use std::{
 };
 
 static RENDERER: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+pub fn renderer() -> &'static str {
+    RENDERER.get().copied().unwrap_or("unavailable")
+}
 pub fn set_renderer(renderer: &'static str) {
     let _ = RENDERER.set(renderer);
 }

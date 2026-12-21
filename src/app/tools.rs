@@ -10,12 +10,15 @@ impl TerminalApp {
         }
     }
     pub(super) fn mirror(&mut self, mut send: impl FnMut(&mut Pane)) {
-        if !self.extras.live || !self.tab().pane().recipient {
+        if !self.extras.live {
             return;
         }
         let active = self.tab().pane().id;
+        if self.tab().pane().process_status.is_some() {
+            return;
+        }
         for pane in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
-            if pane.recipient && pane.id != active {
+            if pane.recipient && pane.id != active && pane.process_status.is_none() {
                 send(pane);
             }
         }
@@ -100,6 +103,10 @@ impl TerminalApp {
             Sftp => return super::sftp::sftp_ui(self, ui),
             Custom => {
                 self.snippets_ui(ui)?;
+                return Ok(false);
+            }
+            Snippets => {
+                self.snippets_page(ui)?;
                 return Ok(false);
             }
             Keys => {
@@ -242,8 +249,12 @@ impl TerminalApp {
                     });
                 if ui
                     .add_enabled(
-                        d.targets.len() > 1,
-                        egui::Button::new("Включить трансляцию"),
+                        !d.targets.is_empty(),
+                        egui::Button::new(if self.extras.prefs.appearance.english {
+                            "Start broadcast"
+                        } else {
+                            "Включить трансляцию"
+                        }),
                     )
                     .clicked()
                 {
@@ -252,7 +263,7 @@ impl TerminalApp {
                         "Процесс завершён"
                     );
                     for pane in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
-                        pane.recipient = d.targets.contains(&pane.id);
+                        pane.recipient = d.targets.contains(&pane.id) && pane.id != source;
                     }
                     if d.windows {
                         self.extras.windows = d

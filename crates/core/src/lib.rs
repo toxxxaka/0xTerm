@@ -14,6 +14,12 @@ pub mod platform;
 pub mod security;
 pub mod transport;
 
+/// Production Ed25519 public key (raw 32 bytes, hex) used to authenticate
+/// update manifests. The private signing key is never stored in this
+/// repository. Shared with the updater helper binary.
+pub const UPDATE_PUBLIC_KEY_HEX: &str =
+    "08a91b00c4ab19b06260121cda1cac67949e08cdcacaccad61ef918b33f0ec73";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TerminalSize {
     pub columns: usize,

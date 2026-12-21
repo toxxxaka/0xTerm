@@ -286,6 +286,43 @@ jobs:
           fi
           gh release create "$TAG" --verify-tag --title "$title" --notes-file /tmp/release-notes.md --prerelease dist/*
           gh release view "$TAG" --json url,tagName,name,isDraft,isPrerelease,assets
+      - name: Generate and sign Windows update manifest
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          release_id=$(gh release view "$TAG" --json databaseId --jq .databaseId)
+          published=$(gh release view "$TAG" --json publishedAt --jq .publishedAt)
+          url=$(gh release view "$TAG" --json url --jq .url)
+          installer="dist/0xTerm-v${VERSION}-windows-x64-setup.exe"
+          channel=stable
+          if gh release view "$TAG" --json isPrerelease --jq .isPrerelease | grep -q true; then channel=pre; fi
+          python3 scripts/make-update-manifest.py \
+            --version "$VERSION" --channel "$channel" --platform windows --arch x86_64 \
+            --package-type windows-inno-installer --artifact "$installer" \
+            --release-id "$release_id" --release-url "$url" --published-at "$published" \
+            --notes-file .github/release-notes.md \
+            --out "dist/0xTerm-v${VERSION}-windows-x64-update.json"
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::warning title=Update manifest::$UPDATE_SIGNING_KEY is not configured; release published without an update manifest. Sign the manifest locally with the owner key and commit it under updates/manifests/ so the manifest upload workflow publishes it."
+            exit 0
+          fi
+          # The private key is provided as an environment secret and written to
+          # a restricted temporary file only for the signing step.
+          keyfile=$(mktemp)
+          trap 'rm -f "$keyfile"' EXIT
+          umask 077
+          printf '%s' "$UPDATE_SIGNING_KEY" > "$keyfile"
+          python3 -m pip install --quiet cryptography
+          python3 scripts/sign-update-manifest.py --key "$keyfile" \
+            --in "dist/0xTerm-v${VERSION}-windows-x64-update.json" \
+            --out "dist/0xTerm-v${VERSION}-windows-x64-update.json"
+          python3 scripts/verify-update-manifest.py "dist/0xTerm-v${VERSION}-windows-x64-update.json"
+          gh release upload "$TAG" "dist/0xTerm-v${VERSION}-windows-x64-update.json"
+          gh release download "$TAG" --dir /tmp/manifest-check --pattern "0xTerm-v${VERSION}-windows-x64-update.json"
+          cmp /tmp/manifest-check/0xTerm-v${VERSION}-windows-x64-update.json "dist/0xTerm-v${VERSION}-windows-x64-update.json"
       - name: Verify published installer download and checksum
         env:
           GH_TOKEN: ${{ github.token }}

@@ -18,6 +18,7 @@ if (-not [System.IO.Path]::IsPathRooted($BinDir)) { $BinDir = Join-Path $Root $B
 if (-not [System.IO.Path]::IsPathRooted($OutDir)) { $OutDir = Join-Path $Root $OutDir }
 if (-not (Test-Path (Join-Path $BinDir "xterm.exe"))) { throw "Missing $BinDir\xterm.exe" }
 if (-not (Test-Path (Join-Path $BinDir "xtermd.exe"))) { throw "Missing $BinDir\xtermd.exe" }
+if (-not (Test-Path (Join-Path $BinDir "xterm-update-helper.exe"))) { throw "Missing $BinDir\xterm-update-helper.exe" }
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must be numeric major.minor.patch: $Version" }
 $Arch = $Arch.ToLowerInvariant()
 switch ($Arch) {
@@ -30,7 +31,7 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $Stage = Join-Path $Root "target\windows-stage"
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
-foreach ($file in @("xterm.exe", "xtermd.exe")) {
+foreach ($file in @("xterm.exe", "xtermd.exe", "xterm-update-helper.exe")) {
     Copy-Item (Join-Path $BinDir $file) (Join-Path $Stage $file)
 }
 # Primary Windows executable name: 0xTerm.exe (also resolves the `0xterm`

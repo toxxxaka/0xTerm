@@ -2,7 +2,7 @@
 //! сниппеты, рабочие пространства, оболочки. Fuzzy-матчинг, недавние.
 use super::*;
 use crate::workspace::Action;
-use egui::{Key, RichText, Ui};
+use egui::{Key, Ui};
 use std::path::PathBuf;
 
 #[derive(Clone, PartialEq)]
@@ -197,7 +197,10 @@ pub(super) fn run(
 /// Отрисовка палитры. Выполняет выбранную запись: действия через
 /// `palette_selected`, прямые — сразу.
 pub(super) fn palette_ui(app: &mut TerminalApp, ui: &mut Ui, d: &mut Dialog) {
-    let all = collect(app);
+    if d.first {
+        app.extras.palette_entries = collect(app);
+    }
+    let all = &app.extras.palette_entries;
     let query = d.text.trim().to_string();
     let mut scored: Vec<(u32, &Entry)> = all
         .iter()
@@ -219,16 +222,26 @@ pub(super) fn palette_ui(app: &mut TerminalApp, ui: &mut Ui, d: &mut Dialog) {
             .position(|id| id == &e.id)
             .map(|p| 1000 - p as u32)
             .unwrap_or(0);
-        // Чем больше score, тем ниже приоритет сортировки после учёта recency.
         std::cmp::Reverse(recency.saturating_mul(10_000) + *score)
     });
 
+    let en = app.extras.prefs.appearance.english;
+    let ink = design::Ink::of(ui);
     if scored.is_empty() {
-        ui.label(if app.extras.prefs.appearance.english {
-            "No matches"
-        } else {
-            "Нет совпадений"
-        });
+        ui.add_space(4.);
+        design::empty(
+            ui,
+            if en {
+                "No matches"
+            } else {
+                "Нет совпадений"
+            },
+            if en {
+                "Try another word, a host name, a command or a snippet."
+            } else {
+                "Попробуйте другое слово, имя хоста, команду или сниппет."
+            },
+        );
         return;
     }
     let items: Vec<&Entry> = scored.into_iter().map(|(_, e)| e).take(40).collect();
@@ -242,21 +255,112 @@ pub(super) fn palette_ui(app: &mut TerminalApp, ui: &mut Ui, d: &mut Dialog) {
     if d.index >= n {
         d.index = 0;
     }
+    let scrolled = ui.input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp));
     let mut chosen: Option<Entry> = None;
+    ui.add_space(4.);
     egui::ScrollArea::vertical()
-        .max_height(330.)
+        .id_salt("palette-results")
+        .max_height(392.)
+        .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 2.;
             for (i, entry) in items.iter().enumerate() {
-                let label = &entry.label;
-                let r = ui.add_sized(
-                    [ui.available_width(), 24.],
-                    egui::Button::new(RichText::new(label).size(13.))
-                        .shortcut_text(entry.hint.clone())
-                        .selected(i == d.index),
+                let (kind_action, tag) = match &entry.kind {
+                    Kind::Action(a) => (*a, if en { "ACTION" } else { "ДЕЙСТВИЕ" }),
+                    Kind::Tab(_) => (New, if en { "TAB" } else { "ВКЛАДКА" }),
+                    Kind::Host(_) => (Ssh, "SSH"),
+                    Kind::Snippet(_) => (Custom, if en { "SNIPPET" } else { "СНИППЕТ" }),
+                    Kind::Space(_) => (
+                        Spaces,
+                        if en {
+                            "WORKSPACE"
+                        } else {
+                            "ПРОСТРАНСТВО"
+                        },
+                    ),
+                    Kind::Shell(_) => (Profiles, if en { "SHELL" } else { "ОБОЛОЧКА" }),
+                };
+                let rc = design::route(kind_action).color_ui(ui);
+                let (rect, r) =
+                    ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.), Sense::click());
+                let selected = i == d.index;
+                let fill = if selected {
+                    ink.selected
+                } else if r.hovered() {
+                    ink.hover
+                } else {
+                    Color32::TRANSPARENT
+                };
+                let painter = ui.painter();
+                painter.rect_filled(rect, design::RADIUS_CONTROL, fill);
+                if selected {
+                    painter.rect_filled(
+                        egui::Rect::from_min_size(
+                            rect.min + egui::vec2(0., 10.),
+                            egui::vec2(3., 18.),
+                        ),
+                        1.5,
+                        rc,
+                    );
+                }
+                if r.has_focus() {
+                    painter.rect_stroke(
+                        rect,
+                        design::RADIUS_CONTROL,
+                        egui::Stroke::new(1.5, ink.primary),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                let tile =
+                    egui::Rect::from_min_size(rect.min + egui::vec2(10., 8.), egui::vec2(22., 22.));
+                painter.rect_filled(tile, 6, ink.surface.lerp_to_gamma(rc, 0.20));
+                chrome::glyph(ui, kind_action, tile.center(), rc);
+                let mut label = egui::text::LayoutJob::simple_singleline(
+                    entry.label.clone(),
+                    if selected {
+                        design::display(14.)
+                    } else {
+                        design::body(14.)
+                    },
+                    ink.text,
                 );
-                if i == d.index
-                    && ui.input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp))
-                {
+                label.wrap =
+                    egui::text::TextWrapping::truncate_at_width((rect.width() - 200.).max(90.));
+                let galley = ui.painter().fonts_mut(|f| f.layout_job(label));
+                painter.galley(
+                    rect.min + egui::vec2(40., (rect.height() - galley.size().y) * 0.5),
+                    galley,
+                    ink.text,
+                );
+                let mut hint = egui::text::LayoutJob::simple_singleline(
+                    entry.hint.clone(),
+                    design::mono(11.),
+                    ink.muted,
+                );
+                hint.wrap = egui::text::TextWrapping::truncate_at_width(150.);
+                let galley = ui.painter().fonts_mut(|f| f.layout_job(hint));
+                let hint_pos = egui::pos2(
+                    rect.right() - 10. - galley.size().x,
+                    rect.min.y + (rect.height() - galley.size().y) * 0.5,
+                );
+                painter.galley(hint_pos, galley, ink.muted);
+                let tag_galley = ui.painter().fonts_mut(|f| {
+                    f.layout_job(egui::text::LayoutJob::simple_singleline(
+                        tag.to_owned(),
+                        design::mono(9.5),
+                        rc,
+                    ))
+                });
+                painter.galley(
+                    egui::pos2(
+                        rect.right() - 10. - 150. - tag_galley.size().x - 6.,
+                        rect.min.y + (rect.height() - tag_galley.size().y) * 0.5,
+                    ),
+                    tag_galley,
+                    rc,
+                );
+                if selected && scrolled {
                     r.scroll_to_me(None);
                 }
                 if r.clicked() {
@@ -264,6 +368,33 @@ pub(super) fn palette_ui(app: &mut TerminalApp, ui: &mut Ui, d: &mut Dialog) {
                 }
             }
         });
+    ui.add_space(6.);
+    ui.horizontal(|ui| {
+        design::kicker_text(
+            ui,
+            &format!(
+                "{} {}",
+                n,
+                if en {
+                    "RESULTS"
+                } else {
+                    "РЕЗУЛЬТАТОВ"
+                }
+            ),
+            ink.subtle,
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            design::kicker_text(
+                ui,
+                if en {
+                    "↑↓ NAVIGATE    ↵ OPEN    ESC CLOSE"
+                } else {
+                    "↑↓ ВЫБОР    ↵ ОТКРЫТЬ    ESC ЗАКРЫТЬ"
+                },
+                ink.subtle,
+            );
+        });
+    });
     if chosen.is_none() && fresh_enter(ui) {
         chosen = Some(items[d.index.min(n - 1)].clone());
     }

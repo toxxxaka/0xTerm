@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tileB" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#101B23"/>
+      <stop offset="0.55" stop-color="#0B1016"/>
+      <stop offset="1" stop-color="#070B10"/>
+    </linearGradient>
+    <linearGradient id="armUpB" x1="0" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#5BEFDC"/>
+      <stop offset="1" stop-color="#1FC4B1"/>
+    </linearGradient>
+    <linearGradient id="armLowB" x1="0" y1="1" x2="0.9" y2="0">
+      <stop offset="0" stop-color="#C94A22"/>
+      <stop offset="1" stop-color="#FF6B4A"/>
+    </linearGradient>
+    <linearGradient id="curB" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#FF8468"/>
+      <stop offset="1" stop-color="#FF6B4A"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="220" fill="url(#tileB)"/>
+
+  <!-- two service lines converging at one interchange, continuing as the prompt -->
+  <path d="M264 288 L512 512" fill="none" stroke="url(#armUpB)" stroke-width="124" stroke-linecap="round"/>
+  <path d="M264 736 L512 512" fill="none" stroke="url(#armLowB)" stroke-width="124" stroke-linecap="round"/>
+
+  <!-- line termini -->
+  <circle cx="264" cy="288" r="30" fill="#F1ECE0"/>
+  <circle cx="264" cy="736" r="30" fill="#F1ECE0"/>
+
+  <!-- cursor block -->
+  <rect x="632" y="636" width="190" height="132" rx="42" fill="url(#curB)"/>
+</svg>

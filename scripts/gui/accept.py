@@ -1,5 +1,8 @@
 """Run from repository root with python-xlib, Pillow, asyncssh, Xvfb, setxkbmap and xclip.
 Use --management for the backup, task and workspace scenarios.
+Use --visual for the dark and light gallery or --timing for X11 input latency.
+Use --reference for the four workspace captures and --repaints for idle X Damage events.
+Use --idle for warm launches, GUI CPU and memory on Linux.
 Uses a new X server, HOME, shell cwd, daemon, host key and loopback SSH server.
 Never inject input into the developer's desktop. Evidence stays in target/.
 """
@@ -9,7 +12,7 @@ from Xlib import X, XK, display
 from Xlib.ext import xtest
 from PIL import Image
 
-exe = pathlib.Path("target/debug/xterm").resolve()
+exe = pathlib.Path(os.environ.get("XTERM_EXE", "target/debug/xterm")).resolve()
 assert exe.is_file()
 out = pathlib.Path(tempfile.mkdtemp(prefix="gui-", dir="target")).resolve()
 print("Evidence", out, flush=True)
@@ -183,6 +186,346 @@ def forwarding():
             print(port, "passed", flush=True)
 
 
+def idle():
+    """Ten new profiles with warm binaries on Linux. Only count the GUI process."""
+    import statistics
+    from Xlib.protocol import event
+
+    samples = []
+    for _ in range(10):
+        with tempfile.TemporaryDirectory(dir=out) as tmp:
+            profile = pathlib.Path(tmp)
+            prefs = profile / "xterm-rs"
+            prefs.mkdir()
+            (prefs / "preferences.json").write_text(json.dumps(
+                dict(appearance=dict(close_behavior=2), updates=dict(auto=False))
+            ))
+            env = dict(os.environ, HOME=tmp, XDG_CONFIG_HOME=tmp, XDG_RUNTIME_DIR=tmp,
+                       XDG_STATE_HOME=tmp)
+            start = time.perf_counter()
+            proc = sp.Popen([exe], env=env)
+            try:
+                while not (w := window()):
+                    assert time.perf_counter() - start < 10 and proc.poll() is None
+                    time.sleep(.005)
+                shown = time.perf_counter() - start
+                w.set_input_focus(X.RevertToParent, X.CurrentTime)
+                d.sync()
+                for c in "echo yes > ~/ok":
+                    key = {" ": "space", "/": "slash", ">": "period", "~": "grave"}.get(c, c)
+                    if c in ">~":
+                        press("Shift_L", 1)
+                    press(key, 1)
+                    press(key, 0)
+                    if c in ">~":
+                        press("Shift_L", 0)
+                press("Return", 1)
+                press("Return", 0)
+                d.sync()
+                while not (profile / "ok").exists():
+                    assert time.perf_counter() - start < 3
+                    time.sleep(.005)
+                shell = time.perf_counter() - start
+                time.sleep(.6)
+                info = pathlib.Path(f"/proc/{proc.pid}")
+
+                def ticks():
+                    return sum(map(int, (info / "stat").read_text().split()[13:15]))
+
+                initial = ticks()
+                time.sleep(2)
+                cpu = (ticks() - initial) / os.sysconf("SC_CLK_TCK") * 50
+                rss = int((info / "status").read_text().split("VmRSS:")[1].split()[0])
+                start = time.perf_counter()
+                w.send_event(event.ClientMessage(
+                    window=w, client_type=d.intern_atom("WM_PROTOCOLS"),
+                    data=(32, [d.intern_atom("WM_DELETE_WINDOW"), X.CurrentTime, 0, 0, 0]),
+                ))
+                d.sync()
+                assert proc.wait(5) == 0
+                while list(profile.glob("xterm-rs-*/v1-*.sock")):
+                    assert time.perf_counter() - start < 5
+                    time.sleep(.005)
+                samples.append([round(shown * 1000), round(shell * 1000), cpu, rss,
+                                round((time.perf_counter() - start) * 1000)])
+                print(samples[-1], flush=True)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait()
+                    sp.run([exe, "--stop-daemon"], env=env)
+    for name, col in zip(("window_ms", "command_ms", "cpu_pct", "rss_kib", "exit_ms"),
+                         zip(*samples)):
+        print(name, "median", statistics.median(col), "max", max(col))
+
+
+def timing():
+    launch()
+    chord("cs+t")
+    w = window()
+    def pixels(box):
+        return w.get_image(*box, X.ZPixmap, 0xFFFFFFFF).data
+    for name, keys, box, back in [
+        ("hosts", "cs+j", (230,60,380,100), "Escape"),
+        ("settings", "Control_L+comma", (230,60,380,100), "Escape"),
+        ("dialog", "cs+q", (310,240,380,190), "Escape"),
+        ("tabs", "Alt_L+Left", (240,4,270,34), "Alt_L+Right"),
+    ]:
+        times = []
+        for i in range(12):
+            wait(.22)
+            before = pixels(box)
+            start = time.perf_counter()
+            combo = keys.replace("cs+", "Control_L+Shift_L+").split("+")
+            for k in combo:
+                press(k, 1)
+            for k in reversed(combo):
+                press(k, 0)
+            d.sync()
+            while pixels(box) == before:
+                assert time.perf_counter()-start < 2, name
+                time.sleep(.002)
+            times.append(round(1000*(time.perf_counter()-start),1))
+            wait(.22)
+            chord(back)
+        print(name, sorted(times), flush=True)
+    chord("cs+F12")
+    gui.wait(4)
+    sp.run([exe,"--stop-daemon"],check=True)
+
+
+def resize(width, height):
+    window().configure(width=width, height=height)
+    wait()
+
+
+def reference_fixtures():
+    # Use a private, read-only CLI fixture. Never call a live engine.
+    tools = home / "bin"
+    tools.mkdir(exist_ok=True)
+    docker = tools / "docker"
+    docker.write_text("""#!/bin/sh
+case "$1" in
+version) echo 'Docker version 27.1 (fixture)' ;;
+ps) case "$*" in *--filter*) exit 0;; esac
+cat <<'EOF'
+d0a1039cfed0	web-gateway	nginx:stable-alpine	running	Up 3 hours	0.0.0.0:8443->443/tcp
+7ad0f3ae5bed	analytics-primary	postgres:16.4	running	Up 2 days	127.0.0.1:5432->5432/tcp
+24998dd98ffc	staging-api-with-a-very-long-container-name	registry.local/infrastructure/long-service-name:2026.12	running	Up 23 minutes	0.0.0.0:9081->8080/tcp, 0.0.0.0:9181->9090/tcp
+7fd77b254ff3	cache	redis:7-alpine	exited	Exited (0) 3 hours ago	6379/tcp
+EOF
+;;
+images) printf 'nginx\tstable-alpine\td0a1039cfed0\t93MB\n' ;;
+*) exit 1 ;;
+esac
+""")
+    docker.chmod(0o700)
+    os.environ["PATH"] = str(tools) + os.pathsep + os.environ["PATH"]
+    hosts = [
+        dict(id=i, name=name, host=f"192.0.2.{i}", user="ops", port=22,
+             auth=["agent", "key", "password"][i % 3], tags=["linux", "edge"],
+             folder=["Lab", "Production"][i % 2], favorite=i in (1, 4))
+        for i, name in enumerate(["Edge gateway", "Build runner", "Metrics",
+                                  "PostgreSQL", "Резервный узел", "Sandbox"], 1)
+    ]
+    (config / "ssh.json").write_text(json.dumps(hosts))
+
+
+def repaint_probe():
+    """Count X Damage rectangles on an idle and then hidden workspace."""
+    from Xlib.ext import damage
+    reference_fixtures()
+    (config / "preferences.json").write_text(json.dumps(dict(
+        updates=dict(auto=False), appearance=dict(english=True, close_behavior=2)
+    )))
+    launch()
+    resize(1360, 870)
+    d.damage_query_version()
+    w = window()
+    token = w.damage_create(damage.DamageReportRawRectangles)
+    for name, action in [("terminal", None), ("hosts", "cs+j"), ("keys", 336),
+                         ("sftp", 401), ("containers", 581), ("backup", 613)]:
+        if isinstance(action, int):
+            click(68, action)
+        elif action:
+            chord(action)
+        wait(1)
+        snap(name)
+        d.sync()
+        while d.pending_events():
+            d.next_event()
+        info = pathlib.Path(f"/proc/{gui.pid}")
+
+        def ticks():
+            return sum(map(int, (info / "stat").read_text().split()[13:15]))
+
+        initial = ticks()
+        wait(3)
+        cpu = (ticks() - initial) / os.sysconf("SC_CLK_TCK") * 100 / 3
+        rss = int((info / "status").read_text().split("VmRSS:")[1].split()[0])
+        d.sync()
+        count = 0
+        while d.pending_events():
+            event = d.next_event()
+            if getattr(event, "damage", None) == token:
+                count += 1
+        print(name, "damage events", count, "CPU", round(cpu, 2), "RSS KiB", rss, flush=True)
+    d.damage_destroy(token)
+    close()
+    gui.wait(5)
+
+
+def gallery():
+    """Capture the full redesigned workspace gallery in both themes."""
+    reference_fixtures()
+    (config / "snippets.json").write_text(json.dumps([
+        dict(id=1, name="Docker template", description="Compose up on the edge host",
+             folder="Deploy", tags=["docker", "edge"],
+             command="docker compose -f /srv/app/compose.yml up -d"),
+        dict(id=2, name="Disk pressure", description="Top directories by usage",
+             folder="Diagnostics", tags=["disk"], favorite=True,
+             command="du -xh --max-depth=1 / | sort -h | tail -n 15"),
+        dict(id=3, name="Parameterized", description="Echo a deploy target",
+             parameterized=True, parameters=[dict(name="target", default="staging")],
+             command="echo @{target}"),
+    ]))
+    tunnels_path = config / "tunnels.json"
+    if not tunnels_path.exists():
+        tunnels_path.write_text(json.dumps([
+            dict(id=1, name="Postgres staging", host_id=1, kind="local", bind="127.0.0.1",
+                 listen=15432, dest_host="db.internal", dest_port=5432, group="Data",
+                 favorite=True, auto_reconnect=True, on_startup=False),
+            dict(id=2, name="SOCKS lab", host_id=2, kind="socks", bind="127.0.0.1",
+                 listen=1080, dest_host="", dest_port=0, group="Data",
+                 favorite=False, auto_reconnect=False, on_startup=False),
+        ]))
+    pages = [
+        ("hosts", "cs+j", None),
+        ("keychain", "cs+F8", None),
+        ("tunnels", "cs+F6", None),
+        ("sftp", "Control_L+Alt_L+s", None),
+        ("snippets", "cs+k", None),
+        ("snippets-page", "Control_L+Alt_L+k", None),
+        ("containers", "cs+F9", None),
+        ("backup", "Control_L+Alt_L+b", None),
+        ("profiles", "cs+n", None),
+        ("logs", "cs+F7", None),
+        ("tasks", "cs+F3", None),
+        ("daemon", "cs+F4", None),
+        ("settings", "Control_L+comma", None),
+        ("workspaces", "cs+F2", None),
+        ("projects", "cs+F5", None),
+        ("updates", "Control_L+Alt_L+u", None),
+        ("blocks", "cs+m", None),
+        ("palette", "cs+p", None),
+    ]
+    for theme in ("dark", "light"):
+        light = theme == "light"
+        (config / "preferences.json").write_text(json.dumps(dict(
+            updates=dict(auto=False),
+            appearance=dict(english=True, theme_mode=theme, close_behavior=2,
+                            sidebar=True, reduce_motion=light),
+        )))
+        launch()
+        resize(1360, 870)
+        snap("terminal-" + theme)
+        for name, key, _ in pages:
+            chord("Escape")
+            chord(key)
+            wait(0.35)
+            snap(name + "-" + theme)
+            if theme == "dark" and name == "snippets":
+                click(1300, 78)
+                snap("snippets-editor-dark")
+                click(1345, 78)
+            if theme == "dark" and name == "tunnels":
+                click(1226, 166)
+                wait(0.4)
+                snap("tunnels-guided-dark")
+            if theme == "dark" and name == "containers":
+                click(1226, 257)
+                wait(0.3)
+                snap("containers-create-dark")
+            if theme == "dark" and name == "settings":
+                click(300, 423)
+                wait(0.7)
+                snap("settings-diagnostics-dark")
+        chord("Escape")
+        if theme == "dark":
+            chord("cs+r")
+            snap("dialog-rename-dark")
+            chord("Escape")
+            # Close the side panels left open by the blocks/snippets captures.
+            chord("cs+m")
+            chord("cs+k")
+            wait(0.3)
+            for name, key in [("hosts", "cs+j"), ("containers", "cs+F9"),
+                              ("settings", "Control_L+comma"), ("tasks", "cs+F3")]:
+                chord("Escape")
+                chord(key)
+                resize(820, 610)
+                snap(name + "-small-dark")
+                resize(1360, 870)
+        close()
+        gui.wait(5)
+
+
+def keychain_sftp():
+    """Imported Keychain identity authenticates SFTP via stable key_id."""
+    config.mkdir(parents=True, exist_ok=True)
+    keydir = config / "ssh-keys"
+    keydir.mkdir(exist_ok=True)
+    key = keydir / "imported_ed25519"
+    subprocess = sp
+    subprocess.run(
+        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "fixture", "-f", str(key)],
+        check=True,
+    )
+    pub = pathlib.Path(str(key) + ".pub").read_text().strip()
+    (home / "remote" / "authorized_keys").write_text(pub + "\n")
+    fp_out = subprocess.check_output(["ssh-keygen", "-lf", str(key) + ".pub"], text=True)
+    fp = next((t for t in fp_out.split() if t.startswith("SHA256:")), "")
+    (config / "keys.json").write_text(json.dumps([dict(
+        id=42, name="imported", private_path=str(key), public_path=str(key) + ".pub",
+        key_type="ED25519", fingerprint=fp, comment="fixture", encrypted=False,
+        folder="Lab", favorite=True, created=1,
+    )]))
+    (config / "ssh.json").write_text(json.dumps([dict(
+        id=7, name="Key SFTP", host="127.0.0.1", port=24311, user="tester",
+        identity="", key_id=42, auth="key", folder="Lab",
+        forwards=[], socks=None, domains="", reconnect=True,
+    )]))
+    (config / "preferences.json").write_text(json.dumps(dict(
+        updates=dict(auto=False), appearance=dict(english=True, close_behavior=2),
+    )))
+    log = out / "server.log"
+    launch()
+    resize(1360, 870)
+    chord("Control_L+Alt_L+s")
+    wait(0.4)
+    snap("keychain-sftp-before")
+    # Connect button: find via screenshot layout (bottom of right connect card).
+    click(875, 616)
+    wait(1.5)
+    snap("keychain-sftp-connected")
+    text = log.read_text()
+    assert text.count("public key verification") >= 1, text[-500:]
+    # Restart application and reconnect using the same saved key_id.
+    chord("Control_L+Alt_L+s")
+    close()
+    gui.wait(5)
+    launch()
+    resize(1360, 870)
+    chord("Control_L+Alt_L+s")
+    wait(0.4)
+    click(875, 616)
+    wait(1.5)
+    snap("keychain-sftp-restarted")
+    assert log.read_text().count("public key verification") >= 2, log.read_text()[-500:]
+    close()
+    gui.wait(5)
+
+
 def exercise():
     literal = "echo 'Привет {{.Name}} ${PATH}' > ~/marker"
     (config / "snippets.json").write_text(
@@ -204,6 +547,132 @@ def exercise():
     )
     trusted = (config / "known_hosts").read_bytes()
     (config / "known_hosts").unlink()
+    if "--keychain" in sys.argv:
+        keychain_sftp()
+        return
+    if "--gallery" in sys.argv:
+        gallery()
+        return
+    if "--repaints" in sys.argv:
+        repaint_probe()
+        return
+    if "--reference" in sys.argv:
+        reference_fixtures()
+        (config / "preferences.json").write_text(json.dumps(dict(
+            updates=dict(auto=False), appearance=dict(english=True, close_behavior=2)
+        )))
+        launch()
+        resize(1360, 870)
+        chord("cs+j")
+        snap("directory")
+        resize(760, 625)
+        snap("directory-small")
+        resize(1360, 870)
+        click(65, 336)
+        snap("keychain-empty")
+        click(303, 166)
+        click(943, 322)
+        type_text("workstation")
+        click(775, 536)
+        wait(1.2)
+        assert json.loads((config / "keys.json").read_text())[0]["key_type"] == "ED25519"
+        click(350, 359)
+        snap("identity")
+        click(414, 166)
+        snap("import-form")
+        click(65, 401)
+        snap("missing-key")
+        original = (config / "ssh.json").read_bytes()
+        chord("Escape")
+        chord("cs+F9")
+        wait(1)
+        snap("table")
+        click(360, 302)
+        type_text("staging-api")
+        snap("filter")
+        chord("Control_L+a")
+        chord("BackSpace")
+        resize(760, 625)
+        snap("table-small")
+        resize(1360, 870)
+        click(67, 613)
+        snap("history")
+        click(390, 169)
+        snap("create")
+        click(487, 169)
+        snap("schedule")
+        click(579, 169)
+        snap("restore-form")
+        assert original == (config / "ssh.json").read_bytes()
+        close()
+        gui.wait(5)
+        (config / "preferences.json").write_text(json.dumps(dict(
+            updates=dict(auto=False),
+            appearance=dict(english=True, close_behavior=2, theme_mode="light"),
+        )))
+        launch()
+        resize(1360, 870)
+        chord("cs+j")
+        snap("directory-light")
+        click(65, 336)
+        click(350, 359)
+        snap("identity-light")
+        click(65, 401)
+        snap("missing-key-light")
+        chord("Escape")
+        chord("cs+F9")
+        wait(1)
+        snap("table-light")
+        click(67, 613)
+        snap("history-light")
+        assert original == (config / "ssh.json").read_bytes()
+        close()
+        gui.wait(5)
+        return
+    if "--visual" in sys.argv:
+        names = ["Edge gateway", "Build runner", "Metrics", "PostgreSQL",
+                 "Резервный узел", "Sandbox", "Web frontend", "Worker"]
+        hosts = [
+            dict(id=i, name=name, host=f"192.0.2.{i}", user="ops", port=22,
+                 auth=["agent", "password", "key"][i % 3],
+                 tags=[["nginx", "linux", "bsd"][i % 3]],
+                 folder=["Lab", "Production"][i % 2], favorite=i in (1, 4))
+            for i, name in enumerate(names, 1)
+        ]
+        (config / "ssh.json").write_text(json.dumps(hosts))
+        for theme in ("dark", "light"):
+            light = theme == "light"
+            appearance = dict(english=not light, theme_mode=theme, reduce_motion=light,
+                              close_behavior=2, sidebar=True)
+            (config / "preferences.json").write_text(
+                json.dumps(dict(updates=dict(auto=False), appearance=appearance))
+            )
+            launch()
+            window().configure(width=1280, height=840)
+            wait()
+            chord("cs+j")
+            snap("hosts-" + theme)
+            chord("Escape")
+            chord("Control_L+comma")
+            snap("settings-" + theme)
+            chord("Escape")
+            click(25, 27)
+            snap("rail-" + theme)
+            click(25, 27)
+            window().configure(width=820, height=610)
+            wait()
+            chord("cs+j")
+            snap("small-" + theme)
+            chord("Escape")
+            close()
+            gui.wait(5)
+        return
+    if "--idle" in sys.argv:
+        idle()
+        return
+    if "--timing" in sys.argv:
+        timing()
+        return
     if "--management" in sys.argv:
         launch()
         extra()
@@ -315,53 +784,54 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
     assert (home / "paste").read_text() == "pasted\n"
     chord("cs+k")
     snap("snippets")
-    click(706, 165)
+    click(714, 201)
     assert clipboard() == literal
-    click(761, 165)
+    click(768, 201)
     snap("insert")
     assert not (home / "marker").exists()
     click(310, 279)
     chord("Return")
     assert (home / "marker").read_text() == "Привет {{.Name}} ${PATH}\n"
     (home / "marker").unlink()
-    click(813, 165)
+    click(826, 201)
     snap("run")
     assert not (home / "marker").exists()
     click(388, 389)
     assert (home / "marker").read_text() == "Привет {{.Name}} ${PATH}\n"
-    click(709, 233)
+    click(716, 296)
     snap("parameters")
     chord("Return")
     assert clipboard() == "echo ok"
-    click(842, 54)
+    click(841, 65)
     print("keyboard, zoom and snippets passed", flush=True)
+    resize(1360, 870)
     chord("cs+j")
-    click(263, 117)
-    click(440, 145)
+    click(270, 150)
+    click(510, 230)
     type_text("lab")
     chord("Tab")
     type_text("127.0.0.1")
     chord("Tab")
     type_text("tester")
-    click(413, 252)
+    click(480, 390)
     chord("Control_L+a")
     type_text("24311")
     chord("Return")
-    click(450, 278)
-    click(467, 360)
-    click(457, 305)
+    click(525, 470)
+    click(514, 560)
+    click(510, 511)
     type_text("temporary")
-    click(255, 505)
-    click(780, 506)
+    click(270, 691)
+    click(932, 692)
     wait(0.6)
     snap("trust")
     chord("Tab")
     chord("Return")
     assert trusted.split()[2] in (config / "known_hosts").read_bytes()
-    click(445, 144)
+    click(510, 230)
     chord("Control_L+a")
     type_text("lab edited")
-    click(256, 505)
+    click(270, 691)
     snap("editor")
     host = json.loads((config / "ssh.json").read_text())[0]
     assert (
@@ -369,10 +839,11 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
         and host["auth"] == "password"
         and "temporary" not in str(host)
     )
-    click(355, 506)
+    click(395, 691)
     wait(0.8)
     snap("ssh")
     assert "auth True" in (out / "server.log").read_text()
+    resize(1000, 700)
     shutdown()
     (config / "tunnels.json").write_text(
         json.dumps(
@@ -393,29 +864,34 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
         )
     )
     launch()
+    resize(1360, 870)
     chord("cs+j")
     snap("hosts")
-    click(267, 249)
+    click(761, 352)
     wait(0.7)
     assert (out / "server.log").read_text().count("auth True") >= 2
     type_text("cat /etc/os-release")
     chord("Return")
     snap("restart")
+    resize(1000, 700)
     chord("cs+F6")
-    click(312, 245)
+    click(327, 362)
     wait(1)
     snap("tunnels")
     forwarding()
+    resize(1360, 870)
     click(75, 330)
-    click(681, 161)
+    click(280, 146)
+    click(745, 295)
     type_text("demo")
-    click(750, 267)
+    click(775, 510)
     wait(0.7)
     rec = json.loads((config / "keys.json").read_text())[0]
     assert rec["key_type"] == "ED25519"
-    click(265, 166)
+    click(323, 306)
     snap("keychain")
-    click(620, 421)
+    click(813, 274)
+    click(772, 391)
     wait(1)
     snap("deployment")
     assert (
@@ -423,49 +899,51 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
         == (home / "remote/authorized_keys").read_text().strip()
     )
     assert "public key verification" in (out / "server.log").read_text()
-    click(693, 160)
+    click(422, 150)
+    click(745, 295)
     chord("Control_L+a")
     type_text("public")
-    click(710, 186)
+    click(752, 432)
     chord("Control_L+a")
     type_text(rec["public_path"])
-    click(603, 267)
+    click(765, 466)
     snap("import")
     imported = json.loads((config / "keys.json").read_text())[1]
     assert (
         not imported["private_path"] and imported["fingerprint"] == rec["fingerprint"]
     )
     forwarding()
-    click(66, 570)
-    click(589, 116)
+    click(66, 404)
+    click(875, 406)
     wait(1)
     snap("listing")
-    click(655, 245)
-    click(737, 167)
+    click(929, 470)
+    click(946, 250)
     wait(0.7)
-    click(265, 240)
-    click(286, 188)
+    click(365, 470)
+    click(348, 250)
     wait(0.8)
     snap("sftp")
     for f in ["fixture.txt", "upload.txt"]:
         assert (files / f).read_bytes() == (home / "remote" / f).read_bytes()
     (files / "upload.txt").write_text("replacement")
-    click(286, 188)
+    click(348, 250)
     snap("conflict")
     chord("Escape")
     assert (home / "remote/upload.txt").read_text() == "Upload test\n"
-    click(286, 188)
+    click(348, 250)
     chord("Tab")
     chord("Tab")
     chord("Tab")
     chord("Return")
     wait()
     assert (home / "remote/upload.txt").read_text() == "replacement"
-    click(66, 505)
+    resize(1000, 700)
+    click(66, 568)
     wait(0.7)
     snap("logs")
-    click(449, 116)
-    click(311, 188)
+    click(479, 131)
+    click(319, 205)
     snap("report")
     report = next((config / "logs").glob("diagnostic-*.txt")).read_text()
     assert (
@@ -473,10 +951,14 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
         and "temporary" not in report
         and "os-release" not in report
     )
-    click(68, 639)
+    window().configure(width=1000, height=850)
+    wait()
+    click(68, 672)
     snap("shells")
-    click(254, 301)
+    click(270, 325)
     assert any("/bin/sh" in row for row in sessions())
+    window().configure(width=1000, height=700)
+    wait()
     chord("Control_L+comma")
     snap("settings")
     chord("Escape")
@@ -506,21 +988,23 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
 
 
 def extra():
-    click(68, 605)
-    click(403, 278)
-    click(270, 402)
+    click(68, 637)
+    click(411, 147)
+    click(478, 319)
+    click(301, 625)
     wait()
     archive = next((config / "backups").glob("*.xtbak"))
     old = json.loads((config / "snippets.json").read_text())
     assert json.loads(json.loads(archive.read_text())["payload"])["snippets"] == old
-    click(358, 485)
-    type_text(str(archive))
-    click(619, 509)
+    click(292, 143)
+    snap("archive")
+    click(367, 320)
+    click(666, 356)
     wait()
     snap("backup")
     (config / "snippets.json").write_text("[]")
-    click(405, 537)
-    click(270, 586)
+    click(482, 398)
+    click(302, 475)
     snap("restore")
     chord("Tab")
     chord("Return")
@@ -536,11 +1020,11 @@ def extra():
         snap(name)
         chord("Escape")
     chord("cs+F3")
-    click(418, 158)
+    click(420, 177)
     type_text("fixture")
-    click(392, 212)
+    click(393, 233)
     type_text("echo $$ > ~/jobpid && exec sleep 120")
-    click(270, 238)
+    click(270, 262)
     wait()
     snap("tasks")
     assert (home / "jobpid").exists()
@@ -548,12 +1032,12 @@ def extra():
     count = len(sessions())
     chord("cs+F2")
     type_text("lab")
-    click(256, 176)
+    click(260, 193)
     wait()
     assert len(sessions()) == count + 1
     chord("cs+F2")
     snap("spaces")
-    click(246, 135)
+    click(257, 154)
     chord("cs+p")
     type_text("workspace lab")
     snap("palette")

@@ -1,0 +1,55 @@
+name: Upload signed update manifest
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "updates/manifests/0xTerm-v*-update.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    name: Verify and upload signed update manifest
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install cryptography
+        run: python3 -m pip install --quiet cryptography
+      - name: Verify signature and attach manifest to matching release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(updates/manifests/0xTerm-v*-update.json)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No signed update manifests to upload."
+            exit 0
+          fi
+          for file in "${files[@]}"; do
+            echo "Checking $file"
+            python3 scripts/verify-update-manifest.py "$file"
+            version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$file")
+            tag="v${version}"
+            asset=$(basename "$file")
+            if ! gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+              echo "::warning title=Update manifest::Release $tag does not exist yet; skipping $asset"
+              continue
+            fi
+            if gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[].name' | grep -Fxq "$asset"; then
+              echo "Release $tag already has $asset"
+              continue
+            fi
+            gh release upload "$tag" "$file" --repo "$REPO"
+            tmp=$(mktemp -d)
+            gh release download "$tag" --repo "$REPO" --dir "$tmp" --pattern "$asset"
+            cmp "$tmp/$asset" "$file"
+            rm -rf "$tmp"
+            echo "Uploaded $asset to $tag"
+          done

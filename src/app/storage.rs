@@ -345,8 +345,11 @@ mod tests {
         a.execute(Right, &ctx).unwrap();
         a.execute(New, &ctx).unwrap();
         a.extras.live = true;
+        // No recipients selected: nothing is sent, not even implicitly.
+        a.mirror(|_| panic!("no selected recipients"));
+        // Selected recipient receives exactly once; the active source never
+        // receives a duplicate copy even if its recipient flag is set.
         a.tabs[0].panes[1].recipient = true;
-        a.mirror(|_| panic!("unselected source"));
         a.tab().pane().recipient = true;
         let mut ids = vec![];
         a.mirror(|p| ids.push(p.id));

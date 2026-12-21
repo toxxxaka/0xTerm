@@ -1,0 +1,11 @@
+0xTerm application icon
+=======================
+Original artwork created for the 0xTerm project (2026).
+Concept: "Junction Prompt" — an ink transit-tile with a teal terminal
+chevron, coral cursor block and deep-teal route line with a paper station
+node. Drawn by hand as vector paths in assets/icons/0xterm.svg with no
+third-party assets, fonts or raster sources.
+
+The icon is provided under the same license as the 0xTerm project.
+`0xterm-small.svg` is the optically simplified 16/24/32 px variant used
+for the small PNG frames and Windows ICO entries.

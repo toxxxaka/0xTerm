@@ -28,6 +28,10 @@ pub struct UpdateSettings {
     pub auto: bool,
     pub every_hours: u32,
     pub channel: crate::updates::Channel,
+    /// Explicit consent to automatically download verified updates after a check.
+    pub auto_download: bool,
+    /// Explicit consent to install a verified update when the application exits.
+    pub install_on_exit: bool,
 }
 impl Default for UpdateSettings {
     fn default() -> Self {
@@ -35,6 +39,8 @@ impl Default for UpdateSettings {
             auto: true,
             every_hours: 24,
             channel: crate::updates::Channel::Stable,
+            auto_download: false,
+            install_on_exit: false,
         }
     }
 }
@@ -53,6 +59,58 @@ impl Default for BackupSettings {
             every_days: 7,
             keep: 5,
         }
+    }
+}
+fn default_animation_intensity() -> u8 {
+    100
+}
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AppTheme {
+    #[default]
+    Junction,
+    SoftMidnight,
+    Graphite,
+    Nord,
+    Catppuccin,
+    TokyoNight,
+    Dracula,
+    Gruvbox,
+    OneDark,
+    SolarizedLight,
+    HighContrast,
+}
+impl AppTheme {
+    pub const ALL: &'static [AppTheme] = &[
+        AppTheme::Junction,
+        AppTheme::SoftMidnight,
+        AppTheme::Graphite,
+        AppTheme::Nord,
+        AppTheme::Catppuccin,
+        AppTheme::TokyoNight,
+        AppTheme::Dracula,
+        AppTheme::Gruvbox,
+        AppTheme::OneDark,
+        AppTheme::SolarizedLight,
+        AppTheme::HighContrast,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Junction => "Junction",
+            Self::SoftMidnight => "Soft Midnight",
+            Self::Graphite => "Graphite",
+            Self::Nord => "Nord",
+            Self::Catppuccin => "Catppuccin",
+            Self::TokyoNight => "Tokyo Night",
+            Self::Dracula => "Dracula",
+            Self::Gruvbox => "Gruvbox",
+            Self::OneDark => "One Dark",
+            Self::SolarizedLight => "Solarized Light",
+            Self::HighContrast => "High Contrast",
+        }
+    }
+    pub fn dark(self) -> bool {
+        !matches!(self, Self::SolarizedLight)
     }
 }
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -132,6 +190,8 @@ impl ActivitySettings {
 #[serde(default)]
 pub struct Appearance {
     pub sidebar: bool,
+    pub compact_rail: bool,
+    pub reduce_motion: bool,
     pub status: bool,
     pub font: u8,
     pub line_height: u16,
@@ -145,6 +205,14 @@ pub struct Appearance {
     pub confirm: bool,
     pub hooks: bool,
     pub theme_mode: ThemeMode,
+    #[serde(default)]
+    pub app_theme: AppTheme,
+    #[serde(default)]
+    pub ui_font: String,
+    #[serde(default)]
+    pub custom_accent: Option<u32>,
+    #[serde(default = "default_animation_intensity")]
+    pub animation_intensity: u8,
     pub density: Density,
     pub performance: PerformanceMode,
     pub snippet_confirm: bool,
@@ -156,6 +224,8 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             sidebar: true,
+            compact_rail: false,
+            reduce_motion: false,
             status: true,
             font: 15,
             line_height: 100,
@@ -169,6 +239,10 @@ impl Default for Appearance {
             confirm: false,
             hooks: true,
             theme_mode: ThemeMode::Dark,
+            app_theme: AppTheme::Junction,
+            ui_font: String::new(),
+            custom_accent: None,
+            animation_intensity: 100,
             density: Density::Comfortable,
             performance: PerformanceMode::Automatic,
             snippet_confirm: true,

@@ -80,6 +80,10 @@ pub struct Connection {
     pub port: u16,
     pub user: String,
     pub identity: String,
+    /// Stable Keychain identity id. When set, authentication resolves the
+    /// current private key path from keys.json instead of trusting a stale path.
+    #[serde(default)]
+    pub key_id: u64,
     #[serde(default)]
     pub auth: AuthMethod,
     #[serde(default)]
@@ -128,6 +132,7 @@ impl Default for Connection {
             port: 22,
             user: String::new(),
             identity: String::new(),
+            key_id: 0,
             auth: AuthMethod::Key,
             proxy_jump: String::new(),
             timeout: 15,
@@ -179,6 +184,42 @@ pub fn store_secrets(c: &Connection) -> Result<()> {
     }
     Ok(())
 }
+/// Persist an explicit authentication change for one saved host.
+/// Called only after the user consents (e.g. checks "Save to host").
+pub fn update_auth(
+    host_id: u64,
+    auth: AuthMethod,
+    key_id: u64,
+    identity: String,
+    password: Option<&str>,
+    passphrase: Option<&str>,
+) -> Result<()> {
+    let mut list = load()?;
+    let mut host = find(host_id)?;
+    host.auth = auth;
+    host.key_id = key_id;
+    if key_id != 0 || !identity.is_empty() {
+        host.identity = identity;
+    }
+    host.validate()?;
+    if let Some(p) = password {
+        host.password = p.to_owned();
+    }
+    if let Some(ph) = passphrase {
+        host.passphrase = ph.to_owned();
+    }
+    let mut meta = host.clone();
+    meta.password.clear();
+    meta.passphrase.clear();
+    if let Some(slot) = list.iter_mut().find(|h| h.id == host_id) {
+        *slot = meta;
+    } else {
+        return Err(anyhow::anyhow!("SSH host no longer exists"));
+    }
+    save(&list)?;
+    store_secrets(&host)?;
+    Ok(())
+}
 pub fn save(list: &[Connection]) -> Result<()> {
     session::write(FILE, &list)
 }
@@ -223,6 +264,24 @@ impl Connection {
         }
         Ok(rules)
     }
+    /// Resolve the private key path used for SSH/SFTP authentication.
+    /// A Keychain id takes precedence and always points at the current
+    /// Keychain record path; external file paths remain supported.
+    pub fn resolved_identity(&self) -> Result<String> {
+        if self.key_id != 0 {
+            let list = crate::sshkeys::load()?;
+            let rec = list.into_iter().find(|k| k.id == self.key_id).context(
+                "Keychain identity was removed. Choose another identity in the host settings.",
+            )?;
+            ensure!(
+                !rec.private_path.trim().is_empty(),
+                "Keychain identity «{}» contains only a public key; import its private key to use it for authentication.",
+                rec.name
+            );
+            return Ok(rec.private_path);
+        }
+        Ok(self.identity.clone())
+    }
     pub fn validate(&self) -> Result<()> {
         ensure!(
             !self.name.trim().is_empty()
@@ -243,7 +302,8 @@ impl Connection {
             "Недопустимый логин"
         );
         ensure!(
-            self.identity.is_empty()
+            (self.key_id != 0 && self.identity.is_empty())
+                || self.identity.is_empty()
                 || ((Path::new(&self.identity).is_absolute() || self.identity.starts_with("~/"))
                     && !self.identity.chars().any(char::is_control)),
             "Нужен абсолютный путь к ключу или ~/.ssh/…"
@@ -308,6 +368,11 @@ impl Connection {
         !self.forwards.is_empty() || self.socks.is_some()
     }
     pub fn arguments(&self, mode: Mode) -> Result<Vec<OsString>> {
+        let identity = if self.auth == AuthMethod::Key {
+            self.resolved_identity()?
+        } else {
+            String::new()
+        };
         self.validate()?;
         ensure!(
             mode != Mode::Tunnel || self.has_tunnels(),
@@ -350,8 +415,7 @@ impl Connection {
                 "PubkeyAuthentication=no".into(),
             ]);
         }
-        if self.auth == AuthMethod::Agent
-            || (self.auth == AuthMethod::Key && !self.identity.is_empty())
+        if self.auth == AuthMethod::Agent || (self.auth == AuthMethod::Key && !identity.is_empty())
         {
             args.extend(["-o".into(), "PreferredAuthentications=publickey".into()]);
         }
@@ -365,12 +429,12 @@ impl Connection {
         if !self.user.is_empty() {
             args.extend([OsString::from("-l"), self.user.clone().into()]);
         }
-        if self.auth == AuthMethod::Key && !self.identity.is_empty() {
+        if self.auth == AuthMethod::Key && !identity.is_empty() {
             args.extend([
                 "-o".into(),
                 "IdentitiesOnly=yes".into(),
                 "-i".into(),
-                OsString::from(&self.identity),
+                OsString::from(identity),
             ]);
         }
         for line in self.env_vars.lines().filter(|l| !l.trim().is_empty()) {
@@ -502,7 +566,7 @@ pub fn askpass_env(c: &Connection) -> Vec<(String, String)> {
     }
     let id = match c.auth {
         AuthMethod::Password if !c.password.is_empty() => format!("ssh-password:{}", c.id),
-        AuthMethod::Key if !c.passphrase.is_empty() && !c.identity.is_empty() => {
+        AuthMethod::Key if !c.passphrase.is_empty() && c.resolved_identity().is_ok() => {
             format!("ssh-passphrase:{}", c.id)
         }
         _ => return vec![],

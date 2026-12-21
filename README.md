@@ -5,7 +5,7 @@ PTY daemon owns shells, background tasks, schedules and SSH tunnels so they
 keep running after the graphical window closes. The client is built with
 `eframe`/`egui`; terminal emulation uses `alacritty_terminal`.
 
-**v1.0.8 — Quality, Reliability & Windows Performance Update** is a pre-release.
+**v1.0.9 — Secure Updater & Workspace Polish** is a pre-release.
 Physical Windows 11 validation is pending. See the [acceptance matrix and screenshots](docs/acceptance/README.md)
 for coverage and known gaps.
 
@@ -17,10 +17,10 @@ for coverage and known gaps.
 
 | File | Description |
 | --- | --- |
-| [`0xTerm-v1.0.8-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.8/0xTerm-v1.0.8-windows-x64-setup.exe) | Self-contained offline per-user installer (no admin required; bundles OpenSSH client tools) |
-| [`0xTerm-v1.0.8-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.8/0xTerm-v1.0.8-windows-x64-portable.zip) | Portable folder; unpack and run `0xTerm.exe` (legacy `xterm.exe` also included) |
-| [SHA256SUMS.txt](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.8/SHA256SUMS.txt) | SHA-256 checksums |
-| [CycloneDX SBOM](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.8/0xTerm-v1.0.8-sbom.cdx.json) | Software inventory |
+| [`0xTerm-v1.0.9-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.8/0xTerm-v1.0.9-windows-x64-setup.exe) | Self-contained offline per-user installer (no admin required; bundles OpenSSH client tools) |
+| [`0xTerm-v1.0.9-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.8/0xTerm-v1.0.9-windows-x64-portable.zip) | Portable folder; unpack and run `0xTerm.exe` (legacy `xterm.exe` also included) |
+| [SHA256SUMS.txt](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.9/SHA256SUMS.txt) | SHA-256 checksums |
+| [CycloneDX SBOM](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.8/0xTerm-v1.0.9-sbom.cdx.json) | Software inventory |
 
 **Simple end-user installation:**
 
@@ -31,7 +31,7 @@ for coverage and known gaps.
    `%LOCALAPPDATA%\Programs\0xTerm` without administrator rights and is
    self-contained/offline (no Rust, Git, VS/SDK, Python, Node, .NET,
    WebView2 or VC++ Redistributable required; MSVC CRT is linked statically).
-3. Upgrade over v1.0.7 (run `xterm --stop-daemon` first if a daemon is
+3. Upgrade over v1.0.8 (run `xterm --stop-daemon` first if a daemon is
    running); `%APPDATA%\0xTerm` settings are preserved. Launch **0xTerm** from
    Start Menu/Windows Search or run `%LOCALAPPDATA%\Programs\0xTerm\0xTerm.exe`.
    The primary executable is `0xTerm.exe`; legacy `xterm.exe` and daemon
@@ -177,7 +177,7 @@ cargo fmt --all -- --check
 Windows packaging (on Windows):
 
 ```powershell
-pwsh scripts/package-windows.ps1 -Version 1.0.8 -Arch x86_64 -BinDir target\release -OutDir dist -OpenSSHBundle target\openssh-bundle
+pwsh scripts/package-windows.ps1 -Version 1.0.9 -Arch x86_64 -BinDir target\release -OutDir dist -OpenSSHBundle target\openssh-bundle
 ```
 
 See [docs/building.md](docs/building.md) for full details, static CRT

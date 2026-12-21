@@ -57,6 +57,7 @@ Name: "explorercontext"; Description: "Add ""Open in 0xTerm"" to the folder cont
 Source: "@STAGE_DIR@\0xTerm.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "@STAGE_DIR@\xterm.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "@STAGE_DIR@\xtermd.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "@STAGE_DIR@\xterm-update-helper.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "@STAGE_DIR@\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "@STAGE_DIR@\README.md"; DestDir: "{app}"; Flags: ignoreversion
 @OPENSSH_FILES@

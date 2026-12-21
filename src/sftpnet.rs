@@ -205,6 +205,18 @@ impl Handler for ClientHandler {
 }
 
 /// Активное SSH-соединение с SFTP-подсистемой.
+/// Wait while a transfer is paused; cancellation exits promptly.
+async fn pause_gate(pause: &AtomicBool, cancel: &AtomicBool) -> Result<()> {
+    while pause.load(Ordering::Relaxed) {
+        if cancel.load(Ordering::Relaxed) {
+            bail!("Передача отменена");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    }
+    ensure!(!cancel.load(Ordering::Relaxed), "Передача отменена");
+    Ok(())
+}
+
 pub struct Client {
     session: Handle<ClientHandler>,
     sftp: Option<SftpSession>,
@@ -214,6 +226,38 @@ fn error_text(e: &impl std::fmt::Display) -> String {
     format!("{e}")
 }
 
+fn private_key_path(path: &str) -> Result<String> {
+    ensure!(!path.trim().is_empty(),"No private key selected. Edit the SSH host and choose a private key or another authentication method.");
+    let resolved = expand_home(path)?;
+    let file = Path::new(&resolved);
+    ensure!(
+        file.is_absolute(),
+        "SFTP needs an absolute private key path or ~/… . Edit the SSH host."
+    );
+    let meta=std::fs::metadata(file).with_context(||format!("Cannot access SSH private key at {resolved}. Check the saved host path and permissions"))?;
+    ensure!(
+        meta.is_file(),
+        "SSH identity must be a private key file, not a directory: {resolved}"
+    );
+    Ok(resolved)
+}
+#[test]
+fn sftp_identity_diagnostics() {
+    assert!(private_key_path("")
+        .unwrap_err()
+        .to_string()
+        .contains("No private key"));
+    let dir = std::env::temp_dir();
+    assert!(private_key_path(&dir.to_string_lossy())
+        .unwrap_err()
+        .to_string()
+        .contains("directory"));
+    let missing = dir.join(format!("0xterm-missing-{}", std::process::id()));
+    assert!(private_key_path(&missing.to_string_lossy())
+        .unwrap_err()
+        .to_string()
+        .contains("Cannot access SSH private key"));
+}
 impl Client {
     /// Подключиться и открыть SFTP-подсистему.
     pub async fn connect(
@@ -222,6 +266,10 @@ impl Client {
     ) -> Result<Self> {
         ensure!(!params.host.trim().is_empty(), "Не указан хост");
         ensure!(params.user.chars().count() <= 64, "Слишком длинный логин");
+        let identity = match &params.auth {
+            Auth::Key { path, .. } => Some(private_key_path(path)?),
+            _ => None,
+        };
         let config = russh::client::Config {
             inactivity_timeout: None,
             keepalive_interval: if params.keepalive_secs > 0 {
@@ -270,7 +318,7 @@ impl Client {
                 ensure!(result.success(), "Неверный пароль или логин");
             }
             Auth::Key { path, passphrase } => {
-                let resolved = expand_home(path)?;
+                let resolved = identity.context("No SFTP identity")?;
                 let key: PrivateKey =
                     russh::keys::load_secret_key(&resolved, passphrase.as_deref()).map_err(
                         |e| {
@@ -454,12 +502,16 @@ impl Client {
     }
 
     /// Скачать файл с прогрессом (передано, всего) и проверкой размера.
+    /// `pause` приостанавливает передачу между блоками; отмена во время
+    /// паузы немедленно завершает операцию.
+    #[allow(clippy::too_many_arguments)]
     pub async fn download(
         &self,
         sftp: &SftpSession,
         remote: &str,
         local: &Path,
         cancel: &AtomicBool,
+        pause: &AtomicBool,
         progress: &(dyn Fn(u64, u64) + Send + Sync),
         overwrite: bool,
     ) -> Result<()> {
@@ -496,6 +548,11 @@ impl Client {
         use std::io::Write as _;
         use tokio::io::AsyncReadExt;
         loop {
+            if let Err(e) = pause_gate(pause, cancel).await {
+                drop(local_file);
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e);
+            }
             if cancel.load(Ordering::Relaxed) {
                 drop(local_file);
                 let _ = std::fs::remove_file(&tmp);
@@ -534,12 +591,14 @@ impl Client {
     }
 
     /// Загрузить файл с прогрессом и проверкой размера.
+    #[allow(clippy::too_many_arguments)]
     pub async fn upload(
         &self,
         sftp: &SftpSession,
         local: &Path,
         remote: &str,
         cancel: &AtomicBool,
+        pause: &AtomicBool,
         progress: &(dyn Fn(u64, u64) + Send + Sync),
         overwrite: bool,
     ) -> Result<()> {
@@ -563,6 +622,7 @@ impl Client {
         use tokio::io::AsyncWriteExt;
         let result: Result<()> = async {
             loop {
+                pause_gate(pause, cancel).await?;
                 if cancel.load(Ordering::Relaxed) {
                     file.shutdown().await.ok();
 
@@ -622,12 +682,14 @@ impl Client {
     }
 
     /// Рекурсивная передача каталога (в одном направлении).
+    #[allow(clippy::too_many_arguments)]
     pub fn download_dir<'a>(
         &'a self,
         sftp: &'a SftpSession,
         remote: &'a str,
         local: &'a Path,
         cancel: &'a AtomicBool,
+        pause: &'a AtomicBool,
         progress: &'a (dyn Fn(u64, u64) + Send + Sync),
         overwrite: bool,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
@@ -635,6 +697,7 @@ impl Client {
             ensure!(!local.is_symlink(), "Refusing to follow directory symlink");
             std::fs::create_dir_all(local)?;
             for entry in self.list(remote).await? {
+                pause_gate(pause, cancel).await?;
                 if cancel.load(Ordering::Relaxed) {
                     bail!("Передача отменена");
                 }
@@ -646,6 +709,7 @@ impl Client {
                         &child_remote,
                         &child_local,
                         cancel,
+                        pause,
                         progress,
                         overwrite,
                     )
@@ -656,6 +720,7 @@ impl Client {
                         &child_remote,
                         &child_local,
                         cancel,
+                        pause,
                         progress,
                         overwrite,
                     )
@@ -666,12 +731,14 @@ impl Client {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn upload_dir<'a>(
         &'a self,
         sftp: &'a SftpSession,
         local: &'a Path,
         remote: &'a str,
         cancel: &'a AtomicBool,
+        pause: &'a AtomicBool,
         progress: &'a (dyn Fn(u64, u64) + Send + Sync),
         overwrite: bool,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
@@ -687,6 +754,7 @@ impl Client {
             for entry in std::fs::read_dir(local)
                 .with_context(|| format!("Не удалось прочитать {}", local.display()))?
             {
+                pause_gate(pause, cancel).await?;
                 if cancel.load(Ordering::Relaxed) {
                     bail!("Передача отменена");
                 }
@@ -706,6 +774,7 @@ impl Client {
                         &child_local,
                         &child_remote,
                         cancel,
+                        pause,
                         progress,
                         overwrite,
                     )
@@ -716,6 +785,7 @@ impl Client {
                         &child_local,
                         &child_remote,
                         cancel,
+                        pause,
                         progress,
                         overwrite,
                     )

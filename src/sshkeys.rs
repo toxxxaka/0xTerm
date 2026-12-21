@@ -305,16 +305,15 @@ pub fn deploy_public_key(host: &Connection, rec: &KeyRecord) -> Result<String> {
     let _ = deploy;
     Ok(format!("Deployed and verified on {}", host.name))
 }
-pub fn associated_hosts(rec: &KeyRecord) -> Vec<String> {
-    crate::ssh::load()
-        .unwrap_or_default()
-        .into_iter()
+pub fn associated_hosts(rec: &KeyRecord, hosts: &[Connection]) -> Vec<String> {
+    hosts
+        .iter()
         .filter(|h| {
             (!rec.private_path.is_empty() && h.identity == rec.private_path)
                 || (!h.identity.is_empty()
                     && Path::new(&h.identity) == Path::new(&rec.private_path))
         })
-        .map(|h| h.name)
+        .map(|h| h.name.clone())
         .collect()
 }
 #[cfg(test)]

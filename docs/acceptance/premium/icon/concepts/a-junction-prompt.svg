@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tileA" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#101B23"/>
+      <stop offset="0.55" stop-color="#0B1016"/>
+      <stop offset="1" stop-color="#070B10"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="0.4" cy="0.45" r="0.44">
+      <stop offset="0" stop-color="#2AD4C0" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#2AD4C0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="chevA" x1="0.12" y1="0.05" x2="0.85" y2="0.95">
+      <stop offset="0" stop-color="#63F2E0"/>
+      <stop offset="0.45" stop-color="#2AD4C0"/>
+      <stop offset="1" stop-color="#16B4A2"/>
+    </linearGradient>
+    <linearGradient id="curA" x1="0" y1="0" x2="0.55" y2="1">
+      <stop offset="0" stop-color="#FF8468"/>
+      <stop offset="1" stop-color="#FF6B4A"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="220" fill="url(#tileA)"/>
+  <rect width="1024" height="1024" rx="220" fill="url(#glowA)"/>
+
+  <!-- transit route threading the junction and terminating at the prompt cursor -->
+  <path d="M150 690 H632" fill="none" stroke="#0B756C" stroke-width="42" stroke-linecap="round"/>
+  <circle cx="150" cy="690" r="34" fill="#F1ECE0"/>
+  <circle cx="150" cy="690" r="14" fill="#0B756C"/>
+
+  <!-- prompt chevron -->
+  <path d="M264 288 L512 512 L264 736" fill="none" stroke="url(#chevA)" stroke-width="124"
+        stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- cursor block -->
+  <rect x="632" y="636" width="190" height="132" rx="42" fill="url(#curA)"/>
+</svg>

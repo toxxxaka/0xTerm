@@ -1,0 +1,781 @@
+//! Shared tokens, palettes, typography and motion for the 0xTerm interface.
+//! Terminal glyph metrics and colour schemes are intentionally independent.
+use super::*;
+use egui::{vec2, FontFamily, Frame, Stroke};
+
+#[allow(dead_code)]
+pub const HOVER: f32 = 0.11;
+pub const ENTER: f32 = 0.16;
+pub const RADIUS: u8 = 8;
+pub const RADIUS_CONTROL: u8 = 7;
+pub const RADIUS_PANEL: u8 = 12;
+pub const RADIUS_DIALOG: u8 = 14;
+pub const GAP: f32 = 8.;
+pub const ICON: f32 = 16.;
+pub const BODY: f32 = 15.;
+pub const BUTTON: f32 = 14.;
+pub const META: f32 = 13.;
+pub const SMALL: f32 = 12.;
+pub const MONO: f32 = 13.;
+pub const KICKER: f32 = 11.;
+pub const TITLE: f32 = 25.;
+pub const SECTION: f32 = 19.;
+pub const INSET: i8 = 16;
+
+/// Font family names registered from bundled OFL fonts (see chrome::hooks).
+pub const DISPLAY_FAMILY: &str = "0xterm-display";
+pub const MONO_FAMILY: &str = "0xterm-mono";
+
+/// Bold display face for headings and list titles. Falls back through the
+/// bundled humanist family and egui's own fonts.
+pub fn display(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(DISPLAY_FAMILY.into()))
+}
+/// Monospaced face for kickers, metadata codes and UI technical values.
+pub fn mono(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(MONO_FAMILY.into()))
+}
+pub fn body(size: f32) -> FontId {
+    FontId::proportional(size)
+}
+
+/// Build the base font definitions from bundled fonts. Interface text uses
+/// Carlito (humanist, full Cyrillic coverage); codes use Fira Code.
+pub fn base_fonts() -> egui::FontDefinitions {
+    let mut defs = egui::FontDefinitions::default();
+    defs.font_data.insert(
+        "0x-interface".into(),
+        egui::FontData::from_static(include_bytes!("../../assets/fonts/Carlito-Regular.ttf"))
+            .into(),
+    );
+    defs.font_data.insert(
+        "0x-interface-bold".into(),
+        egui::FontData::from_static(include_bytes!("../../assets/fonts/Carlito-Bold.ttf")).into(),
+    );
+    defs.font_data.insert(
+        "0x-wayfinding".into(),
+        egui::FontData::from_static(include_bytes!("../../assets/fonts/FiraCode-Regular.ttf"))
+            .into(),
+    );
+    if let Some(list) = defs.families.get_mut(&FontFamily::Proportional) {
+        list.insert(0, "0x-interface".into());
+    }
+    let mut display = vec!["0x-interface-bold".into(), "0x-interface".into()];
+    if let Some(list) = defs.families.get(&FontFamily::Proportional) {
+        for item in list {
+            if !display.contains(item) {
+                display.push(item.clone());
+            }
+        }
+    }
+    defs.families
+        .insert(FontFamily::Name(DISPLAY_FAMILY.into()), display);
+    let mut mono = vec!["0x-wayfinding".into()];
+    if let Some(list) = defs.families.get(&FontFamily::Monospace) {
+        for item in list {
+            if !mono.contains(item) {
+                mono.push(item.clone());
+            }
+        }
+    }
+    defs.families
+        .insert(FontFamily::Name(MONO_FAMILY.into()), mono);
+    defs
+}
+
+/// Register bundled base fonts once per context (idempotent). Used by the
+/// shell before applying styles so tests and early frames resolve families.
+pub fn ensure_fonts(ctx: &egui::Context) {
+    let done = egui::Id::unique("0xterm-base-fonts");
+    let registered = ctx.data(|d| d.get_temp::<bool>(done).unwrap_or(false));
+    if !registered {
+        ctx.set_fonts(base_fonts());
+        ctx.data_mut(|d| d.insert_temp(done, true));
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Ink {
+    pub canvas: Color32,
+    pub rail: Color32,
+    pub surface: Color32,
+    pub raised: Color32,
+    pub card: Color32,
+    pub border: Color32,
+    pub border_strong: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+    pub subtle: Color32,
+    pub accent: Color32,
+    pub primary: Color32,
+    pub primary_border: Color32,
+    pub on_primary: Color32,
+    pub link: Color32,
+    pub selected: Color32,
+    pub hover: Color32,
+    pub control: Color32,
+    pub field: Color32,
+    pub danger: Color32,
+    pub warn: Color32,
+    pub live: Color32,
+}
+impl Ink {
+    pub fn new(dark: bool) -> Self {
+        let c = Color32::from_rgb;
+        if dark {
+            Self {
+                canvas: c(11, 16, 22),
+                rail: c(7, 11, 16),
+                surface: c(17, 25, 34),
+                raised: c(22, 33, 44),
+                card: c(19, 28, 38),
+                border: c(36, 49, 63),
+                border_strong: c(58, 75, 94),
+                text: c(238, 243, 247),
+                muted: c(152, 169, 186),
+                subtle: c(108, 127, 146),
+                accent: c(255, 122, 85),
+                primary: c(42, 212, 192),
+                primary_border: c(101, 237, 220),
+                on_primary: c(4, 33, 30),
+                link: c(99, 230, 214),
+                selected: c(18, 59, 59),
+                hover: c(26, 40, 53),
+                control: c(27, 41, 55),
+                field: c(8, 13, 19),
+                danger: c(255, 122, 107),
+                warn: c(245, 186, 91),
+                live: c(42, 212, 192),
+            }
+        } else {
+            Self {
+                canvas: c(241, 236, 224),
+                rail: c(231, 224, 209),
+                surface: c(255, 253, 248),
+                raised: c(255, 255, 255),
+                card: c(251, 247, 236),
+                border: c(213, 203, 185),
+                border_strong: c(175, 161, 138),
+                text: c(27, 35, 43),
+                muted: c(92, 101, 95),
+                subtle: c(124, 132, 123),
+                accent: c(201, 74, 34),
+                primary: c(11, 117, 108),
+                primary_border: c(7, 92, 85),
+                on_primary: c(255, 255, 255),
+                link: c(10, 106, 98),
+                selected: c(207, 232, 226),
+                hover: c(234, 226, 211),
+                control: c(237, 230, 217),
+                field: c(255, 255, 255),
+                danger: c(185, 58, 42),
+                warn: c(143, 88, 8),
+                live: c(11, 117, 108),
+            }
+        }
+    }
+    pub fn of(ui: &Ui) -> Self {
+        let ctx = ui.ctx();
+        let theme = active_theme(ctx);
+        let ink = Self::for_theme(theme, ui.visuals().dark_mode);
+        with_accent(ink, active_accent(ctx))
+    }
+}
+
+impl Ink {
+    /// Theme-aware palette. Junction uses the reviewed dark/light pair;
+    /// the named application themes have a fixed polarity and derived ladder.
+    pub fn for_theme(theme: session::AppTheme, dark: bool) -> Self {
+        use session::AppTheme as T;
+        if theme == T::Junction {
+            return Self::new(dark);
+        }
+        let c = Color32::from_rgb;
+        let dark_theme = theme.dark();
+        struct Seed {
+            canvas: Color32,
+            surface: Color32,
+            text: Color32,
+            muted: Color32,
+            primary: Color32,
+            on_primary: Color32,
+            accent: Color32,
+            danger: Color32,
+            warn: Color32,
+        }
+        let s = match theme {
+            T::Junction => unreachable!(),
+            T::SoftMidnight => Seed {
+                canvas: c(16, 20, 31),
+                surface: c(24, 30, 46),
+                text: c(232, 236, 248),
+                muted: c(154, 164, 191),
+                primary: c(139, 157, 255),
+                on_primary: c(11, 16, 32),
+                accent: c(255, 184, 107),
+                danger: c(255, 122, 133),
+                warn: c(241, 196, 15),
+            },
+            T::Graphite => Seed {
+                canvas: c(20, 20, 20),
+                surface: c(32, 32, 32),
+                text: c(237, 237, 237),
+                muted: c(160, 160, 160),
+                primary: c(110, 168, 254),
+                on_primary: c(8, 21, 43),
+                accent: c(240, 163, 94),
+                danger: c(255, 107, 107),
+                warn: c(229, 181, 103),
+            },
+            T::Nord => Seed {
+                canvas: c(36, 41, 51),
+                surface: c(46, 52, 64),
+                text: c(236, 239, 244),
+                muted: c(163, 171, 184),
+                primary: c(136, 192, 208),
+                on_primary: c(20, 33, 42),
+                accent: c(208, 135, 112),
+                danger: c(191, 97, 106),
+                warn: c(235, 203, 139),
+            },
+            T::Catppuccin => Seed {
+                canvas: c(24, 24, 37),
+                surface: c(30, 30, 46),
+                text: c(205, 214, 244),
+                muted: c(166, 173, 200),
+                primary: c(137, 180, 250),
+                on_primary: c(17, 17, 27),
+                accent: c(245, 169, 127),
+                danger: c(243, 139, 168),
+                warn: c(249, 226, 175),
+            },
+            T::TokyoNight => Seed {
+                canvas: c(21, 22, 30),
+                surface: c(26, 27, 38),
+                text: c(192, 202, 245),
+                muted: c(154, 165, 206),
+                primary: c(122, 162, 247),
+                on_primary: c(11, 14, 24),
+                accent: c(255, 158, 100),
+                danger: c(247, 118, 142),
+                warn: c(224, 175, 104),
+            },
+            T::Dracula => Seed {
+                canvas: c(25, 26, 33),
+                surface: c(40, 42, 54),
+                text: c(248, 248, 242),
+                muted: c(158, 167, 184),
+                primary: c(189, 147, 249),
+                on_primary: c(27, 16, 41),
+                accent: c(255, 121, 198),
+                danger: c(255, 85, 85),
+                warn: c(241, 250, 140),
+            },
+            T::Gruvbox => Seed {
+                canvas: c(29, 32, 33),
+                surface: c(40, 40, 40),
+                text: c(235, 219, 178),
+                muted: c(168, 153, 132),
+                primary: c(131, 165, 152),
+                on_primary: c(18, 32, 28),
+                accent: c(254, 128, 25),
+                danger: c(251, 73, 52),
+                warn: c(250, 189, 47),
+            },
+            T::OneDark => Seed {
+                canvas: c(30, 33, 39),
+                surface: c(40, 44, 52),
+                text: c(171, 178, 191),
+                muted: c(130, 137, 151),
+                primary: c(97, 175, 239),
+                on_primary: c(13, 26, 38),
+                accent: c(229, 192, 123),
+                danger: c(224, 108, 117),
+                warn: c(229, 192, 123),
+            },
+            T::SolarizedLight => Seed {
+                canvas: c(238, 232, 213),
+                surface: c(253, 246, 227),
+                text: c(7, 54, 66),
+                muted: c(88, 110, 117),
+                primary: c(38, 139, 210),
+                on_primary: c(255, 255, 255),
+                accent: c(203, 75, 22),
+                danger: c(220, 50, 47),
+                warn: c(181, 137, 0),
+            },
+            T::HighContrast => Seed {
+                canvas: c(0, 0, 0),
+                surface: c(11, 11, 11),
+                text: c(255, 255, 255),
+                muted: c(208, 208, 208),
+                primary: c(0, 229, 255),
+                on_primary: c(0, 34, 38),
+                accent: c(255, 212, 0),
+                danger: c(255, 64, 64),
+                warn: c(255, 212, 0),
+            },
+        };
+        let mix = |a: Color32, b: Color32, t: f32| a.lerp_to_gamma(b, t);
+        let black = c(0, 0, 0);
+        let white = c(255, 255, 255);
+        if dark_theme {
+            Self {
+                canvas: s.canvas,
+                rail: mix(s.canvas, black, 0.40),
+                surface: s.surface,
+                raised: mix(s.surface, s.text, 0.06),
+                card: mix(s.surface, s.canvas, 0.26),
+                border: mix(s.canvas, s.text, 0.16),
+                border_strong: mix(s.canvas, s.text, 0.30),
+                text: s.text,
+                muted: s.muted,
+                subtle: mix(s.muted, s.canvas, 0.36),
+                accent: s.accent,
+                primary: s.primary,
+                primary_border: mix(s.primary, white, 0.30),
+                on_primary: s.on_primary,
+                link: mix(s.primary, white, 0.22),
+                selected: mix(s.primary, s.canvas, 0.76),
+                hover: mix(s.surface, s.text, 0.08),
+                control: mix(s.surface, s.text, 0.11),
+                field: mix(s.canvas, black, 0.35),
+                danger: s.danger,
+                warn: s.warn,
+                live: s.primary,
+            }
+        } else {
+            Self {
+                canvas: s.canvas,
+                rail: mix(s.canvas, s.text, 0.07),
+                surface: s.surface,
+                raised: mix(s.surface, white, 0.55),
+                card: mix(s.surface, s.canvas, 0.45),
+                border: mix(s.canvas, s.text, 0.18),
+                border_strong: mix(s.canvas, s.text, 0.35),
+                text: s.text,
+                muted: s.muted,
+                subtle: mix(s.muted, s.canvas, 0.28),
+                accent: s.accent,
+                primary: s.primary,
+                primary_border: mix(s.primary, black, 0.22),
+                on_primary: s.on_primary,
+                link: mix(s.primary, black, 0.18),
+                selected: mix(s.primary, s.canvas, 0.80),
+                hover: mix(s.canvas, s.text, 0.06),
+                control: mix(s.canvas, s.text, 0.09),
+                field: mix(s.surface, white, 0.55),
+                danger: s.danger,
+                warn: s.warn,
+                live: s.primary,
+            }
+        }
+    }
+}
+
+fn theme_key() -> egui::Id {
+    egui::Id::unique("0xterm-app-theme")
+}
+fn accent_key() -> egui::Id {
+    egui::Id::unique("0xterm-custom-accent")
+}
+
+/// Publish the active application theme/custom accent in context data so
+/// every primitive reads the same tokens without threading parameters.
+pub fn set_theme(ctx: &egui::Context, theme: session::AppTheme, custom_accent: Option<u32>) {
+    ctx.data_mut(|d| {
+        d.insert_temp(theme_key(), theme);
+        d.insert_temp(accent_key(), custom_accent);
+    });
+}
+fn active_theme(ctx: &egui::Context) -> session::AppTheme {
+    ctx.data(|d| d.get_temp(theme_key()).unwrap_or_default())
+}
+fn active_accent(ctx: &egui::Context) -> Option<u32> {
+    ctx.data(|d| d.get_temp(accent_key()).unwrap_or(None))
+}
+fn with_accent(mut p: Ink, accent: Option<u32>) -> Ink {
+    let Some(v) = accent else { return p };
+    let accent = Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+    let dark_mode = matches!(
+        p.canvas.r() as u16 + p.canvas.g() as u16 + p.canvas.b() as u16,
+        0..=380
+    );
+    let on = if accent.r() as u16 + accent.g() as u16 + accent.b() as u16 > 430 {
+        Color32::from_rgb(4, 24, 24)
+    } else {
+        Color32::WHITE
+    };
+    p.primary = accent;
+    p.primary_border = if dark_mode {
+        accent.lerp_to_gamma(Color32::WHITE, 0.3)
+    } else {
+        accent.lerp_to_gamma(Color32::BLACK, 0.22)
+    };
+    p.on_primary = on;
+    p.link = if dark_mode {
+        accent.lerp_to_gamma(Color32::WHITE, 0.22)
+    } else {
+        accent.lerp_to_gamma(Color32::BLACK, 0.18)
+    };
+    p
+}
+
+/// Functional wayfinding identity for a workspace: station code, line name
+/// and a colour that stays legible in both themes.
+#[derive(Clone, Copy)]
+pub struct Route {
+    pub code: &'static str,
+    pub name: &'static str,
+    pub dark: Color32,
+    pub light: Color32,
+}
+impl Route {
+    pub fn color(&self, dark: bool) -> Color32 {
+        if dark {
+            self.dark
+        } else {
+            self.light
+        }
+    }
+    pub fn color_ui(&self, ui: &Ui) -> Color32 {
+        self.color(ui.visuals().dark_mode)
+    }
+}
+pub fn route(a: Action) -> Route {
+    let c = Color32::from_rgb;
+    let (code, name, dark, light) = match a {
+        Ssh => ("C-01", "HOSTS", c(255, 122, 85), c(194, 71, 28)),
+        Keys => ("C-02", "KEYS", c(245, 186, 91), c(143, 88, 8)),
+        Tunnels => ("C-03", "ROUTES", c(123, 211, 137), c(47, 125, 58)),
+        Sftp => ("C-04", "FILES", c(91, 184, 255), c(17, 108, 158)),
+        Custom | Snippets => ("T-01", "SNIPPETS", c(245, 138, 184), c(176, 58, 106)),
+        Containers => ("T-02", "CONTAINERS", c(179, 155, 255), c(98, 66, 196)),
+        Backup => ("T-03", "BACKUPS", c(57, 217, 197), c(11, 117, 108)),
+        Profiles => ("T-04", "SHELLS", c(111, 214, 232), c(12, 111, 134)),
+        Logs => ("T-05", "LOGS", c(143, 170, 220), c(63, 95, 153)),
+        Tasks => ("T-06", "TASKS", c(142, 167, 255), c(63, 85, 184)),
+        Daemon => ("T-07", "DAEMON", c(167, 182, 199), c(66, 87, 108)),
+        Blocks => ("T-08", "BLOCKS", c(77, 201, 182), c(14, 114, 103)),
+        Projects => ("W-01", "PROJECTS", c(255, 159, 102), c(169, 76, 20)),
+        Spaces => ("W-02", "WORKSPACES", c(90, 200, 216), c(14, 114, 128)),
+        Settings => ("S-01", "SETTINGS", c(169, 184, 200), c(76, 92, 107)),
+        Update => ("S-02", "UPDATES", c(154, 217, 139), c(61, 122, 49)),
+        Palette => ("P-00", "COMMAND", c(255, 122, 85), c(194, 71, 28)),
+        Find => ("F-01", "SEARCH", c(91, 184, 255), c(17, 108, 158)),
+        Broadcast => ("T-09", "BROADCAST", c(255, 159, 102), c(169, 76, 20)),
+        Save => ("W-03", "SESSION", c(154, 217, 139), c(61, 122, 49)),
+        _ => ("0x", "TERMINAL", c(42, 212, 192), c(11, 117, 108)),
+    };
+    Route {
+        code,
+        name,
+        dark,
+        light,
+    }
+}
+
+/// Small monospaced wayfinding kicker, e.g. `C-01 / HOSTS`.
+pub fn kicker_text(ui: &mut Ui, text: &str, color: Color32) {
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(text.to_uppercase(), mono(KICKER), color);
+    if let Some(section) = job.sections.first_mut() {
+        section.format.extra_letter_spacing = 0.9;
+    }
+    ui.add(egui::Label::new(job).selectable(false));
+}
+
+#[allow(dead_code)]
+pub fn style(s: &mut egui::Style, dark: bool, compact: bool) {
+    style_for(s, dark, compact, session::AppTheme::Junction, None);
+}
+pub fn style_for(
+    s: &mut egui::Style,
+    dark: bool,
+    compact: bool,
+    theme: session::AppTheme,
+    custom_accent: Option<u32>,
+) {
+    let p = with_accent(Ink::for_theme(theme, dark), custom_accent);
+    let v = &mut s.visuals;
+    v.panel_fill = p.canvas;
+    v.window_fill = p.raised;
+    v.window_stroke = Stroke::new(1., p.border_strong);
+    v.window_corner_radius = RADIUS_DIALOG.into();
+    v.menu_corner_radius = RADIUS.into();
+    v.faint_bg_color = p.surface;
+    v.extreme_bg_color = p.field;
+    v.hyperlink_color = p.link;
+    v.selection.bg_fill = p.selected;
+    v.selection.stroke = Stroke::new(1.4, p.link);
+    v.error_fg_color = p.danger;
+    v.warn_fg_color = p.warn;
+    v.weak_text_color = Some(p.muted);
+    let w = &mut v.widgets;
+    for (state, fill, fg, line) in [
+        (&mut w.noninteractive, p.canvas, p.text, p.border),
+        (&mut w.inactive, p.control, p.text, p.border),
+        (&mut w.hovered, p.hover, p.text, p.border_strong),
+        (&mut w.active, p.selected, p.text, p.link),
+        (&mut w.open, p.selected, p.text, p.link),
+    ] {
+        state.bg_fill = fill;
+        state.weak_bg_fill = fill;
+        state.fg_stroke = Stroke::new(1.25, fg);
+        state.bg_stroke = Stroke::new(if line == p.link { 1.4 } else { 1. }, line);
+        state.corner_radius = RADIUS_CONTROL.into();
+        state.expansion = 0.;
+    }
+    w.inactive.fg_stroke = Stroke::new(1.35, p.text);
+    w.hovered.fg_stroke = Stroke::new(1.35, p.text);
+    w.active.fg_stroke = Stroke::new(1.35, p.text);
+    s.spacing.button_padding = if compact { vec2(9., 4.) } else { vec2(13., 7.) };
+    s.spacing.item_spacing = if compact { vec2(7., 5.) } else { vec2(10., 7.) };
+    s.spacing.interact_size = vec2(0., if compact { 28. } else { 34. });
+    s.spacing.window_margin = egui::Margin::same(if compact { 12 } else { 18 });
+    s.spacing.icon_width = ICON;
+    s.spacing.scroll = egui::style::ScrollStyle::floating();
+    s.spacing.scroll.bar_width = 8.;
+    s.spacing.scroll.floating_width = 5.;
+    s.spacing.scroll.floating_allocated_width = 0.;
+    s.spacing.scroll.dormant_handle_opacity = 0.45;
+    s.spacing.scroll.active_handle_opacity = 0.7;
+    s.spacing.scroll.interact_handle_opacity = 0.95;
+    s.spacing.scroll.dormant_background_opacity = 0.;
+    s.spacing.scroll.active_background_opacity = 0.0;
+    s.spacing.scroll.interact_background_opacity = 0.18;
+    s.spacing.scroll.foreground_color = false;
+    s.animation_time = ENTER;
+    for (kind, size) in [
+        (TextStyle::Small, SMALL),
+        (TextStyle::Body, BODY),
+        (TextStyle::Button, BUTTON),
+    ] {
+        s.text_styles.insert(kind, FontId::proportional(size));
+    }
+    s.text_styles.insert(
+        TextStyle::Heading,
+        display(if compact { TITLE - 2. } else { TITLE }),
+    );
+    s.text_styles.insert(TextStyle::Monospace, mono(MONO));
+}
+
+pub fn card(ui: &Ui) -> Frame {
+    let p = Ink::of(ui);
+    Frame::NONE
+        .fill(p.card)
+        .stroke(Stroke::new(1., p.border))
+        .inner_margin(INSET)
+        .corner_radius(RADIUS_PANEL)
+}
+/// Raised panel used for primary content surfaces.
+pub fn panel_frame(ui: &Ui, raised: bool) -> Frame {
+    let p = Ink::of(ui);
+    Frame::NONE
+        .fill(if raised { p.raised } else { p.surface })
+        .stroke(Stroke::new(1., p.border))
+        .inner_margin(INSET)
+        .corner_radius(RADIUS_PANEL)
+}
+pub fn primary_button(ui: &Ui, label: &str) -> egui::Button<'static> {
+    let p = Ink::of(ui);
+    egui::Button::new(RichText::new(label.to_owned()).strong().color(p.on_primary))
+        .fill(p.primary)
+        .stroke(Stroke::new(1., p.primary_border))
+        .corner_radius(RADIUS_CONTROL)
+        .min_size(vec2(0., 34.))
+}
+pub fn danger_button(ui: &Ui, label: &str) -> egui::Button<'static> {
+    let p = Ink::of(ui);
+    egui::Button::new(RichText::new(label.to_owned()).color(p.danger))
+        .fill(p.control)
+        .stroke(Stroke::new(1., p.danger))
+        .corner_radius(RADIUS_CONTROL)
+        .min_size(vec2(0., 34.))
+}
+pub fn badge(ui: &mut Ui, label: &str, active: bool) {
+    let p = Ink::of(ui);
+    Frame::NONE
+        .fill(if active { p.selected } else { p.control })
+        .corner_radius(RADIUS_CONTROL)
+        .inner_margin(egui::Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(label)
+                    .size(META)
+                    .color(if active { p.link } else { p.muted }),
+            );
+        });
+}
+pub fn empty(ui: &mut Ui, title: &str, hint: &str) {
+    card(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.add_space(GAP);
+        ui.label(RichText::new(title).font(display(17.)));
+        ui.weak(hint);
+        ui.add_space(GAP);
+    });
+}
+pub fn ease(t: f32) -> f32 {
+    1. - (1. - t).powi(3)
+}
+pub fn motion(a: &session::Appearance, focused: bool, system: bool) -> bool {
+    focused
+        && system
+        && !a.reduce_motion
+        && !matches!(
+            a.performance,
+            session::PerformanceMode::BatterySaver | session::PerformanceMode::Compatibility
+        )
+}
+pub fn tween(ui: &Ui, id: egui::Id, on: bool) -> f32 {
+    let duration = ui.style().animation_time;
+    if duration == 0. {
+        return f32::from(on);
+    }
+    ui.ctx()
+        .animate_bool_with_time_and_easing(id, on, duration * 0.7, ease)
+}
+#[derive(Default)]
+pub struct Motion {
+    last: Option<Action>,
+    since: f64,
+    toast: String,
+    expires: f64,
+    pub system: Option<(std::time::Instant, bool)>,
+}
+impl Motion {
+    pub fn begin(&mut self, ui: &mut Ui, a: &session::Appearance, page: Option<Action>) {
+        let now = ui.input(|i| i.time);
+        if self.last != page {
+            self.last = page;
+            self.since = now;
+        }
+        let focused = ui.input(|i| i.focused && i.viewport().minimized != Some(true));
+        let system =
+            if let Some((_, value)) = self.system.filter(|(at, _)| at.elapsed().as_secs() < 3) {
+                value
+            } else {
+                #[cfg(windows)]
+                let value = crate::windows::animations_enabled();
+                #[cfg(not(windows))]
+                let value = std::env::var_os("REDUCE_MOTION").is_none();
+                let adaptive = a.performance == session::PerformanceMode::Automatic;
+                let value = value
+                    && !(adaptive
+                        && (xterm_core::platform::is_remote_session()
+                            || xterm_core::platform::on_battery() == Some(true)));
+                self.system = Some((std::time::Instant::now(), value));
+                value
+            };
+        let duration = if motion(a, focused, system) {
+            ENTER * (a.animation_intensity.min(100) as f32 / 100.)
+        } else {
+            0.
+        };
+        if ui.ctx().global_style().animation_time != duration {
+            ui.ctx().global_style_mut(|s| s.animation_time = duration);
+        }
+        if ui.style().animation_time != duration {
+            ui.style_mut().animation_time = duration;
+        }
+    }
+    pub fn reveal(&self, ui: &mut Ui) {
+        if ui.style().animation_time == 0. {
+            return;
+        }
+        let t = ((ui.input(|i| i.time) - self.since) as f32 / ENTER).clamp(0., 1.);
+        if t < 1. {
+            ui.multiply_opacity(0.78 + 0.22 * ease(t));
+            ui.ctx().request_repaint();
+        }
+    }
+    pub fn toast(&mut self, ui: &Ui, message: &mut String) {
+        if message.is_empty() {
+            self.toast.clear();
+            return;
+        }
+        let now = ui.input(|i| i.time);
+        if self.toast != *message {
+            self.toast.clone_from(message);
+            self.expires = now + 6.;
+        }
+        if now >= self.expires {
+            message.clear();
+            self.toast.clear();
+            return;
+        }
+        let left = (self.expires - now) as f32;
+        let fade = ui.style().animation_time;
+        let opacity = if fade > 0. && left <= fade {
+            ui.ctx().request_repaint();
+            ease(left / fade)
+        } else {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f32(left - fade));
+            1.
+        };
+        let width = (ui.ctx().content_rect().width() - 48.).clamp(120., 460.);
+        egui::Area::new(egui::Id::unique("notice-toast"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-16., -42.))
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .show(ui.ctx(), |ui| {
+                ui.multiply_opacity(opacity);
+                let p = Ink::of(ui);
+                Frame::NONE
+                    .fill(p.raised)
+                    .stroke(Stroke::new(1., p.border_strong))
+                    .corner_radius(RADIUS_PANEL)
+                    .inner_margin(egui::Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui.set_max_width(width);
+                        ui.horizontal(|ui| {
+                            let (dot, _) =
+                                ui.allocate_exact_size(vec2(8., 8.), egui::Sense::hover());
+                            ui.painter().circle_filled(dot.center(), 4., p.accent);
+                            if ui.small_button("×").clicked() {
+                                message.clear();
+                            }
+                            ui.add(egui::Label::new(message.as_str()).truncate())
+                                .on_hover_text(message.as_str());
+                        });
+                    });
+            });
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn motion_preferences() {
+        let mut a = session::Appearance::default();
+        assert!(motion(&a, true, true));
+        assert!(!motion(&a, false, true));
+        assert!(!motion(&a, true, false));
+        a.reduce_motion = true;
+        assert!(!motion(&a, true, true));
+        a.reduce_motion = false;
+        for mode in [
+            session::PerformanceMode::BatterySaver,
+            session::PerformanceMode::Compatibility,
+        ] {
+            a.performance = mode;
+            assert!(!motion(&a, true, true));
+        }
+        assert_eq!((ease(0.), ease(1.)), (0., 1.));
+    }
+    #[test]
+    fn routes_are_distinct_and_palette_is_separated() {
+        let dark = Ink::new(true);
+        let light = Ink::new(false);
+        assert_ne!(dark.surface, dark.canvas);
+        assert_ne!(dark.raised, dark.surface);
+        assert_ne!(light.surface, light.canvas);
+        assert_ne!(light.primary, light.accent);
+        let hosts = route(Ssh).color(true);
+        let backup = route(Backup).color(true);
+        assert_ne!(hosts, backup);
+        assert_eq!(route(Ssh).code, "C-01");
+    }
+}

@@ -34,11 +34,11 @@ pub fn set_app_user_model_id() {
 /// Apply dark DWM chrome matching the application's dark UI and rounded
 /// corners on Windows 11. Older Windows builds reject unsupported attributes;
 /// those calls are best-effort and never affect rendering.
-pub fn apply_window_style(hwnd: HWND) {
+fn apply_window_style(hwnd: HWND, is_dark: bool) {
     if hwnd.is_null() {
         return;
     }
-    let dark: i32 = 1;
+    let dark = i32::from(is_dark);
     let size = std::mem::size_of::<i32>() as u32;
     unsafe {
         let result = DwmSetWindowAttribute(
@@ -71,6 +71,34 @@ pub fn apply_to_creation_context(cc: &eframe::CreationContext<'_>) {
         return;
     };
     if let RawWindowHandle::Win32(handle) = handle.as_raw() {
-        apply_window_style(handle.hwnd.get() as HWND);
+        apply_window_style(
+            handle.hwnd.get() as HWND,
+            cc.egui_ctx.theme() == eframe::egui::Theme::Dark,
+        );
     }
+}
+
+pub fn sync_theme(frame: &eframe::Frame, dark: bool) {
+    if let Ok(handle) = frame.window_handle() {
+        if let RawWindowHandle::Win32(h) = handle.as_raw() {
+            apply_window_style(h.hwnd.get() as HWND, dark);
+        }
+    }
+}
+
+pub fn animations_enabled() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION,
+    };
+    let mut enabled = 1i32;
+    // SPI_GETCLIENTAREAANIMATION writes a single BOOL to the provided address.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            std::ptr::addr_of_mut!(enabled).cast(),
+            0,
+        );
+    }
+    enabled != 0
 }

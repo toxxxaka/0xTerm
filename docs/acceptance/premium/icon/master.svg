@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title desc">
+  <title id="title">0xTerm</title>
+  <desc id="desc">Original 0xTerm application icon: a thick teal terminal chevron and coral cursor block threaded by a deep-teal transit route with a paper station node on an ink rounded-square tile.</desc>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#101B23"/>
+      <stop offset="0.55" stop-color="#0B1016"/>
+      <stop offset="1" stop-color="#070B10"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.4" cy="0.45" r="0.44">
+      <stop offset="0" stop-color="#2AD4C0" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#2AD4C0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="chevron" x1="0.12" y1="0.05" x2="0.85" y2="0.95">
+      <stop offset="0" stop-color="#63F2E0"/>
+      <stop offset="0.45" stop-color="#2AD4C0"/>
+      <stop offset="1" stop-color="#16B4A2"/>
+    </linearGradient>
+    <linearGradient id="cursor" x1="0" y1="0" x2="0.55" y2="1">
+      <stop offset="0" stop-color="#FF8468"/>
+      <stop offset="1" stop-color="#FF6B4A"/>
+    </linearGradient>
+  </defs>
+
+  <!-- ink rounded-square app tile -->
+  <rect width="1024" height="1024" rx="220" fill="url(#tile)"/>
+  <rect width="1024" height="1024" rx="220" fill="url(#glow)"/>
+
+  <!-- wayfinding route: station node -> behind the chevron -> terminates at cursor -->
+  <path d="M170 690 H668" fill="none" stroke="#0B756C" stroke-width="42" stroke-linecap="round"/>
+  <circle cx="170" cy="690" r="34" fill="#F1ECE0"/>
+  <circle cx="170" cy="690" r="14" fill="#0B756C"/>
+
+  <!-- terminal prompt chevron -->
+  <path d="M276 280 L540 512 L276 744" fill="none" stroke="url(#chevron)" stroke-width="150"
+        stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- cursor block -->
+  <rect x="668" y="615" width="200" height="150" rx="46" fill="url(#cursor)"/>
+</svg>
