@@ -1083,16 +1083,18 @@ pub fn make_pending_install(
 ) -> Result<PendingInstall> {
     verify_staged_file(staged, &candidate.manifest)?;
     let exe = std::env::current_exe().context("Cannot locate current executable")?;
-    let mut install_dir = exe
+    let exe_dir = exe
         .parent()
         .context("Executable has no install directory")?
         .to_path_buf();
     #[cfg(feature = "updater-e2e")]
-    if let Ok(dir) = std::env::var("XTERM_UPDATE_E2E_INSTALL_DIR") {
-        if !dir.is_empty() {
-            install_dir = PathBuf::from(dir);
-        }
-    }
+    let install_dir = std::env::var("XTERM_UPDATE_E2E_INSTALL_DIR")
+        .ok()
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or(exe_dir);
+    #[cfg(not(feature = "updater-e2e"))]
+    let install_dir = exe_dir;
     let root = xterm_core::platform::config_root()?.join("updates");
     let rollback_dir = root
         .join("rollback")

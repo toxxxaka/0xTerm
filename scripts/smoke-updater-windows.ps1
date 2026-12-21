@@ -114,10 +114,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/releases":
             data = (state / "releases.json").read_bytes()
             ctype = "application/json"
-        elif path == "/manifest":
+        elif path.endswith("-update.json"):
             data = (state / "manifest.json").read_bytes()
             ctype = "application/json"
-        elif path == "/download":
+        elif path.endswith("-setup.exe"):
             data = (state / "installer.exe").read_bytes()
             ctype = "application/octet-stream"
         else:
@@ -173,12 +173,12 @@ try {
         assets = @(
           [ordered]@{
             name = "0xTerm-v1.0.9-windows-x64-update.json"
-            browser_download_url = "http://127.0.0.1:$serverPort/manifest"
+            browser_download_url = "http://127.0.0.1:$serverPort/0xTerm-v1.0.9-windows-x64-update.json"
             size = $manifestNow.Length
           },
           [ordered]@{
             name = "0xTerm-v1.0.9-windows-x64-setup.exe"
-            browser_download_url = "http://127.0.0.1:$serverPort/download"
+            browser_download_url = "http://127.0.0.1:$serverPort/0xTerm-v1.0.9-windows-x64-setup.exe"
             size = $packageSize
           }
         )
