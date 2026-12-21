@@ -128,3 +128,84 @@
 - Authenticode verification and certificate signing: pending certificate.
 - OS reboot prevention relies on `/NORESTART` plus Inno directive; no reboot
   code exists in the helper.
+
+
+## v1.0.9 release verification (updated 2026-12-21)
+
+The v1.0.9 release was built, tested, packaged and published by GitHub Actions
+on `windows-latest` and Ubuntu runners. Local Linux verification plus Windows
+CI verification are recorded below; **physical Windows 11 desktop acceptance
+has still not been performed**, so v1.0.9 is published as a pre-release and is
+not marked Latest.
+
+### Fixes and hardening added for v1.0.9
+
+- API discovery validation is separated from release-asset download
+  validation, so `api.github.com` JSON responses no longer fail the download
+  host policy. The release tag URL in the signed manifest must equal the
+  release's tag, and release asset sizes must match the signed manifest.
+- The detached helper re-verifies the Ed25519 signature over the canonical
+  manifest payload stored in `pending-install.json`, cross-checks
+  platform/arch/package type/version/size/SHA-256/filename, refuses
+  downgrade/replay, and takes a `create_new` single-instance
+  `<config>/updates/install.lock`, returning `busy` (exit 4) on conflict.
+- `--features updater-e2e` allows an isolated test build to embed a
+  compile-time test public key and accept loopback (`127.0.0.1`) mock
+  API/download URLs. This feature is never enabled for release builds.
+- `scripts/verify-update-manifest.py` verifies the production public key
+  signature and file name before manifest upload.
+- `.github/workflows/upload-update-manifest.yml` verifies and attaches a
+  committed manifest under `updates/manifests/` to its matching release.
+  This is the fallback when the repository `UPDATE_SIGNING_KEY` secret is not
+  configured: `release.yml` publishes the pre-release with a warning and the
+  owner signs locally with the protected key.
+
+### Executed checks
+
+- Local Linux: `cargo fmt --all -- --check`, `cargo clippy --workspace
+  --all-targets --locked -- -D warnings`, `cargo test --workspace --locked
+  -- --test-threads=1` (104 main + 5 core + 3 daemon + 4 daemon lifecycle
+  passed, 0 failed, 5 ignored), `scripts/test-updater-linux.sh`
+  (`updater-linux-ok`: production-key manifest verify, tamper reject,
+  signed-plan helper apply 1.0.8 -> 1.0.9, downgrade refusal, installer
+  failure rollback, busy-lock refusal).
+- Local Linux: isolated `updater-e2e` feature smoke against a loopback mock
+  API (signed manifest discovered, downloaded, verified, applied to 1.0.9;
+  tampered manifest rejected with 1.0.8 preserved).
+- GitHub Actions CI (`windows-latest`, `ubuntu-22.04`, Debian 11
+  containers): format/clippy, version consistency, workspace tests on Linux
+  and Windows, Windows installer + portable package build, `smoke-windows.ps1`
+  (installer lifecycle, portable launch, daemon IPC, optional integrations),
+  Linux packages.
+- GitHub Actions **Windows updater E2E**
+  (`.github/workflows/updater-e2e.yml`, `windows-latest`):
+  - PASS happy path: signed test release discovered via loopback mock API,
+    downloaded with size/SHA-256 verification, detached helper applied a fake
+    installer, `0xTerm.exe --version` returned `0xTerm 1.0.9`, `last-result`
+    was `applied`;
+  - PASS tampered manifest rejected, baseline 1.0.8 preserved;
+  - PASS installer failure rolled back partially replaced binaries to 1.0.8;
+  - PASS concurrent helper refused with `busy`/exit 4;
+  - PASS installed 1.0.10 found no newer/older candidate.
+  This E2E uses the isolated test key and loopback endpoints, not production
+  releases, and does not replace a real Windows 11 install/reboot/GUI test.
+- Release `v1.0.9` artifacts (downloaded anonymously from the release and
+  compared with published `SHA256SUMS.txt`):
+  - `0xTerm-v1.0.9-windows-x64-setup.exe` size 12,073,923 bytes, SHA-256
+    `695cf2f684c683c49188f8790eddb6aefa7be76e54a9e182d8a92ff3ec7e141a`;
+  - `0xTerm-v1.0.9-windows-x64-portable.zip` size 30,060,671 bytes, SHA-256
+    `35ec18e3dd10ad99d25e5b946e5346a3ebf577bc50f62395baea28195306b0b4`;
+  - `0xTerm-v1.0.9-sbom.cdx.json` SHA-256
+    `c486383b333981b48a2a79a1f6a01cb2054a3cdb0616305f9b212960a35279c4`.
+  - Release URL: https://github.com/toxxxaka/0xTerm/releases/tag/v1.0.9
+    (pre-release).
+
+### Still required for stable/Latest
+
+- Physical Windows 11 acceptance: GUI launch, DWM/high-DPI, IME/RU-EN
+  keyboard, ConPTY shells, clean install, upgrade over v1.0.8 preserving all
+  user data, manual and updater-driven update with real Inno installer,
+  locked-file/service behavior, full shutdown and uninstall.
+- Cancel mid-download and mid-helper via real GUI, active-session behavior,
+  portable mode UI checks, network-interruption handling, and Authenticode
+  code signing (not configured).

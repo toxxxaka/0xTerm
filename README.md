@@ -17,10 +17,10 @@ for coverage and known gaps.
 
 | File | Description |
 | --- | --- |
-| [`0xTerm-v1.0.9-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.8/0xTerm-v1.0.9-windows-x64-setup.exe) | Self-contained offline per-user installer (no admin required; bundles OpenSSH client tools) |
-| [`0xTerm-v1.0.9-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.8/0xTerm-v1.0.9-windows-x64-portable.zip) | Portable folder; unpack and run `0xTerm.exe` (legacy `xterm.exe` also included) |
+| [`0xTerm-v1.0.9-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.9/0xTerm-v1.0.9-windows-x64-setup.exe) | Self-contained offline per-user installer (no admin required; bundles OpenSSH client tools) |
+| [`0xTerm-v1.0.9-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.9/0xTerm-v1.0.9-windows-x64-portable.zip) | Portable folder; unpack and run `0xTerm.exe` (legacy `xterm.exe` also included) |
 | [SHA256SUMS.txt](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.9/SHA256SUMS.txt) | SHA-256 checksums |
-| [CycloneDX SBOM](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.8/0xTerm-v1.0.9-sbom.cdx.json) | Software inventory |
+| [CycloneDX SBOM](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.9/0xTerm-v1.0.9-sbom.cdx.json) | Software inventory |
 
 **Simple end-user installation:**
 

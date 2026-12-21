@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "version": "1.0.9",
+  "channel": "pre",
+  "platform": "windows",
+  "arch": "x86_64",
+  "package_type": "windows-inno-installer",
+  "filename": "0xTerm-v1.0.9-windows-x64-setup.exe",
+  "size": 12073923,
+  "sha256": "695cf2f684c683c49188f8790eddb6aefa7be76e54a9e182d8a92ff3ec7e141a",
+  "release_id": 490763539,
+  "release_url": "https://github.com/toxxxaka/0xTerm/releases/tag/v1.0.9",
+  "published_at": "2026-12-21T05:55:15Z",
+  "notes": "# 0xTerm v1.0.9 — Secure Updater & Workspace Polish\n\n**Windows x64 pre-release.** Physical Windows 11 desktop acceptance is still pending; this build is published as a pre-release and is not marked latest. Windows compile, installer/portable packaging and updater helper checks run in Windows CI; they do not replace physical Windows 11 acceptance.\n\n- **Built-in secure updater** (Updates workspace): official GitHub Releases discovery, Ed25519-signed update manifest verified against an embedded production public key, exact size/SHA-256 verification, private staging directory, cancel/retry, explicit consent, install-and-restart or install-on-exit, detached `xterm-update-helper.exe` with single-instance lock, version re-check, binary rollback on failure, and restart/health verification. Portable installs and Linux builds never auto-install. See [docs/acceptance/updater/README.md](https://github.com/toxxxaka/0xTerm/blob/main/docs/acceptance/updater/README.md).\n- **SFTP**: per-pane back/forward folder history, Type and Modified columns with clickable sorting, and real pause/resume for queued transfers (cancel still works while paused).\n- **Workspace polish**: updated Junction visual design, dedicated Snippets page and quick panel with literal-safe defaults, clearer host/key/forwarding editors, tunnel assistant, container form layout, log severity filters/export/redaction, palette/font/theme corrections and localization fixes for English/Russian.\n- **Preserved fixes from v1.0.8**: terminal keyboard isolation, full-exit daemon shutdown, Windows background probes without console windows, OpenSSH bundling, static MSVC CRT, offline installer and portable ZIP with per-user data preserved across upgrades.\n\nUse the offline per-user installer or extract the entire portable ZIP and open 0xTerm.exe. Back up your profile before upgrading. Compare downloads with SHA256SUMS.txt. The signed update manifest (`0xTerm-v1.0.9-windows-x64-update.json`) is uploaded after publication so the built-in updater can verify the release.\n\nKnown gaps: physical Windows 11 GUI/updater acceptance has not been performed (CI-only Windows verification); Authenticode signing is not configured; some secondary English/Russian strings remain untranslated; live container and tunnel checks are limited to isolated loopback fixtures.\n",
+  "min_version": "1.0.0",
+  "signature": "544fbd510ec7d62a2d553b71cf6e0591c3f9646f6ac8edae8cf321e95d1d10eec619d7f9b18129633e08eaef55bc1d03aec98a3814b3b7277ec61e10fc23ce0f"
+}
