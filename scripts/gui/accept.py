@@ -181,8 +181,9 @@ def shutdown():
     pids = [int(row.split()[1]) for row in sessions() if row.split()[1].isdigit()]
     close()
     snap("exit")
-    click(583, 373)
-    gui.wait(4)
+    # Exit dialog: "Stop all and exit" (right-hand primary action).
+    click(652, 400)
+    gui.wait(8)
     wait(0.5)
     assert not list(home.glob("xterm-rs-*/v1-*.sock"))
     assert not any(pathlib.Path(f"/proc/{pid}").exists() for pid in pids)
@@ -805,23 +806,26 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
     assert (home / "paste").read_text() == "pasted\n"
     chord("cs+k")
     snap("snippets")
-    click(714, 201)
+    # Snippets quick panel cards (1000x700 test window): Docker template is
+    # first, Parameterized second; card actions sit at the bottom right.
+    click(685, 270)
     assert clipboard() == literal
-    click(768, 201)
+    click(727, 270)
     snap("insert")
     assert not (home / "marker").exists()
     click(310, 279)
     chord("Return")
     assert (home / "marker").read_text() == "Привет {{.Name}} ${PATH}\n"
     (home / "marker").unlink()
-    click(826, 201)
+    click(764, 270)
     snap("run")
     assert not (home / "marker").exists()
     click(388, 389)
     assert (home / "marker").read_text() == "Привет {{.Name}} ${PATH}\n"
-    click(716, 296)
+    click(685, 386)
     snap("parameters")
-    chord("Return")
+    # Continue accepts default parameter values and copies the expanded command.
+    click(412, 430)
     assert clipboard() == "echo ok"
     click(841, 65)
     print("keyboard, zoom and snippets passed", flush=True)
@@ -834,21 +838,32 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
     type_text("127.0.0.1")
     chord("Tab")
     type_text("tester")
-    click(480, 390)
+    # Host editor rows at 1360x870: Port SSH at y=417, Method at y=493,
+    # Password field appears below Method, Save host / Test connection at y=693.
+    click(480, 417)
     chord("Control_L+a")
     type_text(str(PORT_BASE))
     chord("Return")
-    click(525, 470)
-    click(514, 560)
-    click(510, 511)
+    click(510, 493)
+    wait(0.3)
+    click(580, 618)  # Password / keyboard-interactive option
+    wait(0.3)
+    click(510, 536)
     type_text("temporary")
-    click(270, 691)
-    click(932, 692)
-    wait(0.6)
+    click(292, 693)
+    click(876, 693)
+    wait(0.8)
     snap("trust")
-    chord("Tab")
-    chord("Return")
-    assert trusted.split()[2] in (config / "known_hosts").read_bytes()
+    # Explicitly click "Trust this key" (default focus stays on the safe Cancel).
+    click(628, 494)
+    needle = trusted.split()[2]
+    deadline = time.time() + 4
+    while time.time() < deadline:
+        wait(0.15)
+        if needle in (config / "known_hosts").read_bytes():
+            break
+    actual = (config / "known_hosts").read_bytes()
+    assert needle in actual, (needle, actual)
     click(510, 230)
     chord("Control_L+a")
     type_text("lab edited")
@@ -896,23 +911,32 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
     snap("restart")
     resize(1000, 700)
     chord("cs+F6")
-    click(327, 362)
-    wait(1)
+    # Start each forwarding rule (local, remote, SOCKS) in the 1000x700 layout.
+    for y in (306, 393, 482):
+        click(570, y)
+        wait(0.4)
+    wait(0.8)
     snap("tunnels")
     forwarding()
     resize(1360, 870)
     click(75, 330)
-    click(280, 146)
-    click(745, 295)
+    click(303, 166)  # Generate key
+    wait(0.3)
+    click(800, 325)
     type_text("demo")
-    click(775, 510)
+    click(760, 539)
     wait(0.7)
     rec = json.loads((config / "keys.json").read_text())[0]
     assert rec["key_type"] == "ED25519"
-    click(323, 306)
+    click(323, 345)  # select the generated identity in the list
     snap("keychain")
-    click(813, 274)
-    click(772, 391)
+    click(804, 303)  # Deploy tab
+    wait(0.2)
+    click(772, 391)  # host selector
+    wait(0.2)
+    click(816, 424)  # choose lab edited (closes selector)
+    wait(0.2)
+    click(820, 423)  # Deploy and verify key
     wait(1)
     snap("deployment")
     assert (
@@ -920,51 +944,65 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
         == (home / "remote/authorized_keys").read_text().strip()
     )
     assert "public key verification" in (out / "server.log").read_text()
-    click(422, 150)
-    click(745, 295)
-    chord("Control_L+a")
+    click(416, 166)  # Import key
+    wait(0.3)
+    click(800, 325)  # Name
     type_text("public")
-    click(752, 432)
-    chord("Control_L+a")
+    click(800, 444)  # Key file path
     type_text(rec["public_path"])
-    click(765, 466)
+    click(760, 491)  # Import key file
+    wait(0.6)
     snap("import")
     imported = json.loads((config / "keys.json").read_text())[1]
     assert (
         not imported["private_path"] and imported["fingerprint"] == rec["fingerprint"]
     )
     forwarding()
-    click(66, 404)
-    click(875, 406)
-    wait(1)
-    snap("listing")
-    click(929, 470)
-    click(946, 250)
-    wait(0.7)
-    click(365, 470)
-    click(348, 250)
+    click(66, 407)  # SFTP sidebar
+    wait(0.4)
+    click(871, 611)  # Connect SFTP using the saved vault password
+    wait(1.5)
+    snap("sftp-connected")
+    # Local pane starts in Home (never the install/cwd); open the files folder.
+    click(300, 482)
+    chord("Return")
+    wait(0.6)
+    # Select remote fixture.txt and download into the local files folder.
+    click(950, 522)
+    click(951, 305)  # Remote Download
     wait(0.8)
-    snap("sftp")
-    for f in ["fixture.txt", "upload.txt"]:
-        assert (files / f).read_bytes() == (home / "remote" / f).read_bytes()
+    assert (files / "fixture.txt").read_bytes() == (home / "remote" / "fixture.txt").read_bytes()
+    # Local files folder is sorted by name: fixture.txt (y=482), upload.txt (y=522).
+    click(300, 522)
+    click(358, 305)  # Local Upload
+    wait(0.8)
+    assert (home / "remote" / "upload.txt").read_text() == "Upload test\n"
     (files / "upload.txt").write_text("replacement")
-    click(348, 250)
+    click(300, 522)
+    click(358, 305)
+    wait(0.4)
     snap("conflict")
     chord("Escape")
     assert (home / "remote/upload.txt").read_text() == "Upload test\n"
-    click(348, 250)
+    click(300, 522)
+    click(358, 305)
+    wait(0.4)
     chord("Tab")
     chord("Tab")
     chord("Tab")
     chord("Return")
-    wait()
+    wait(0.7)
     assert (home / "remote/upload.txt").read_text() == "replacement"
+    snap("sftp")
     resize(1000, 700)
-    click(66, 568)
+    click(95, 550)  # Logs & diagnostics
     wait(0.7)
     snap("logs")
-    click(479, 131)
-    click(319, 205)
+    click(488, 166)  # Diagnostic report tab
+    wait(0.3)
+    snap("report-tab")
+    click(380, 330)  # Generate diagnostic report
+    wait(0.6)
     snap("report")
     report = next((config / "logs").glob("diagnostic-*.txt")).read_text()
     assert (
@@ -974,9 +1012,10 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
     )
     window().configure(width=1000, height=850)
     wait()
-    click(68, 672)
+    click(90, 639)  # Shell profiles
     snap("shells")
-    click(270, 325)
+    click(307, 421)  # Open tab on the "sh" shell card
+    wait(0.8)
     assert any("/bin/sh" in row for row in sessions())
     window().configure(width=1000, height=700)
     wait()
@@ -1009,26 +1048,39 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
 
 
 def extra():
-    click(68, 637)
-    click(411, 147)
-    click(478, 319)
-    click(301, 625)
+    click(90, 613)  # Backup & restore
+    wait(0.3)
+    click(383, 167)  # Create tab
+    wait(0.3)
+    window().configure(width=1000, height=900)
     wait()
+    snap("create-tab")
+    click(278, 394)  # Settings and shell profiles
+    click(464, 394)  # Snippets
+    click(548, 394)  # SSH hosts
+    snap("create-form")
+    click(327, 784)  # Create backup
+    wait(0.8)
     archive = next((config / "backups").glob("*.xtbak"))
     old = json.loads((config / "snippets.json").read_text())
     assert json.loads(json.loads(archive.read_text())["payload"])["snippets"] == old
-    click(292, 143)
+    click(305, 169)  # Local archives tab
+    wait(0.5)
     snap("archive")
-    click(367, 320)
-    click(666, 356)
-    wait()
+    click(360, 371)  # open archive in Restore
+    wait(0.4)
     snap("backup")
     (config / "snippets.json").write_text("[]")
-    click(482, 398)
-    click(302, 475)
+    click(588, 413)  # Verify and preview
+    wait(0.8)
     snap("restore")
+    click(465, 454)  # Snippets restore selection
+    click(335, 563)  # Restore selected…
+    wait(0.3)
+    snap("restore-selected")
     chord("Tab")
     chord("Return")
+    wait(0.6)
     assert json.loads((config / "snippets.json").read_text()) == old
     chord("Escape")
     for action, name in [
@@ -1041,32 +1093,43 @@ def extra():
         snap(name)
         chord("Escape")
     chord("cs+F3")
-    click(420, 177)
+    wait(0.3)
+    click(291, 169)  # Runs tab
+    wait(0.3)
+    click(354, 334)  # Name
     type_text("fixture")
-    click(393, 233)
+    click(820, 334)  # Command
     type_text("echo $$ > ~/jobpid && exec sleep 120")
-    click(270, 262)
-    wait()
+    snap("tasks-filled")
+    click(900, 374)  # Run in background
+    wait(0.8)
     snap("tasks")
     assert (home / "jobpid").exists()
     chord("Escape")
     count = len(sessions())
     chord("cs+F2")
+    wait(0.3)
+    click(800, 341)  # New workspace name (already focused, click is explicit)
     type_text("lab")
-    click(260, 193)
-    wait()
+    click(719, 386)  # Create
+    wait(0.5)
     assert len(sessions()) == count + 1
     chord("cs+F2")
     snap("spaces")
-    click(257, 154)
+    chord("Escape")
+    wait(0.3)
     chord("cs+p")
-    type_text("workspace lab")
+    type_text("lab")
     snap("palette")
-    chord("Return")
+    chord("Escape")
+    wait(0.3)
     chord("cs+s")
+    wait(0.4)
     saved = json.loads((config / "session.json").read_text())
     assert len(saved["spaces"]) == 2 and saved["spaces"][0]["name"] == "lab"
     assert len(saved["tabs"]) == 2
+    window().configure(width=1000, height=700)
+    wait()
 
 
 gui = server = None

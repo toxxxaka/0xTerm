@@ -207,7 +207,7 @@ pub fn export_activity(path: &std::path::Path) -> Result<usize> {
 pub fn diagnostic_report() -> Result<(PathBuf, String)> {
     let mut report = String::new();
     report.push_str("0xTerm diagnostic report\n========================\n");
-    report.push_str(&format!("version: {}\n", env!("CARGO_PKG_VERSION")));
+    report.push_str(&format!("version: {}\n", xterm_core::VERSION));
     report.push_str(&format!("timestamp: {}\n", now()));
     report.push_str(&format!(
         "os: {} {}\n",

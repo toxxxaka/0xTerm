@@ -123,50 +123,53 @@ impl Ink {
     pub fn new(dark: bool) -> Self {
         let c = Color32::from_rgb;
         if dark {
+            // Junction · Crimson Signal: deep blue-black chrome with a
+            // saturated signal-red brand accent. Teal stays semantic (live),
+            // amber warns, blue informs and errors stay red.
             Self {
-                canvas: c(11, 16, 22),
-                rail: c(7, 11, 16),
-                surface: c(17, 25, 34),
-                raised: c(22, 33, 44),
-                card: c(19, 28, 38),
-                border: c(36, 49, 63),
-                border_strong: c(58, 75, 94),
-                text: c(238, 243, 247),
-                muted: c(152, 169, 186),
-                subtle: c(108, 127, 146),
-                accent: c(255, 122, 85),
-                primary: c(42, 212, 192),
-                primary_border: c(101, 237, 220),
-                on_primary: c(4, 33, 30),
-                link: c(99, 230, 214),
-                selected: c(18, 59, 59),
-                hover: c(26, 40, 53),
-                control: c(27, 41, 55),
-                field: c(8, 13, 19),
-                danger: c(255, 122, 107),
+                canvas: c(13, 16, 23),
+                rail: c(9, 12, 18),
+                surface: c(21, 27, 36),
+                raised: c(27, 34, 48),
+                card: c(17, 22, 30),
+                border: c(48, 58, 73),
+                border_strong: c(74, 88, 110),
+                text: c(232, 236, 242),
+                muted: c(156, 168, 184),
+                subtle: c(112, 124, 142),
+                accent: c(255, 77, 103),
+                primary: c(255, 48, 79),
+                primary_border: c(255, 109, 130),
+                on_primary: c(20, 6, 10),
+                link: c(255, 107, 130),
+                selected: c(58, 22, 32),
+                hover: c(30, 38, 52),
+                control: c(27, 34, 48),
+                field: c(8, 11, 17),
+                danger: c(255, 107, 107),
                 warn: c(245, 186, 91),
                 live: c(42, 212, 192),
             }
         } else {
             Self {
-                canvas: c(241, 236, 224),
-                rail: c(231, 224, 209),
-                surface: c(255, 253, 248),
+                canvas: c(243, 240, 235),
+                rail: c(233, 228, 221),
+                surface: c(255, 253, 250),
                 raised: c(255, 255, 255),
-                card: c(251, 247, 236),
-                border: c(213, 203, 185),
-                border_strong: c(175, 161, 138),
-                text: c(27, 35, 43),
-                muted: c(92, 101, 95),
-                subtle: c(124, 132, 123),
-                accent: c(201, 74, 34),
-                primary: c(11, 117, 108),
-                primary_border: c(7, 92, 85),
+                card: c(250, 246, 242),
+                border: c(214, 205, 194),
+                border_strong: c(176, 164, 150),
+                text: c(29, 33, 41),
+                muted: c(94, 101, 111),
+                subtle: c(124, 132, 143),
+                accent: c(185, 28, 56),
+                primary: c(194, 31, 58),
+                primary_border: c(148, 20, 42),
                 on_primary: c(255, 255, 255),
-                link: c(10, 106, 98),
-                selected: c(207, 232, 226),
-                hover: c(234, 226, 211),
-                control: c(237, 230, 217),
+                link: c(176, 24, 48),
+                selected: c(246, 218, 224),
+                hover: c(237, 229, 219),
+                control: c(240, 234, 225),
                 field: c(255, 255, 255),
                 danger: c(185, 58, 42),
                 warn: c(143, 88, 8),
@@ -445,7 +448,7 @@ impl Route {
 pub fn route(a: Action) -> Route {
     let c = Color32::from_rgb;
     let (code, name, dark, light) = match a {
-        Ssh => ("C-01", "HOSTS", c(255, 122, 85), c(194, 71, 28)),
+        Ssh => ("C-01", "HOSTS", c(255, 48, 79), c(185, 28, 56)),
         Keys => ("C-02", "KEYS", c(245, 186, 91), c(143, 88, 8)),
         Tunnels => ("C-03", "ROUTES", c(123, 211, 137), c(47, 125, 58)),
         Sftp => ("C-04", "FILES", c(91, 184, 255), c(17, 108, 158)),
@@ -457,15 +460,15 @@ pub fn route(a: Action) -> Route {
         Tasks => ("T-06", "TASKS", c(142, 167, 255), c(63, 85, 184)),
         Daemon => ("T-07", "DAEMON", c(167, 182, 199), c(66, 87, 108)),
         Blocks => ("T-08", "BLOCKS", c(77, 201, 182), c(14, 114, 103)),
-        Projects => ("W-01", "PROJECTS", c(255, 159, 102), c(169, 76, 20)),
+        Projects => ("W-01", "PROJECTS", c(255, 107, 130), c(163, 30, 55)),
         Spaces => ("W-02", "WORKSPACES", c(90, 200, 216), c(14, 114, 128)),
         Settings => ("S-01", "SETTINGS", c(169, 184, 200), c(76, 92, 107)),
         Update => ("S-02", "UPDATES", c(154, 217, 139), c(61, 122, 49)),
-        Palette => ("P-00", "COMMAND", c(255, 122, 85), c(194, 71, 28)),
+        Palette => ("P-00", "COMMAND", c(255, 77, 103), c(169, 24, 48)),
         Find => ("F-01", "SEARCH", c(91, 184, 255), c(17, 108, 158)),
-        Broadcast => ("T-09", "BROADCAST", c(255, 159, 102), c(169, 76, 20)),
+        Broadcast => ("T-09", "BROADCAST", c(255, 107, 130), c(163, 30, 55)),
         Save => ("W-03", "SESSION", c(154, 217, 139), c(61, 122, 49)),
-        _ => ("0x", "TERMINAL", c(42, 212, 192), c(11, 117, 108)),
+        _ => ("NX", "NULL TERMINAL", c(255, 48, 79), c(185, 28, 56)),
     };
     Route {
         code,
@@ -777,5 +780,17 @@ mod tests {
         let backup = route(Backup).color(true);
         assert_ne!(hosts, backup);
         assert_eq!(route(Ssh).code, "C-01");
+    }
+
+    #[test]
+    fn header_labels_derive_from_single_version_source() {
+        let source = include_str!("chrome.rs");
+        assert!(source.contains("xterm_core::VERSION"));
+        assert!(!source.contains("v1.0."));
+        assert!(!source.contains("0xTerm · 1.0."));
+        // Junction dark primary is the saturated signal red, not orange/teal.
+        let p = Ink::new(true);
+        assert!(p.primary.r() > 230 && p.primary.g() < 90 && p.primary.b() < 110);
+        assert_ne!(p.live, p.primary, "live semantic stays teal");
     }
 }

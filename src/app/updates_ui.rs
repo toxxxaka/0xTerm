@@ -343,7 +343,7 @@ pub(super) fn update_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.;
                     ui.label(RichText::new("0xTerm").font(design::display(24.)).color(ink.text));
-                    design::badge(ui, env!("CARGO_PKG_VERSION"), true);
+                    design::badge(ui, xterm_core::VERSION, true);
                     ui.label(RichText::new(if en { "Installed" } else { "Установлено" }).size(design::SMALL).color(ink.muted));
                 });
             });
@@ -955,7 +955,7 @@ pub(super) fn schedule_auto_check(
             let period = (settings.every_hours.max(1) as u64) * 3600;
             loop {
                 let start = std::time::Instant::now();
-                match updates::find_candidate(settings.channel, env!("CARGO_PKG_VERSION")) {
+                match updates::find_candidate(settings.channel, xterm_core::VERSION) {
                     Ok(Some(candidate)) => {
                         let _ = notify.send(format!(
                             "Signed update available: 0xTerm {} (open Updates to review)",

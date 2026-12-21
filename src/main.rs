@@ -53,7 +53,7 @@ fn main() {
         "INFO",
         "startup",
         "process.start",
-        &format!("version {}", env!("CARGO_PKG_VERSION")),
+        &format!("version {}", xterm_core::VERSION),
     );
     if let Err(error) = run() {
         let message = xterm_core::platform::format_error(&error);
@@ -97,12 +97,12 @@ fn run() -> Result<()> {
     if option == Some("--help") || option == Some("-h") {
         println!(
             "0xTerm {}\n\nUsage:\n  xterm [-- COMMAND ...]     Start or attach to the workspace (optionally run COMMAND)\n  xterm --project PATH       Open a project directory or xterm.json manifest\n  xterm --cwd PATH           Start a new pane in the given directory\n  xterm --attach             Attach only to an existing daemon session\n  xterm --list               List panels, tasks and schedules\n  xterm --daemon             Run the PTY daemon in the foreground\n  xterm --stop-daemon        Stop all panels/tasks and stop the daemon\n  xterm --help | --version   Show this help or the version\n\nClosing the window detaches the UI; background sessions keep running.",
-            env!("CARGO_PKG_VERSION")
+            xterm_core::VERSION
         );
         return Ok(());
     }
     if option == Some("--version") || option == Some("-V") {
-        println!("0xTerm {}", env!("CARGO_PKG_VERSION"));
+        println!("0xTerm {}", xterm_core::VERSION);
         return Ok(());
     }
     if option == Some("--verify-update-manifest") {

@@ -162,7 +162,7 @@ impl TerminalApp {
                             let (rect, r) =
                                 ui.allocate_exact_size(egui::vec2(64., 30.), egui::Sense::click());
                             ui.painter()
-                                .rect_filled(rect, 6., color.unwrap_or(chrome::MINT));
+                                .rect_filled(rect, 6., color.unwrap_or(chrome::SIGNAL));
                             if color.is_none() {
                                 ui.painter().rect_stroke(
                                     rect,

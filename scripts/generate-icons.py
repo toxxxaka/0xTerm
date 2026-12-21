@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Generate the 0xTerm icon set (PNG, SVG, ICO, ICNS) with no dependencies."""
+"""Generate the 0xTerm "Null Void" icon set (PNG, SVG, ICO, ICNS) with no deps.
+
+The mark is an "empty-set aperture": a cream zero ring cut by a signal-red
+diagonal blade on a deep ink tile. All shapes are rendered analytically with
+signed-distance functions so the result is deterministic and resolution
+independent; the vector masters in this directory carry the same geometry.
+"""
 from __future__ import annotations
 
 import math
@@ -11,13 +17,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets" / "icons"
 
-MINT = (97, 222, 193)
-MINT_LIGHT = (176, 245, 226)
-BG_TOP = (11, 18, 32)
-BG_BOTTOM = (24, 38, 68)
+INK_TOP = (16, 20, 28)
+INK_BOTTOM = (6, 9, 15)
+EDGE = (42, 51, 65)
+RING_HI = (255, 255, 255)
+RING_LO = (200, 212, 226)
+SIGNAL_HI = (255, 77, 103)
+SIGNAL = (255, 48, 79)
+SIGNAL_LO = (185, 28, 56)
+TILE = (10, 13, 19)
 
 
 def mix(a, b, t):
+    t = max(0.0, min(1.0, t))
     return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
 
 
@@ -43,63 +55,89 @@ def coverage(distance):
 
 
 def blend(dst, src, alpha):
-    return tuple(int(round(dst[i] * (1 - alpha) + src[i] * alpha)) for i in range(3))
+    return tuple(dst[i] * (1 - alpha) + src[i] * alpha for i in range(3))
 
 
-def raster(size=1024):
+def raster(size=1024, small=False):
     pixels = bytearray(size * size * 4)
-    scale = size / 1024.0
+    px_scale = 1024.0 / size
+    # Geometry: (ring radius, ring half stroke, slash half width, slash inset)
+    if small:
+        ring_r, ring_h, slash_hw, slash_a, slash_b = 252.0, 78.0, 68.0, 190.0, 834.0
+        tile_inset, tile_r, border = 0.0, 232.0, False
+        gap_hw = slash_hw + 36.0
+    else:
+        ring_r, ring_h, slash_hw, slash_a, slash_b = 252.0, 58.0, 54.0, 232.0, 792.0
+        tile_inset, tile_r, border = 24.0, 210.0, True
+        gap_hw = slash_hw + 42.0
+    sa, sb = slash_a, slash_b
     for py in range(size):
-        y = (py + 0.5) / scale
+        y = (py + 0.5) * px_scale
         for px in range(size):
-            x = (px + 0.5) / scale
-            # Background tile: rounded square with subtle vertical gradient.
-            bg_d = rounded_rect_sdf(x, y, 512, 512, 492, 492, 196)
-            alpha = coverage(bg_d)
+            x = (px + 0.5) * px_scale
+            tile_d = rounded_rect_sdf(
+                x, y, 512.0, 512.0, 512.0 - tile_inset, 512.0 - tile_inset, tile_r
+            )
+            alpha = coverage(tile_d)
             if alpha <= 0:
                 continue
-            color = mix(BG_TOP, BG_BOTTOM, y / 1024.0)
-            # Faint inner plate gives the glyph more depth.
-            plate_d = rounded_rect_sdf(x, y, 512, 512, 390, 334, 96)
-            if plate_d < 0:
-                color = mix(color, (34, 52, 86), coverage(-plate_d) * 0.45)
-            # Mint border ring.
-            ring_d = abs(rounded_rect_sdf(x, y, 512, 512, 462, 462, 180)) - 16
-            ring = coverage(ring_d)
-            if ring > 0:
-                color = mix(color, MINT, ring)
-            # Prompt chevron ">".
-            chevron = min(
-                segment_distance(x, y, 326, 322, 512, 512),
-                segment_distance(x, y, 512, 512, 326, 702),
-            ) - 48
-            c = coverage(chevron)
-            if c > 0:
-                color = mix(color, MINT_LIGHT, c)
-            # Cursor underscore "_".
-            cursor_d = rounded_rect_sdf(x, y, 664, 676, 104, 28, 24)
-            c = coverage(cursor_d)
-            if c > 0:
-                color = mix(color, MINT, c)
-            idx = (py * size + px) * 4
-            pixels[idx : idx + 4] = bytes((*color, int(round(alpha * 255))))
-    return pixels
+            # Deep ink tile with a subtle diagonal gradient and signal glow.
+            color = mix(INK_TOP, INK_BOTTOM, (x + y) / 2048.0)
+            if not small:
+                glow = max(
+                    0.0, 1.0 - math.hypot(x - 706.0, y - 700.0) / 520.0
+                ) ** 2
+                color = blend(color, SIGNAL_LO, glow * 0.20)
+                border_d = abs(
+                    rounded_rect_sdf(x, y, 512.0, 512.0, 462.0, 462.0, 198.0)
+                ) - 7.0
+                b = coverage(border_d)
+                if b > 0:
+                    color = blend(color, EDGE, b)
+            # Zero ring, masked by a diagonal channel so the red blade floats.
+            ring_d = abs(math.hypot(x - 512.0, y - 512.0) - ring_r) - ring_h
+            gap_d = segment_distance(x, y, sa, 1024.0 - sa, sb, 1024.0 - sb) - gap_hw
+            ring_shape = max(ring_d, -gap_d)
+            r_cov = coverage(ring_shape)
+            if r_cov > 0:
+                ring_col = mix(RING_HI, RING_LO, (x + y) / 2048.0)
+                color = blend(color, ring_col, r_cov)
+            # Signal-red blade through the void.
+            slash_d = (
+                segment_distance(x, y, sa, 1024.0 - sa, sb, 1024.0 - sb) - slash_hw
+            )
+            s_cov = coverage(slash_d)
+            if s_cov > 0:
+                t = ((x - sa) + ((1024.0 - sa) - y)) / (2.0 * (sb - sa))
+                blade = mix(SIGNAL_LO, SIGNAL_HI, 0.35 + 0.65 * t)
+                color = blend(color, blade, s_cov)
+            o = (py * size + px) * 4
+            pixels[o : o + 4] = bytes(
+                (
+                    int(round(color[0])),
+                    int(round(color[1])),
+                    int(round(color[2])),
+                    int(round(alpha * 255)),
+                )
+            )
+    return bytes(pixels)
 
 
-def png_bytes(size, pixels):
-    def chunk(kind, data):
-        return (
-            struct.pack(">I", len(data))
-            + kind
-            + data
-            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-        )
+def chunk(kind, data):
+    return (
+        struct.pack(">I", len(data))
+        + kind
+        + data
+        + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    )
 
-    raw = bytearray()
-    stride = size * 4
+
+def png_bytes(size, rgba):
+    stride = size * 4 + 1
+    raw = bytearray(stride * size)
     for row in range(size):
-        raw.append(0)
-        raw.extend(pixels[row * stride : (row + 1) * stride])
+        raw[row * stride] = 0
+        raw[row * stride + 1 : (row + 1) * stride] = rgba[row * size * 4 : (row + 1) * size * 4]
     return (
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
@@ -126,26 +164,64 @@ def box_downsample(master, master_size, target):
                     b += master[i + 2]
                     a += master[i + 3]
             o = (y * target + x) * 4
-            out[o : o + 4] = bytes(
-                (r // area, g // area, b // area, a // area)
-            )
+            out[o : o + 4] = bytes((r // area, g // area, b // area, a // area))
     return bytes(out)
 
 
-def svg_text():
+def svg_master(small=False):
+    if small:
+        return """<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#C8D4E2"/>
+    </linearGradient>
+    <linearGradient id="blade" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FF4D67"/>
+      <stop offset="0.5" stop-color="#FF304F"/>
+      <stop offset="1" stop-color="#B91C38"/>
+    </linearGradient>
+    <mask id="cut">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <line x1="190" y1="834" x2="834" y2="190" stroke="#000" stroke-width="208" stroke-linecap="round"/>
+    </mask>
+  </defs>
+  <rect width="1024" height="1024" rx="232" fill="#0A0D13"/>
+  <circle cx="512" cy="512" r="252" fill="none" stroke="url(#ring)" stroke-width="156" mask="url(#cut)"/>
+  <line x1="190" y1="834" x2="834" y2="190" stroke="url(#blade)" stroke-width="136" stroke-linecap="round"/>
+</svg>
+"""
     return """<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#0b1220"/>
-      <stop offset="1" stop-color="#182644"/>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#10141C"/>
+      <stop offset="1" stop-color="#06090F"/>
     </linearGradient>
+    <radialGradient id="glow" cx="0.69" cy="0.68" r="0.51">
+      <stop offset="0" stop-color="#B91C38" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#B91C38" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#C8D4E2"/>
+    </linearGradient>
+    <linearGradient id="blade" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FF4D67"/>
+      <stop offset="0.5" stop-color="#FF304F"/>
+      <stop offset="1" stop-color="#B91C38"/>
+    </linearGradient>
+    <mask id="cut">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <line x1="232" y1="792" x2="792" y2="232" stroke="#000" stroke-width="192" stroke-linecap="round"/>
+    </mask>
   </defs>
-  <rect x="20" y="20" width="984" height="984" rx="196" fill="url(#bg)"/>
-  <rect x="122" y="178" width="780" height="668" rx="96" fill="#223456" opacity="0.45"/>
-  <rect x="50" y="50" width="924" height="924" rx="180" fill="none" stroke="#61dec1" stroke-width="32"/>
-  <path d="M326 322 L512 512 L326 702" fill="none" stroke="#b0f5e2" stroke-width="96" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="560" y="648" width="208" height="56" rx="24" fill="#61dec1"/>
+  <rect x="24" y="24" width="976" height="976" rx="210" fill="url(#tile)"/>
+  <rect x="24" y="24" width="976" height="976" rx="210" fill="url(#glow)"/>
+  <rect x="38" y="38" width="948" height="948" rx="198" fill="none" stroke="#2A3341" stroke-width="14"/>
+  <circle cx="512" cy="512" r="252" fill="none" stroke="url(#ring)" stroke-width="116" mask="url(#cut)"/>
+  <line x1="232" y1="792" x2="792" y2="232" stroke="url(#blade)" stroke-width="108" stroke-linecap="round"/>
 </svg>
 """
 
@@ -185,14 +261,16 @@ def write_icns(path, chunks):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    master_size = 1024
-    master = raster(master_size)
+    master = raster(1024, small=False)
+    small = raster(1024, small=True)
     pngs = {}
     for size in (16, 24, 32, 48, 64, 128, 256, 512, 1024):
-        data = png_bytes(size, box_downsample(master, master_size, size))
+        src = small if size <= 32 else master
+        data = png_bytes(size, box_downsample(src, 1024, size))
         pngs[size] = data
         (OUT / f"0xterm-{size}.png").write_bytes(data)
-    (OUT / "0xterm.svg").write_text(svg_text(), encoding="utf-8")
+    (OUT / "0xterm.svg").write_text(svg_master(False), encoding="utf-8")
+    (OUT / "0xterm-small.svg").write_text(svg_master(True), encoding="utf-8")
     write_ico(
         OUT / "0xterm.ico",
         [(size, pngs[size]) for size in (16, 24, 32, 48, 64, 128, 256)],

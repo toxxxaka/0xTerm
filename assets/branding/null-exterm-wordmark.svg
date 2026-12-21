@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 260" width="1024" height="260">
+  <!-- NULL EXTERM wordmark; rendered in-app and as PNG with bundled OFL fonts
+       Fira Code Bold (NULL) and Carlito Bold (EXTERM). -->
+  <polygon points="222,44 234,51 234,65 222,72 210,65 210,51" fill="none" stroke="#FF304F" stroke-width="4"/>
+  <text x="42" y="62" font-family="Fira Code, monospace" font-size="44" font-weight="700" letter-spacing="12" fill="#FF4D67">NULL</text>
+  <text x="36" y="182" font-family="Carlito, sans-serif" font-size="120" font-weight="700" letter-spacing="9" fill="#E8ECF2">EXTERM</text>
+</svg>

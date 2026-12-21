@@ -83,7 +83,7 @@ impl TerminalBackend {
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "xTerm");
-        command.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
+        command.env("TERM_PROGRAM_VERSION", xterm_core::VERSION);
 
         let spec = CommandSpec::from_builder(&command);
         let Reply::Pane(info) = ipc::request(Request::Spawn(spec, size, command_label))

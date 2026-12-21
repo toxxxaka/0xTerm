@@ -10,6 +10,9 @@ use std::{
     path::PathBuf,
 };
 pub mod palette;
+/// Single authoritative product version from the workspace manifest.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub mod platform;
 pub mod security;
 pub mod transport;
@@ -330,5 +333,30 @@ mod wire_tests {
         assert!(
             matches!(receive::<Output>(&mut old.as_slice()).unwrap(),Output::Bytes(v) if v==bytes)
         );
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    /// Every label must come from the workspace manifest. If a stale literal
+    /// ever sneaks in, this test fails before packaging can ship it.
+    #[test]
+    fn single_manifest_version() {
+        let manifest = include_str!("../../../Cargo.toml");
+        let workspace = manifest
+            .split_once("[workspace.package]")
+            .expect("workspace.package section")
+            .1;
+        let line = workspace
+            .lines()
+            .map(str::trim)
+            .find(|l| l.starts_with("version = "))
+            .expect("workspace version");
+        let manifest_version = line.split('"').nth(1).expect("quoted version");
+        assert_eq!(VERSION, manifest_version);
+        assert_eq!(env!("CARGO_PKG_VERSION"), manifest_version);
+        assert!(manifest.contains("version.workspace = true"));
     }
 }

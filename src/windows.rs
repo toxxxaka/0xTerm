@@ -7,15 +7,50 @@
 //! so Start Menu/taskbar grouping and notifications identify 0xTerm.
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::mem::size_of;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETHIGHCONTRAST};
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 const DWMWA_USE_IMMERSIVE_DARK_MODE_PRE_20H1: u32 = 19;
 const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+const DWMWA_BORDER_COLOR: u32 = 34;
+const DWMWA_CAPTION_COLOR: u32 = 35;
+const DWMWA_TEXT_COLOR: u32 = 36;
 const DWMWCP_ROUND: i32 = 2;
 const APP_USER_MODEL_ID: &str = "toxxxaka.0xTerm";
+
+/// Win32 COLORREF is 0x00BBGGRR.
+const fn colorref(r: u8, g: u8, b: u8) -> u32 {
+    r as u32 | (g as u32) << 8 | (b as u32) << 16
+}
+const DARK_CAPTION: u32 = colorref(13, 16, 23); // #0D1017 canvas
+const DARK_TEXT: u32 = colorref(232, 236, 242); // #E8ECF2 primary text
+const DARK_BORDER: u32 = colorref(74, 38, 52); // crimson-tinted frame edge
+const LIGHT_CAPTION: u32 = colorref(243, 240, 235);
+const LIGHT_TEXT: u32 = colorref(29, 33, 41);
+const LIGHT_BORDER: u32 = colorref(190, 142, 154);
+
+/// Respect Windows High Contrast themes: never paint custom caption colours
+/// over a user-selected accessibility scheme.
+fn high_contrast_active() -> bool {
+    let mut hc = HIGHCONTRASTW {
+        cbSize: size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            size_of::<HIGHCONTRASTW>() as u32,
+            &mut hc as *mut _ as *mut core::ffi::c_void,
+            0,
+        )
+    };
+    ok != 0 && (hc.dwFlags & HCF_HIGHCONTRASTON) != 0
+}
 
 fn wide_null(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
@@ -63,6 +98,24 @@ fn apply_window_style(hwnd: HWND, is_dark: bool) {
             &corner as *const _ as *const _,
             size,
         );
+        // Windows 11 native caption: deep ink caption matching the canvas,
+        // light title text and a subtle crimson-edged frame. On older builds
+        // these attributes simply fail and leave the system theme untouched.
+        if !high_contrast_active() {
+            let (caption, text, border) = if is_dark {
+                (DARK_CAPTION, DARK_TEXT, DARK_BORDER)
+            } else {
+                (LIGHT_CAPTION, LIGHT_TEXT, LIGHT_BORDER)
+            };
+            let color_size = size_of::<u32>() as u32;
+            for (attr, color) in [
+                (DWMWA_CAPTION_COLOR, caption),
+                (DWMWA_TEXT_COLOR, text),
+                (DWMWA_BORDER_COLOR, border),
+            ] {
+                DwmSetWindowAttribute(hwnd, attr, &color as *const _ as *const _, color_size);
+            }
+        }
     }
 }
 

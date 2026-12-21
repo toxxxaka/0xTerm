@@ -209,7 +209,7 @@ pub fn create(base: &Path, selection: &Selection, password: Option<&str>) -> Res
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs(),
-        app_version: env!("CARGO_PKG_VERSION").into(),
+        app_version: xterm_core::VERSION.into(),
         encrypted,
         kdf,
         nonce,

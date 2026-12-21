@@ -3,10 +3,10 @@ use alacritty_terminal::grid::Dimensions;
 use egui::{vec2, Align, Align2, Color32, Frame, Layout, Panel, RichText, ScrollArea, Stroke};
 
 /// Brand accents kept as named constants for components outside chrome.
-pub(super) const MINT: Color32 = Color32::from_rgb(42, 212, 192);
-pub(super) const CORAL: Color32 = Color32::from_rgb(255, 122, 85);
-const INK_TILE: Color32 = Color32::from_rgb(11, 16, 22);
-const CREAM: Color32 = Color32::from_rgb(238, 243, 247);
+/// Signal red is the single brand accent; teal remains semantic (live/ok).
+pub(super) const SIGNAL: Color32 = Color32::from_rgb(255, 48, 79);
+const INK_TILE: Color32 = Color32::from_rgb(10, 13, 19);
+const CREAM: Color32 = Color32::from_rgb(232, 236, 242);
 
 const FONTS: &[(&str, &str)] = &[
     ("Consolas", r"C:\Windows\Fonts\consola.ttf"),
@@ -369,56 +369,73 @@ pub(super) fn glyph(ui: &Ui, a: Action, center: egui::Pos2, color: Color32) {
 }
 
 /// Painted brand mark used in the sidebar and empty states. Matches the
-/// application icon: ink tile, cream prompt chevron, coral cursor block and
-/// a teal route keyline.
+/// application icon: an "empty-set" zero ring cut by a signal-red diagonal
+/// blade, set on a deep ink tile. Drawn as vector primitives so it stays
+/// crisp at every DPI and in collapsed-rail mode.
 pub(super) fn brand_mark(ui: &Ui, rect: egui::Rect, radius: u8) {
     let p = ui.painter();
     let s = rect.width().min(rect.height());
+    let c = rect.center();
     p.rect_filled(rect, radius, INK_TILE);
     p.rect_stroke(
         rect,
         radius,
-        Stroke::new(1.25, MINT.gamma_multiply(0.55)),
+        Stroke::new(1.2, Color32::from_rgb(42, 51, 65)),
         egui::StrokeKind::Inside,
     );
-    // top route line with a station node
-    let y = rect.top() + s * 0.24;
-    p.line_segment(
-        [
-            egui::pos2(rect.left() + s * 0.16, y),
-            egui::pos2(rect.left() + s * 0.60, y),
-        ],
-        Stroke::new((s * 0.055).max(1.2), MINT),
+    // A faint signal glow behind the zero ring.
+    p.circle_filled(c, s * 0.36, SIGNAL.gamma_multiply(0.10));
+    // The zero ring, interrupted by the diagonal cut.
+    p.circle_stroke(c, s * 0.255, Stroke::new((s * 0.125).max(1.6), CREAM));
+    let gap = Stroke::new((s * 0.20).max(2.0), INK_TILE);
+    let a = egui::pos2(rect.left() + s * 0.185, rect.top() + s * 0.815);
+    let b = egui::pos2(rect.left() + s * 0.815, rect.top() + s * 0.185);
+    p.line_segment([a, b], gap);
+    // Signal-red blade through the void.
+    p.line_segment([a, b], Stroke::new((s * 0.105).max(1.5), SIGNAL));
+}
+
+/// Original `NULL EXTERM` lockup for the expanded sidebar header. Two-tone
+/// stacked mark: tiny letterspaced crimson `NULL` with a hex node over bold
+/// cream `EXTERM`, so the brand reads clearly beside the icon at 232 px.
+pub(super) fn null_exterm_wordmark(ui: &mut Ui, ink: design::Ink) {
+    let height = 34.;
+    let width = ui.available_width().clamp(72., 104.);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let p = ui.painter();
+    let mut job =
+        egui::text::LayoutJob::simple_singleline("NULL".to_owned(), design::mono(9.5), ink.accent);
+    if let Some(section) = job.sections.first_mut() {
+        section.format.extra_letter_spacing = 2.3;
+    }
+    let galley = ui.painter().fonts_mut(|f| f.layout_job(job));
+    let top = rect.top() + 1.;
+    p.galley(egui::pos2(rect.left(), top), galley.clone(), ink.accent);
+    // Subtle hex-node after NULL: a small outline hexagon.
+    let hx = rect.left() + galley.size().x + 6.;
+    let hy = top + galley.size().y * 0.52;
+    let hr = 3.1;
+    let pts: Vec<egui::Pos2> = (0..6)
+        .map(|i| {
+            let a = std::f32::consts::PI / 6. + i as f32 * std::f32::consts::PI / 3.;
+            egui::pos2(hx + a.cos() * hr, hy + a.sin() * hr)
+        })
+        .collect();
+    p.add(egui::Shape::closed_line(
+        pts,
+        Stroke::new(1.0, ink.accent.gamma_multiply(0.85)),
+    ));
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        "EXTERM".to_owned(),
+        design::display(17.),
+        ink.text,
     );
-    p.circle_filled(
-        egui::pos2(rect.left() + s * 0.66, y),
-        (s * 0.055).max(1.4),
-        MINT,
-    );
-    // prompt chevron
-    let cx = rect.center().x;
-    let cy = rect.center().y + s * 0.10;
-    let stroke = Stroke::new((s * 0.085).max(1.6), CREAM);
-    p.line_segment(
-        [
-            egui::pos2(cx - s * 0.22, cy - s * 0.17),
-            egui::pos2(cx - s * 0.03, cy),
-        ],
-        stroke,
-    );
-    p.line_segment(
-        [
-            egui::pos2(cx - s * 0.03, cy),
-            egui::pos2(cx - s * 0.22, cy + s * 0.17),
-        ],
-        stroke,
-    );
-    // coral cursor
-    let cursor = egui::Rect::from_min_size(
-        egui::pos2(cx + s * 0.02, cy + s * 0.05),
-        vec2(s * 0.22, s * 0.12),
-    );
-    p.rect_filled(cursor, 2, CORAL);
+    if let Some(section) = job.sections.first_mut() {
+        section.format.extra_letter_spacing = 1.7;
+    }
+    let galley = ui.painter().fonts_mut(|f| f.layout_job(job));
+    p.galley(egui::pos2(rect.left(), top + 11.5), galley, ink.text);
+    response.on_hover_text("NULL EXTERM · 0xTerm");
 }
 
 fn button(ui: &mut Ui, a: Action, label: &str, active: bool, action: &mut Option<Action>) {
@@ -710,14 +727,10 @@ impl TerminalApp {
                     };
                     brand_mark(ui, tile, if open { 10 } else { 11 });
                     if open {
-                        ui.label(
-                            RichText::new("0xTerm")
-                                .font(design::display(21.))
-                                .color(ink.text),
-                        );
+                        null_exterm_wordmark(ui, ink);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.label(
-                                RichText::new("v1.0.8")
+                                RichText::new(format!("v{}", xterm_core::VERSION))
                                     .font(design::mono(10.))
                                     .color(ink.subtle),
                             );
@@ -1357,7 +1370,7 @@ impl TerminalApp {
                         }
                     }
                     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                        design::kicker_text(ui, "0xTerm · 1.0.8", ink.subtle);
+                        design::kicker_text(ui, &format!("0xTerm · {}", xterm_core::VERSION), ink.subtle);
                         ui.label(
                             RichText::new(if en {
                                 "Changes apply when saved."

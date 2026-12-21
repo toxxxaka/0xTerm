@@ -760,7 +760,7 @@ pub fn spawn_check(channel: Channel) -> std::sync::mpsc::Receiver<CheckResult> {
     std::thread::Builder::new()
         .name("xterm-update-check".into())
         .spawn(move || {
-            let result = match find_candidate(channel, env!("CARGO_PKG_VERSION")) {
+            let result = match find_candidate(channel, xterm_core::VERSION) {
                 Ok(Some(candidate)) => CheckResult::Update(candidate),
                 Ok(None) => CheckResult::UpToDate,
                 Err(e) => CheckResult::Failed(format!("{e:#}")),
@@ -1247,7 +1247,7 @@ pub fn update_e2e_cli(args: &[String]) -> Result<()> {
     let installed = std::env::var("XTERM_UPDATE_E2E_INSTALLED")
         .ok()
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+        .unwrap_or_else(|| xterm_core::VERSION.to_string());
     let candidate =
         find_candidate(channel, &installed)?.context("No verified newer update is available")?;
     let manifest = candidate.manifest.clone();

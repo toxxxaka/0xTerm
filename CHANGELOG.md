@@ -3,6 +3,18 @@
 All notable changes to 0xTerm are documented here. Versions follow
 `major.minor.patch` and release tags use `v<version>`.
 
+## [1.0.10] (pre-release — physical Windows 11 validation pending)
+
+- **NULL Identity & Crimson Edition**: original "Null Void" empty-set aperture logo and `NULL EXTERM` wordmark; crimson signal palette replaces orange/salmon accents while keeping semantic colours and existing themes/terminal palettes.
+- **Windows 11 chrome**: DWM caption/text/border colours, dark mode and rounded corners with High Contrast respected; native title bar and Snap Layouts kept.
+- **SFTP**: hydrates saved passwords/Keychain identities from the vault (fixing false "password not saved"), resizable persisted split, editable path bars with breadcrumbs/Home, persisted local/remote navigation, aligned sortable columns, Shift/Ctrl and keyboard selection, terminal-here/copy-path/properties actions, and Documents/Home local start.
+- **Single version source**: `xterm_core::VERSION` drives every UI, CLI and updater version label; regression tests added.
+- **Updater**: v1.0.9 Ed25519 manifest protocol, fail-closed verification, rollback and Windows updater E2E preserved.
+
+## [1.0.9] (pre-release)
+
+- Secure signed manifest updater, SFTP history/pause-resume and Junction workspace polish.
+
 ## [1.0.8] (pre-release)
 
 - Route terminal and dialog input separately and decouple terminal zoom from UI scale.

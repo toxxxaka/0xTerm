@@ -628,7 +628,7 @@ impl TerminalApp {
             &app.extras.prefs.activity,
             "launch",
             "app.start",
-            &format!("version {}", env!("CARGO_PKG_VERSION")),
+            &format!("version {}", xterm_core::VERSION),
         );
         Ok(app)
     }

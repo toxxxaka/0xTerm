@@ -1,40 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title desc">
-  <title id="title">0xTerm</title>
-  <desc id="desc">Original 0xTerm application icon: a thick teal terminal chevron and coral cursor block threaded by a deep-teal transit route with a paper station node on an ink rounded-square tile.</desc>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="0.3" y2="1">
-      <stop offset="0" stop-color="#101B23"/>
-      <stop offset="0.55" stop-color="#0B1016"/>
-      <stop offset="1" stop-color="#070B10"/>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#10141C"/>
+      <stop offset="1" stop-color="#06090F"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.4" cy="0.45" r="0.44">
-      <stop offset="0" stop-color="#2AD4C0" stop-opacity="0.12"/>
-      <stop offset="1" stop-color="#2AD4C0" stop-opacity="0"/>
+    <radialGradient id="glow" cx="0.69" cy="0.68" r="0.51">
+      <stop offset="0" stop-color="#B91C38" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#B91C38" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="chevron" x1="0.12" y1="0.05" x2="0.85" y2="0.95">
-      <stop offset="0" stop-color="#63F2E0"/>
-      <stop offset="0.45" stop-color="#2AD4C0"/>
-      <stop offset="1" stop-color="#16B4A2"/>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#C8D4E2"/>
     </linearGradient>
-    <linearGradient id="cursor" x1="0" y1="0" x2="0.55" y2="1">
-      <stop offset="0" stop-color="#FF8468"/>
-      <stop offset="1" stop-color="#FF6B4A"/>
+    <linearGradient id="blade" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FF4D67"/>
+      <stop offset="0.5" stop-color="#FF304F"/>
+      <stop offset="1" stop-color="#B91C38"/>
     </linearGradient>
+    <mask id="cut">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <line x1="232" y1="792" x2="792" y2="232" stroke="#000" stroke-width="192" stroke-linecap="round"/>
+    </mask>
   </defs>
-
-  <!-- ink rounded-square app tile -->
-  <rect width="1024" height="1024" rx="220" fill="url(#tile)"/>
-  <rect width="1024" height="1024" rx="220" fill="url(#glow)"/>
-
-  <!-- wayfinding route: station node -> behind the chevron -> terminates at cursor -->
-  <path d="M170 690 H668" fill="none" stroke="#0B756C" stroke-width="42" stroke-linecap="round"/>
-  <circle cx="170" cy="690" r="34" fill="#F1ECE0"/>
-  <circle cx="170" cy="690" r="14" fill="#0B756C"/>
-
-  <!-- terminal prompt chevron -->
-  <path d="M276 280 L540 512 L276 744" fill="none" stroke="url(#chevron)" stroke-width="150"
-        stroke-linecap="round" stroke-linejoin="round"/>
-
-  <!-- cursor block -->
-  <rect x="668" y="615" width="200" height="150" rx="46" fill="url(#cursor)"/>
+  <rect x="24" y="24" width="976" height="976" rx="210" fill="url(#tile)"/>
+  <rect x="24" y="24" width="976" height="976" rx="210" fill="url(#glow)"/>
+  <rect x="38" y="38" width="948" height="948" rx="198" fill="none" stroke="#2A3341" stroke-width="14"/>
+  <circle cx="512" cy="512" r="252" fill="none" stroke="url(#ring)" stroke-width="116" mask="url(#cut)"/>
+  <line x1="232" y1="792" x2="792" y2="232" stroke="url(#blade)" stroke-width="108" stroke-linecap="round"/>
 </svg>
