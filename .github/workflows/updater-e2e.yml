@@ -34,13 +34,13 @@ jobs:
           $key = Join-Path $env:RUNNER_TEMP "updater-e2e-key.pem"
           $gen = Join-Path $env:RUNNER_TEMP "gen-updater-e2e-key.py"
           $code = @'
-import sys
-from cryptography.hazmat.primitives import serialization as s
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-k = Ed25519PrivateKey.generate()
-open(sys.argv[1], "wb").write(k.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption()))
-print(k.public_key().public_bytes(s.Encoding.Raw, s.PublicFormat.Raw).hex())
-'@
+          import sys
+          from cryptography.hazmat.primitives import serialization as s
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          k = Ed25519PrivateKey.generate()
+          open(sys.argv[1], "wb").write(k.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption()))
+          print(k.public_key().public_bytes(s.Encoding.Raw, s.PublicFormat.Raw).hex())
+          '@
           Set-Content -Path $gen -Value $code -Encoding UTF8
           $pub = (& python $gen $key)
           if ($LASTEXITCODE -ne 0 -or -not $pub) { throw "test key generation failed" }
