@@ -29,6 +29,32 @@ real PTY echo/flood probes are Unix-only because they need `stty`, `cat`,
 `yes`, `head` and `/tmp`. **No Windows performance numbers are claimed in this
 report** because no Windows 11 test host was available for this release.
 
+## v1.0.10 results — NULL Identity & Crimson Edition (no runtime-path rewrite)
+
+Measured on the same Linux x86_64 host with the glibc 2.35-compatible release
+binary (`/data/Projects/.cargo-target/0xTerm-glibc235/release/xterm`). v1.0.10
+changes branding, palette tokens and Windows chrome on top of the existing
+event-driven architecture; no new polling or blocking loops were introduced.
+
+| Probe | Result |
+| --- | --- |
+| Cached frame empty / 33-char / 108-char, µs | 9.7 / 82.6 / 209.6 |
+| Rebuild frame empty / 33-char / 108-char, µs | 50.7 / 211.3 / 429.3 |
+| PTY echo median / p95, µs | 59.2 / 161.7 |
+| 50,000-line flood, ms | 133 |
+| RSS growth while printing / peak, KiB | 31,608 / 52,380 |
+| GUI timing median (hosts / settings / dialog / tabs), ms | 16.9 / 17.5 / 18.4 / 13.7 |
+| Warm window start median / max, ms | 317.5 / 922 |
+| Warm command median / max, ms | 419.5 / 1041 |
+| Idle GUI CPU median / max, % | 0.0 / 0.5 |
+| GUI RSS median, KiB | 114,186 |
+| Exit to process gone median, ms | 116 |
+
+These are single-session Linux/Xvfb measurements and include run-to-run noise
+(the frame numbers differ from the v1.0.7 table partly because the host was
+busy during builds); they are recorded as a baseline, not as a speedup claim.
+Windows 11 performance remains unverified without physical hardware.
+
 ## v1.0.7 results — same workloads before/after the wakeup-coalescing change
 
 Both runs were executed on this host within one day, single process each.
