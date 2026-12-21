@@ -234,9 +234,9 @@ fn wait_for_pid(pid: u32, timeout: Duration) -> bool {
 
 #[cfg(windows)]
 fn process_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0, WAIT_TIMEOUT};
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
     };
     unsafe {
         let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
