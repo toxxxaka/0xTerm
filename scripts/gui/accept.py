@@ -16,6 +16,27 @@ exe = pathlib.Path(os.environ.get("XTERM_EXE", "target/debug/xterm")).resolve()
 assert exe.is_file()
 out = pathlib.Path(tempfile.mkdtemp(prefix="gui-", dir="target")).resolve()
 print("Evidence", out, flush=True)
+def free_port_block(start=24311, count=6):
+    """Pick a free block of loopback ports so suites never collide with other runs."""
+    first = int(os.environ.get("GUI_PORT_BASE", str(start)))
+    for base in range(first, first + 400):
+        held = []
+        try:
+            for port in range(base, base + count):
+                sock = socket.socket()
+                sock.bind(("127.0.0.1", port))
+                held.append(sock)
+            return base
+        except OSError:
+            pass
+        finally:
+            for sock in held:
+                sock.close()
+    raise RuntimeError("no free GUI port block")
+
+
+PORT_BASE = free_port_block()
+os.environ["GUI_PORT_BASE"] = str(PORT_BASE)
 home = out / "home"
 home.mkdir(mode=0o700)
 config = home / "xterm-rs"
@@ -173,12 +194,12 @@ def clipboard():
 
 
 def forwarding():
-    for port in [24313, 24314, 24315]:
+    for port in [PORT_BASE + 2, PORT_BASE + 3, PORT_BASE + 4]:
         with socket.create_connection(("127.0.0.1", port), 3) as s:
-            if port == 24315:
+            if port == PORT_BASE + 4:
                 s.sendall(b"\x05\x01\x00")
                 assert s.recv(2) == b"\x05\x00"
-                s.sendall(b"\x05\x01\x00\x01\x7f\x00\x00\x01" + (24312).to_bytes(2))
+                s.sendall(b"\x05\x01\x00\x01\x7f\x00\x00\x01" + (PORT_BASE + 1).to_bytes(2))
                 assert s.recv(10, socket.MSG_WAITALL)[1] == 0
             b = os.urandom(256)
             s.sendall(b)
@@ -491,7 +512,7 @@ def keychain_sftp():
         folder="Lab", favorite=True, created=1,
     )]))
     (config / "ssh.json").write_text(json.dumps([dict(
-        id=7, name="Key SFTP", host="127.0.0.1", port=24311, user="tester",
+        id=7, name="Key SFTP", host="127.0.0.1", port=PORT_BASE, user="tester",
         identity="", key_id=42, auth="key", folder="Lab",
         forwards=[], socks=None, domains="", reconnect=True,
     )]))
@@ -815,7 +836,7 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
     type_text("tester")
     click(480, 390)
     chord("Control_L+a")
-    type_text("24311")
+    type_text(str(PORT_BASE))
     chord("Return")
     click(525, 470)
     click(514, 560)
@@ -854,9 +875,9 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
                     kind=name,
                     host_id=host["id"],
                     bind="127.0.0.1",
-                    listen=24313 + i,
+                    listen=PORT_BASE + 2 + i,
                     dest_host="127.0.0.1",
-                    dest_port=24312,
+                    dest_port=PORT_BASE + 1,
                     group="Lab",
                 )
                 for i, name in enumerate(("local", "remote", "socks"))

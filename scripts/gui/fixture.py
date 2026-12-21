@@ -1,6 +1,8 @@
 import asyncssh as ssh, asyncio, os, pathlib
 
 base = pathlib.Path(os.environ["XDG_CONFIG_HOME"]) / "xterm-rs"
+PORT_BASE = int(os.environ.get("GUI_PORT_BASE", "24311"))
+SSH_PORT, ECHO_PORT, SOCKS_LOCAL = PORT_BASE, PORT_BASE + 1, PORT_BASE + 3
 remote = base.parent / "remote"
 remote.mkdir(exist_ok=True)
 (remote / "fixture.txt").write_text("sftp test")
@@ -30,10 +32,10 @@ class Test(ssh.SSHServer):
         ).read_bytes()
 
     def connection_requested(self, host, port, *a):
-        return host == "127.0.0.1" and port == 24312
+        return host == "127.0.0.1" and port == ECHO_PORT
 
     def server_requested(self, host, port):
-        return host == "127.0.0.1" and port == 24314
+        return host == "127.0.0.1" and port == SOCKS_LOCAL
 
 
 async def shell(p):
@@ -59,12 +61,14 @@ async def echo(r, w):
 
 async def main():
     key = ssh.generate_private_key("ssh-ed25519")
-    (base / "known_hosts").write_bytes(b"[127.0.0.1]:24311 " + key.export_public_key())
-    await asyncio.start_server(echo, "127.0.0.1", 24312)
+    (base / "known_hosts").write_bytes(
+        f"[127.0.0.1]:{SSH_PORT} ".encode() + key.export_public_key()
+    )
+    await asyncio.start_server(echo, "127.0.0.1", ECHO_PORT)
     await ssh.create_server(
         Test,
         "127.0.0.1",
-        24311,
+        SSH_PORT,
         server_host_keys=[key],
         process_factory=shell,
         sftp_factory=lambda c: ssh.SFTPServer(c, chroot=str(remote)),
