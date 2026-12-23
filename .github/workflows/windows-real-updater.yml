@@ -56,7 +56,7 @@ jobs:
         run: |
           python -m pip install --quiet cryptography
           python scripts/verify-update-manifest.py "$env:REAL_UPDATER_DIR\target-update.json"
-          cargo build --release --locked --bin xterm-update-helper
+          cargo build --locked --bin xterm-update-helper
       - name: Run real Inno Setup updater scenarios (fixed helper + legacy v1.0.10 fallback)
         if: env.SKIP_REAL_UPDATER != '1'
         timeout-minutes: 6
@@ -68,10 +68,11 @@ jobs:
               -BaselineInstaller "$env:REAL_UPDATER_DIR\baseline-setup.exe" `
               -TargetInstaller "$env:REAL_UPDATER_DIR\target-setup.exe" `
               -ManifestPath "$env:REAL_UPDATER_DIR\target-update.json" `
-              -Helper "target\release\xterm-update-helper.exe" `
+              -Helper "target\debug\xterm-update-helper.exe" `
               -WorkDir $work
           } catch {
-            Write-Host "::error title=Real updater validation::$($_.Exception.Message)"
+            $em = ($_.Exception.Message -replace "\r?\n", " | ")
+            Write-Host "::error title=Real updater validation::$em"
             if (Test-Path $work) {
               Get-ChildItem -Recurse $work -File | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
               foreach ($f in @("updater.log","fixed-result.json","legacy-result.json","fixed-install.log","legacy-install.log")) {

@@ -125,7 +125,14 @@ $p = Start-Process -FilePath $Helper -ArgumentList @("--plan", "`"$planA`"") -Pa
 if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; throw "fixed helper did not exit within 180s" }
 $resA = if (Test-Path $resultA) { Get-Content $resultA -Raw | ConvertFrom-Json } else { $null }
 if ($p.ExitCode -ne 0 -or -not $resA -or $resA.status -ne "applied") {
-  throw "fixed helper failed: exit=$($p.ExitCode) result=$(if (Test-Path $resultA) { Get-Content $resultA -Raw } else { '<missing>' }) helperlog=$(Get-Content (Join-Path $WorkDir 'updater.log') -Raw -ErrorAction SilentlyContinue)"
+  $resText = if (Test-Path $resultA) { (Get-Content $resultA -Raw) -replace "\r?\n", " " } else { "<missing>" }
+  $hl = Join-Path $WorkDir "updater.log"
+  $hlText = if (Test-Path $hl) { ((Get-Content $hl -Tail 30) -join " | ") } else { "<no helper log>" }
+  $instLog = if (Test-Path $logA) { ((Get-Content $logA -Tail 30) -join " | ") } else { "<no installer log>" }
+  $msg = "fixed helper failed: exit=$($p.ExitCode) result=$resText helperlog=$hlText installerlog=$instLog"
+  $msg = $msg -replace "\r?\n", " "
+  if ($msg.Length -gt 3000) { $msg = $msg.Substring(0, 3000) }
+  throw $msg
 }
 $vA = Get-Version $fixDir
 if ($vA -ne "0xTerm $targetVersion") { throw "fixed helper installed version mismatch: $vA" }
