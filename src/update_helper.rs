@@ -707,9 +707,23 @@ fn apply(plan: &Plan) -> Result<(), String> {
         .arg("/NORESTART")
         .arg("/CLOSEAPPLICATIONS")
         .arg("/RESTARTAPPLICATIONS=no")
-        .arg("/NORELAUNCH")
-        .arg(format!("/LOG={}", plan.log_path))
-        .arg(format!("/DIR={}", plan.install_dir));
+        .arg("/NORELAUNCH");
+    // Inno Setup documents `/DIR="x:\dirname"` and `/LOG="file"` forms. The
+    // standard Windows argv quoting would produce `"/DIR=x:\dirname"` (the
+    // whole argument quoted), which Inno Setup's command-line parser can
+    // reject for paths with spaces/Unicode. Emit the documented raw form.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let quote = |v: &str| format!("\"{}\"", v.replace('"', ""));
+        cmd.raw_arg(format!("/LOG={}", quote(&plan.log_path)));
+        cmd.raw_arg(format!("/DIR={}", quote(&plan.install_dir)));
+    }
+    #[cfg(not(windows))]
+    {
+        cmd.arg(format!("/LOG={}", plan.log_path));
+        cmd.arg(format!("/DIR={}", plan.install_dir));
+    }
     log_phase(
         plan,
         "installer_launch",

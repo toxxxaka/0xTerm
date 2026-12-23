@@ -60,8 +60,24 @@ jobs:
         if: env.SKIP_REAL_UPDATER != '1'
         shell: pwsh
         run: |
-          ./scripts/validate-real-updater-ci.ps1 `
-            -BaselineInstaller "$env:REAL_UPDATER_DIR\baseline-setup.exe" `
-            -TargetInstaller "$env:REAL_UPDATER_DIR\target-setup.exe" `
-            -ManifestPath "$env:REAL_UPDATER_DIR\target-update.json" `
-            -Helper "target\release\xterm-update-helper.exe"
+          $work = Join-Path $env:RUNNER_TEMP "real-updater-work"
+          try {
+            ./scripts/validate-real-updater-ci.ps1 `
+              -BaselineInstaller "$env:REAL_UPDATER_DIR\baseline-setup.exe" `
+              -TargetInstaller "$env:REAL_UPDATER_DIR\target-setup.exe" `
+              -ManifestPath "$env:REAL_UPDATER_DIR\target-update.json" `
+              -Helper "target\release\xterm-update-helper.exe" `
+              -WorkDir $work
+          } catch {
+            Write-Host "::error title=Real updater validation::$($_.Exception.Message)"
+            if (Test-Path $work) {
+              Get-ChildItem -Recurse $work -File | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+              foreach ($f in @("updater.log","fixed-result.json","legacy-result.json","fixed-install.log","legacy-install.log")) {
+                $p = Join-Path $work $f
+                if (Test-Path $p) { Write-Host "--- $f ---"; Get-Content $p -Tail 80 | Write-Host }
+              }
+              $cfg = Join-Path $env:APPDATA "0xTerm\updates"
+              if (Test-Path (Join-Path $cfg "updater.log")) { Write-Host "--- appdata updater.log ---"; Get-Content (Join-Path $cfg "updater.log") -Tail 80 | Write-Host }
+            }
+            throw
+          }
