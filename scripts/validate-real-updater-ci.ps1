@@ -31,10 +31,21 @@ function Stop-AppsUnder([string]$dir) {
   Start-Sleep -Milliseconds 400
 }
 function Invoke-Python { & python @args; if ($LASTEXITCODE -ne 0) { throw "python failed with exit $LASTEXITCODE" } }
+function Invoke-VersionRaw([string]$exe) {
+  if (-not (Test-Path $exe)) { throw "executable missing: $exe" }
+  $tag = [Guid]::NewGuid().ToString("N")
+  $out = Join-Path $WorkDir "ver-out-$tag.txt"
+  $err = Join-Path $WorkDir "ver-err-$tag.txt"
+  $p = Start-Process -FilePath $exe -ArgumentList "--version" -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+  $stdout = if (Test-Path $out) { Get-Content $out -Raw } else { "" }
+  $stderr = if (Test-Path $err) { Get-Content $err -Raw } else { "" }
+  if ($null -eq $stdout) { $stdout = "" }
+  if ($null -eq $stderr) { $stderr = "" }
+  if ($p.ExitCode -ne 0) { throw "installed 0xTerm.exe --version failed exit=$($p.ExitCode) out='$("\$stdout".Trim())' err='$("\$stderr".Trim())'" }
+  return "$stdout$stderr".Trim()
+}
 function Get-Version([string]$dir) {
-  $out = & (Join-Path $dir "0xTerm.exe") --version
-  if ($LASTEXITCODE -ne 0) { throw "installed 0xTerm.exe --version failed" }
-  return "$out".Trim()
+  return Invoke-VersionRaw (Join-Path $dir "0xTerm.exe")
 }
 function Install-Baseline([string]$dir, [string]$tag) {
   $log = Join-Path $WorkDir "$tag-baseline-install.log"
@@ -141,12 +152,13 @@ $pB = Start-Process -FilePath $legacyHelper -ArgumentList @("--plan", "`"$planB`
 $deadline = (Get-Date).AddSeconds(150)
 $installed = $false
 while ((Get-Date) -lt $deadline) {
-  $ver = & (Join-Path $legacyDir "0xTerm.exe") --version 2>$null
-  if ("$ver".Trim() -eq "0xTerm $targetVersion") { $installed = $true; break }
+  $ver = $null
+  try { $ver = Invoke-VersionRaw (Join-Path $legacyDir "0xTerm.exe") } catch { $ver = $null }
+  if ($ver -eq "0xTerm $targetVersion") { $installed = $true; break }
   if ($pB.HasExited -and -not (Get-Process -Name "0xTerm" -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($legacyDir, [System.StringComparison]::OrdinalIgnoreCase) })) {
     Start-Sleep -Seconds 2
-    $ver = & (Join-Path $legacyDir "0xTerm.exe") --version 2>$null
-    if ("$ver".Trim() -eq "0xTerm $targetVersion") { $installed = $true }
+    try { $ver = Invoke-VersionRaw (Join-Path $legacyDir "0xTerm.exe") } catch { $ver = $null }
+    if ($ver -eq "0xTerm $targetVersion") { $installed = $true }
     break
   }
   Start-Sleep -Milliseconds 500
