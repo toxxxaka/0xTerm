@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "version": "1.0.11",
+  "channel": "pre",
+  "platform": "windows",
+  "arch": "x86_64",
+  "package_type": "windows-inno-installer",
+  "filename": "0xTerm-v1.0.11-windows-x64-setup.exe",
+  "size": 12238879,
+  "sha256": "a46f65f083fbdd1187fc6452ed1837329838ea2eeae8dcde2105dcebdd602a37",
+  "release_id": 495338746,
+  "release_url": "https://github.com/toxxxaka/0xTerm/releases/tag/v1.0.11",
+  "published_at": "2026-12-23T22:50:15Z",
+  "notes": "# 0xTerm v1.0.11 — Liquid Glass Refinement & Windows Reliability\n\n**Windows x64 pre-release.** Physical Windows 11 desktop acceptance is still\npending; this build is published as a pre-release and is not marked latest.\nWindows compile, real Inno Setup installer upgrade checks, installer/portable\npackaging and updater helper checks run in Windows CI; they do not replace\nmanual Windows 11 hardware acceptance.\n\n- **Accepted Liquid Glass visual foundation preserved**: Solid and Liquid Glass\n  modes, dark/light themes, miniature theme/palette galleries, live font\n  previews and the custom 0xTerm wordmark.\n- **Collapsed sidebar fixed**: all navigation icons, mascot, search and\n  settings controls share the exact rail centerline with aligned hit areas,\n  selection/hover pills and group dividers; crisp device-pixel-snapped icon\n  strokes; scrollbars reserve a gutter and never cover controls.\n- **Mascot quality**: reprocessed from the original artwork with clean\n  anti-aliased matte, no white/blue edge speckles, premultiplied small-size\n  scaling and DPI-aware embedded textures. The left character remains the\n  official application icon.\n- **SFTP**: compact two-row header, slimmer pane chrome and rows giving a\n  larger file browser, Terminal/Esc moved to the left edge, working manual\n  paths, real drag-and-drop, SHA-256 verified large transfers and active queue.\n- **Containers**: clearer card/header/row separation and non-overlapping\n  scrollbar.\n- **Windows updater reliability**: helper copied outside the installation\n  directory before launch, Job Object breakaway fallback, durable phase logs\n  in `updates/updater.log`, failure rollback and automatic reopen, drained\n  installer pipes, and silent-upgrade relaunch fallback so updates from the\n  published v1.0.10 helper can recover. Production Ed25519 verification and\n  the signed update protocol are unchanged.\n\nUse the offline per-user installer or extract the entire portable ZIP and open\n0xTerm.exe. Back up your profile before upgrading. Compare downloads with\nSHA256SUMS.txt. The signed update manifest\n(`0xTerm-v1.0.11-windows-x64-update.json`) is uploaded after publication so\nthe built-in updater can verify the release.\n\nKnown gaps: physical Windows 11 manual acceptance has not been performed\n(Windows Server CI + validation workflow only); Authenticode signing is not\nconfigured; some secondary English/Russian strings remain untranslated; live\ncontainer and tunnel checks are limited to isolated loopback fixtures.\n",
+  "min_version": "1.0.0",
+  "signature": "9836b6633536c2b005a3f7b033dab76812bc6b27ceef52685beb839c007481c89ae95d1f05731e7d61564ae55b692260b1db570938ccfc0df6de32d395500309"
+}
