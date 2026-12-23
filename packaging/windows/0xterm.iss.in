@@ -76,7 +76,7 @@ Name: "{autodesktop}\0xTerm"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{a
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch 0xTerm"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Flags: nowait; Check: RelaunchAfterSilentUpgrade
+Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Flags: nowait shellexec; Check: RelaunchAfterSilentUpgrade
 
 [Code]
 const

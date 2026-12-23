@@ -25,7 +25,7 @@ if ($manifest.sha256 -ne (Get-FileHash $TargetInstaller -Algorithm SHA256).Hash.
 if ($manifest.size -ne (Get-Item $TargetInstaller).Length) { throw "target installer size does not match manifest" }
 
 function Stop-AppsUnder([string]$dir) {
-  Get-Process -Name "0xTerm","xterm","xterm-update-helper" -ErrorAction SilentlyContinue |
+  Get-Process -Name "0xTerm","xterm","xtermd","xterm-update-helper" -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -and $_.Path.StartsWith($dir, [System.StringComparison]::OrdinalIgnoreCase) } |
     ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
   Start-Sleep -Milliseconds 400
@@ -113,12 +113,14 @@ $sentinel = Join-Path $appdata "real-updater-sentinel.json"
 Set-Content -Path $sentinel -Value '{"keep":"0xTerm-user-config"}' -Encoding UTF8
 
 # ---------- Scenario A: fixed helper + production-signed manifest ----------
+Write-Host "STEP: Scenario A baseline install"
 $fixDir = Join-Path $WorkDir "0xTerm Fixed Тест Каталог"
 Install-Baseline $fixDir "fixed"
 $planA = Join-Path $WorkDir "plan-fixed.json"
 $resultA = Join-Path $WorkDir "fixed-result.json"
 $logA = Join-Path $WorkDir "fixed-install.log"
 Write-Plan $fixDir $planA $resultA $logA
+Write-Host "STEP: Scenario A fixed helper apply"
 $p = Start-Process -FilePath $Helper -ArgumentList @("--plan", "`"$planA`"") -Wait -PassThru
 $resA = if (Test-Path $resultA) { Get-Content $resultA -Raw | ConvertFrom-Json } else { $null }
 if ($p.ExitCode -ne 0 -or -not $resA -or $resA.status -ne "applied") {
@@ -127,6 +129,7 @@ if ($p.ExitCode -ne 0 -or -not $resA -or $resA.status -ne "applied") {
 $vA = Get-Version $fixDir
 if ($vA -ne "0xTerm $targetVersion") { throw "fixed helper installed version mismatch: $vA" }
 if ("$($resA.detail)" -notmatch "updated app started") { throw "fixed helper did not confirm restart: $($resA.detail)" }
+Write-Host "STEP: Scenario A waiting for relaunched GUI"
 $guiA = Wait-ForGuiProcess $fixDir 15
 if (-not $guiA) { throw "fixed helper update did not leave a running 0xTerm.exe process under $fixDir" }
 if (-not (Test-Path $sentinel) -or (Get-Content $sentinel -Raw).Trim() -ne '{"keep":"0xTerm-user-config"}') { throw "fixed helper update changed user config" }
@@ -139,6 +142,7 @@ Stop-AppsUnder $fixDir
 Write-Host "PASS Scenario A: fixed helper + real Inno v$targetVersion installer, spaces/Unicode path, restart, version, config, persistent log"
 
 # ---------- Scenario B: legacy published v1.0.10 helper fallback ----------
+Write-Host "STEP: Scenario B baseline install"
 $legacyDir = Join-Path $WorkDir "0xTerm Legacy Тест Каталог"
 Install-Baseline $legacyDir "legacy"
 $legacyHelper = Join-Path $legacyDir "xterm-update-helper.exe"
@@ -148,7 +152,8 @@ $resultB = Join-Path $WorkDir "legacy-result.json"
 $logB = Join-Path $WorkDir "legacy-install.log"
 $env:PLAN_HELPER = $legacyHelper
 Write-Plan $legacyDir $planB $resultB $logB
-$pB = Start-Process -FilePath $legacyHelper -ArgumentList @("--plan", "`"$planB`"") -PassThru
+Write-Host "STEP: Scenario B legacy helper apply"
+$pB = Start-Process -FilePath $legacyHelper -ArgumentList @("--plan", "`"$planB`"") -RedirectStandardOutput (Join-Path $WorkDir "legacy-helper.out") -RedirectStandardError (Join-Path $WorkDir "legacy-helper.err") -PassThru
 $deadline = (Get-Date).AddSeconds(150)
 $installed = $false
 while ((Get-Date) -lt $deadline) {
@@ -167,6 +172,7 @@ if (-not $installed) {
   $resB = if (Test-Path $resultB) { Get-Content $resultB -Raw } else { "<missing>" }
   throw "legacy v1.0.10 helper did not complete real v$targetVersion install; result=$resB bytelen=$(if (Test-Path $logB) { (Get-Item $logB).Length } else { 0 })"
 }
+Write-Host "STEP: Scenario B waiting for relaunched GUI"
 $guiB = Wait-ForGuiProcess $legacyDir 20
 if (-not $guiB) {
   $resB = if (Test-Path $resultB) { Get-Content $resultB -Raw } else { "<missing>" }
