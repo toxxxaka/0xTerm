@@ -41,7 +41,7 @@ function Invoke-VersionRaw([string]$exe) {
   $stderr = if (Test-Path $err) { Get-Content $err -Raw } else { "" }
   if ($null -eq $stdout) { $stdout = "" }
   if ($null -eq $stderr) { $stderr = "" }
-  if ($p.ExitCode -ne 0) { throw "installed 0xTerm.exe --version failed exit=$($p.ExitCode) out='$("\$stdout".Trim())' err='$("\$stderr".Trim())'" }
+  if ($p.ExitCode -ne 0) { throw "installed 0xTerm.exe --version failed exit=$($p.ExitCode) out='$($stdout.Trim())' err='$($stderr.Trim())'" }
   return "$stdout$stderr".Trim()
 }
 function Get-Version([string]$dir) {
