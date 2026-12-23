@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-real-updater-${{ github.ref }}
+  group: windows-real-updater-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
