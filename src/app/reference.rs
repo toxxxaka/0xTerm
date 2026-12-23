@@ -19,6 +19,27 @@ pub fn style(ui: &mut Ui) {
             .unwrap_or(None)
     });
     design::style_for(&mut s, dark, compact, theme, accent);
+    // Apply dynamic material tokens (Liquid Glass translucency/highlights) to
+    // windows, menus and dialogs as well as custom-painted panels.
+    let glass = design::glass_active(ui.ctx());
+    if glass {
+        let ink = design::Ink::of(ui);
+        s.visuals.window_fill = ink.raised;
+        s.visuals.window_stroke = egui::Stroke::new(1., ink.border_strong);
+        s.visuals.panel_fill = Color32::TRANSPARENT;
+        s.visuals.window_corner_radius = 16.into();
+        s.visuals.menu_corner_radius = 12.into();
+        s.visuals.window_shadow = egui::epaint::Shadow {
+            offset: [0, 8],
+            blur: 28,
+            spread: 0,
+            color: if dark {
+                Color32::from_rgba_unmultiplied(0, 0, 0, 140)
+            } else {
+                Color32::from_rgba_unmultiplied(30, 50, 80, 40)
+            },
+        };
+    }
     ui.set_style(s);
     design::ensure_fonts(ui.ctx());
 }
@@ -44,7 +65,10 @@ pub fn page_header(ui: &mut Ui, kind: Action, title: &str, right: impl FnOnce(&m
     let color = route.color(dark);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 12.;
-        let (rect, _) = ui.allocate_exact_size(vec2(44., 44.), Sense::hover());
+        // The page action (← Terminal / Esc) lives on the far left so the
+        // primary exit control sits at the screen edge on every workspace.
+        right(ui);
+        let (rect, _) = ui.allocate_exact_size(vec2(40., 40.), Sense::hover());
         let tint = if dark {
             ink.surface.lerp_to_gamma(color, 0.20)
         } else {
@@ -68,7 +92,6 @@ pub fn page_header(ui: &mut Ui, kind: Action, title: &str, right: impl FnOnce(&m
                     .color(ink.text),
             );
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
     });
 }
 

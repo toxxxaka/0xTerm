@@ -3,10 +3,8 @@ use alacritty_terminal::grid::Dimensions;
 use egui::{vec2, Align, Align2, Color32, Frame, Layout, Panel, RichText, ScrollArea, Stroke};
 
 /// Brand accents kept as named constants for components outside chrome.
-/// Signal red is the single brand accent; teal remains semantic (live/ok).
-pub(super) const SIGNAL: Color32 = Color32::from_rgb(255, 48, 79);
-const INK_TILE: Color32 = Color32::from_rgb(10, 13, 19);
-const CREAM: Color32 = Color32::from_rgb(232, 236, 242);
+/// Restrained electric blue is the single brand accent; teal stays semantic.
+pub(super) const SIGNAL: Color32 = Color32::from_rgb(84, 139, 255);
 
 const FONTS: &[(&str, &str)] = &[
     ("Consolas", r"C:\Windows\Fonts\consola.ttf"),
@@ -214,13 +212,24 @@ pub(super) fn hooks(ctx: &egui::Context, p: &Preferences) {
     };
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("scrollback"), scrollback));
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("disable_hooks"), !p.appearance.hooks));
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::unique("semantic-hints"),
+            p.appearance.semantic_hints,
+        )
+    });
     crate::app::management::set_performance_mode(p.appearance.performance);
 }
 
 pub(super) fn glyph(ui: &Ui, a: Action, center: egui::Pos2, color: Color32) {
     let p = ui.painter();
+    // Snap the icon origin to the device-pixel grid so 1px strokes and
+    // right-angle corners stay crisp at 100/125/150/200% scaling.
+    let ppp = ui.ctx().pixels_per_point().max(0.1);
+    let snap = |v: f32| ((v * ppp).floor() + 0.5) / ppp;
+    let center = egui::pos2(snap(center.x), snap(center.y));
     let at = |x: i8, y: i8| center + vec2(x as f32, y as f32);
-    let st = Stroke::new(1.55, color);
+    let st = Stroke::new(1.68, color);
     let line = |x, y, u, v| {
         p.line_segment([at(x, y), at(u, v)], st);
     };
@@ -368,128 +377,241 @@ pub(super) fn glyph(ui: &Ui, a: Action, center: egui::Pos2, color: Color32) {
     }
 }
 
-/// Painted brand mark used in the sidebar and empty states. Matches the
-/// application icon: an "empty-set" zero ring cut by a signal-red diagonal
-/// blade, set on a deep ink tile. Drawn as vector primitives so it stays
-/// crisp at every DPI and in collapsed-rail mode.
-pub(super) fn brand_mark(ui: &Ui, rect: egui::Rect, radius: u8) {
+fn embedded_texture(
+    ctx: &egui::Context,
+    key: &str,
+    bytes: &'static [u8],
+) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique(format!("0xterm-embedded-{key}"));
+    if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(tex);
+    }
+    let decoded = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [decoded.width() as usize, decoded.height() as usize],
+        decoded.as_raw(),
+    );
+    let texture = ctx.load_texture(key, image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+    Some(texture)
+}
+
+/// Official application logo (LEFT character head from original.png). Used for
+/// executable/window/desktop icons and for Updates / About surfaces.
+pub(super) fn brand_mark(ui: &Ui, rect: egui::Rect, _radius: u8) {
+    if let Some(tex) = embedded_texture(
+        ui.ctx(),
+        "0xterm-icon-head",
+        include_bytes!("../../assets/icons/0xterm-256.png"),
+    ) {
+        let p = ui.painter();
+        p.image(
+            tex.id(),
+            rect,
+            egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
+            Color32::WHITE,
+        );
+    } else {
+        // Simple fallback only if decoding were ever to fail.
+        let ink = design::Ink::of(ui);
+        ui.painter().rect_filled(rect, 10, ink.raised);
+        ui.painter().circle_stroke(
+            rect.center(),
+            rect.width() * 0.28,
+            Stroke::new(2., ink.primary),
+        );
+    }
+}
+
+/// Internal application mascot (RIGHT full character from original.png) for
+/// the upper-left branding area. Loaded from embedded PNG bytes so it works
+/// from any working directory. A restrained midnight glass plate + blue rim
+/// keeps the supplied silhouette clearly visible on dark surfaces.
+pub(super) fn mascot_mark(ui: &Ui, rect: egui::Rect, radius: u8) {
+    let ink = design::Ink::of(ui);
+    let dark = ui.visuals().dark_mode;
     let p = ui.painter();
-    let s = rect.width().min(rect.height());
-    let c = rect.center();
-    p.rect_filled(rect, radius, INK_TILE);
+    let blue = Color32::from_rgb(104, 160, 255);
+    let base = if dark {
+        Color32::from_rgb(22, 33, 54)
+    } else {
+        Color32::from_rgb(224, 234, 250)
+    };
+    // Soft drop shape + top-lit plate (no oversized glow).
+    p.rect_filled(
+        rect.translate(vec2(0., 1.5)),
+        radius,
+        Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 80 } else { 24 }),
+    );
+    p.rect_filled(rect, radius, base.lerp_to_gamma(ink.raised, 0.35));
+    let top = egui::Rect::from_min_size(
+        rect.min + vec2(1., 1.),
+        vec2(rect.width() - 2., rect.height() * 0.48),
+    );
+    p.rect_filled(
+        top,
+        radius.saturating_sub(1),
+        Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 16 } else { 70 }),
+    );
     p.rect_stroke(
         rect,
         radius,
-        Stroke::new(1.2, Color32::from_rgb(42, 51, 65)),
+        Stroke::new(1.0, ink.border_strong.lerp_to_gamma(blue, 0.45)),
         egui::StrokeKind::Inside,
     );
-    // A faint signal glow behind the zero ring.
-    p.circle_filled(c, s * 0.36, SIGNAL.gamma_multiply(0.10));
-    // The zero ring, interrupted by the diagonal cut.
-    p.circle_stroke(c, s * 0.255, Stroke::new((s * 0.125).max(1.6), CREAM));
-    let gap = Stroke::new((s * 0.20).max(2.0), INK_TILE);
-    let a = egui::pos2(rect.left() + s * 0.185, rect.top() + s * 0.815);
-    let b = egui::pos2(rect.left() + s * 0.815, rect.top() + s * 0.185);
-    p.line_segment([a, b], gap);
-    // Signal-red blade through the void.
-    p.line_segment([a, b], Stroke::new((s * 0.105).max(1.5), SIGNAL));
+    p.circle_filled(
+        rect.center(),
+        rect.width().min(rect.height()) * 0.42,
+        blue.gamma_multiply(if dark { 0.13 } else { 0.07 }),
+    );
+    let target_px = rect.width() * ui.ctx().pixels_per_point();
+    let (tex_key, tex_bytes): (&str, &'static [u8]) = if target_px <= 144. {
+        (
+            "0xterm-mascot-128",
+            include_bytes!("../../assets/branding/mascot-128.png"),
+        )
+    } else {
+        (
+            "0xterm-mascot-512",
+            include_bytes!("../../assets/branding/mascot.png"),
+        )
+    };
+    if let Some(tex) = embedded_texture(ui.ctx(), tex_key, tex_bytes) {
+        let s = rect.width().min(rect.height());
+        let img_rect =
+            egui::Rect::from_center_size(rect.center() + vec2(0., 0.5), vec2(s * 0.94, s * 0.94));
+        p.image(
+            tex.id(),
+            img_rect,
+            egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
+            Color32::WHITE,
+        );
+    }
 }
 
-/// Original `NULL EXTERM` lockup for the expanded sidebar header. Two-tone
-/// stacked mark: tiny letterspaced crimson `NULL` with a hex node over bold
-/// cream `EXTERM`, so the brand reads clearly beside the icon at 232 px.
-pub(super) fn null_exterm_wordmark(ui: &mut Ui, ink: design::Ink) {
-    let height = 34.;
-    let width = ui.available_width().clamp(72., 104.);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let p = ui.painter();
-    let mut job =
-        egui::text::LayoutJob::simple_singleline("NULL".to_owned(), design::mono(9.5), ink.accent);
-    if let Some(section) = job.sections.first_mut() {
-        section.format.extra_letter_spacing = 2.3;
-    }
-    let galley = ui.painter().fonts_mut(|f| f.layout_job(job));
-    let top = rect.top() + 1.;
-    p.galley(egui::pos2(rect.left(), top), galley.clone(), ink.accent);
-    // Subtle hex-node after NULL: a small outline hexagon.
-    let hx = rect.left() + galley.size().x + 6.;
-    let hy = top + galley.size().y * 0.52;
-    let hr = 3.1;
-    let pts: Vec<egui::Pos2> = (0..6)
-        .map(|i| {
-            let a = std::f32::consts::PI / 6. + i as f32 * std::f32::consts::PI / 3.;
-            egui::pos2(hx + a.cos() * hr, hy + a.sin() * hr)
-        })
-        .collect();
-    p.add(egui::Shape::closed_line(
-        pts,
-        Stroke::new(1.0, ink.accent.gamma_multiply(0.85)),
-    ));
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        "EXTERM".to_owned(),
-        design::display(17.),
-        ink.text,
+/// Coherent `0xTerm` wordmark: ASCII digit zero + lowercase x + capital T,
+/// one display face, identical baseline, no trailing ornament. `0x` is tinted
+/// with the active theme's primary accent and `Term` uses primary text.
+pub(super) fn app_wordmark(ui: &mut Ui, ink: design::Ink) {
+    let mut job = egui::text::LayoutJob::default();
+    let format = |color: Color32| egui::TextFormat {
+        font_id: design::display(21.),
+        color,
+        extra_letter_spacing: 0.1,
+        ..Default::default()
+    };
+    job.append(
+        "0x",
+        0.0,
+        format(
+            ink.primary
+                .lerp_to_gamma(Color32::from_rgb(132, 188, 255), 0.35),
+        ),
     );
-    if let Some(section) = job.sections.first_mut() {
-        section.format.extra_letter_spacing = 1.7;
-    }
+    job.append("Term", 0.0, format(ink.text));
     let galley = ui.painter().fonts_mut(|f| f.layout_job(job));
-    p.galley(egui::pos2(rect.left(), top + 11.5), galley, ink.text);
-    response.on_hover_text("NULL EXTERM · 0xTerm");
+    let w = galley.size().x;
+    let (rect, response) = ui.allocate_exact_size(vec2(w, 34.), Sense::hover());
+    let pos = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.);
+    ui.painter().galley(pos, galley, ink.text);
+    response.on_hover_text("0xTerm");
 }
 
 fn button(ui: &mut Ui, a: Action, label: &str, active: bool, action: &mut Option<Action>) {
     let compact = label.is_empty();
     let ink = design::Ink::of(ui);
     let route = design::route(a).color_ui(ui);
-    let (r, response) = ui.allocate_exact_size(
+    let (row_rect, response) = ui.allocate_exact_size(
         vec2(
-            if compact { 34. } else { ui.available_width() },
+            if compact {
+                ui.available_width().min(40.)
+            } else {
+                ui.available_width()
+            },
             if compact { 34. } else { 29. },
         ),
         Sense::click(),
     );
+    // Collapsed rail: full-width hit/swallow row with the visual pill and
+    // icon centered on the rail's exact horizontal centerline.
+    let r = if compact {
+        egui::Rect::from_center_size(row_rect.center(), vec2(34., 34.))
+    } else {
+        row_rect
+    };
     let hover = design::tween(ui, response.id.with("hover"), response.hovered());
     let selected = design::tween(ui, response.id.with("active"), active);
     let mix = |x: Color32, y: Color32, t: f32| x.lerp_to_gamma(y, t);
-    if hover > 0. || selected > 0. {
+    let pill_r = 10;
+    if selected > 0.02 && active {
+        // Restrained luminous halo behind the selected glass pill.
         ui.painter().rect_filled(
-            r,
-            design::RADIUS,
-            mix(mix(ink.rail, ink.hover, hover), ink.selected, selected),
+            r.expand(2.5),
+            pill_r + 2,
+            ink.primary.gamma_multiply(0.09 * selected),
         );
     }
-    if active {
-        let bar =
-            egui::Rect::from_center_size(egui::pos2(r.left() + 1.5, r.center().y), vec2(3., 18.));
-        ui.painter().rect_filled(bar, 1.5, route);
+    if hover > 0. || selected > 0. {
+        let fill = mix(
+            mix(ink.rail, ink.hover, hover * 0.85),
+            ink.selected,
+            selected,
+        );
+        ui.painter().rect_filled(r, pill_r, fill);
+        if selected > 0.02 {
+            // Top-lit glass gradient: a lighter upper half and a thin sheen.
+            let top = egui::Rect::from_min_size(
+                r.min + vec2(1., 1.),
+                vec2(r.width() - 2., r.height() * 0.44),
+            );
+            ui.painter().rect_filled(
+                top,
+                pill_r.saturating_sub(1),
+                Color32::from_rgba_unmultiplied(255, 255, 255, (16. * selected) as u8),
+            );
+            ui.painter().rect_stroke(
+                r,
+                pill_r,
+                Stroke::new(
+                    1.,
+                    ink.primary
+                        .lerp_to_gamma(Color32::WHITE, 0.28)
+                        .gamma_multiply(0.62 * selected),
+                ),
+                egui::StrokeKind::Inside,
+            );
+        }
     }
     if response.has_focus() {
         ui.painter().rect_stroke(
             r,
-            design::RADIUS,
+            pill_r,
             Stroke::new(1.5, ink.primary),
             egui::StrokeKind::Inside,
         );
     }
     let icon_color = mix(
-        mix(ink.muted, route, if active { 1. } else { 0.65 * hover }),
-        ink.selected.lerp_to_gamma(route, 0.35),
+        mix(
+            ink.muted.lerp_to_gamma(ink.text, 0.20),
+            route,
+            if active { 1. } else { 0.50 * hover },
+        ),
+        ink.primary.lerp_to_gamma(Color32::WHITE, 0.42),
         selected,
     );
     glyph(
         ui,
         a,
         if compact {
-            r.center()
+            row_rect.center()
         } else {
-            r.left_center() + vec2(20., 0.)
+            r.left_center() + vec2(22., 0.)
         },
-        if active { route } else { icon_color },
+        icon_color,
     );
     if !compact {
         ui.painter_at(r).text(
-            r.left_center() + vec2(40., 0.),
+            r.left_center() + vec2(42., 0.),
             Align2::LEFT_CENTER,
             label,
             if active {
@@ -544,20 +666,39 @@ fn nav_section(ui: &mut Ui, name: &str) {
     ui.add_space(0.);
 }
 
+/// Centered short divider used between collapsed-rail icon groups.
+fn compact_divider(ui: &mut Ui, ink: design::Ink) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.), Sense::hover());
+    let cx = rect.center().x;
+    ui.painter().hline(
+        (cx - 12.)..=(cx + 12.),
+        rect.center().y,
+        Stroke::new(1., ink.border.gamma_multiply(0.75)),
+    );
+}
+
 fn palette_trigger(ui: &mut Ui, compact: bool, en: bool, action: &mut Option<Action>) {
     let ink = design::Ink::of(ui);
     if compact {
-        let (r, response) = ui.allocate_exact_size(vec2(30., 30.), Sense::click());
+        let (row, response) =
+            ui.allocate_exact_size(vec2(ui.available_width().min(40.), 32.), Sense::click());
+        let r = egui::Rect::from_center_size(row.center(), vec2(32., 30.));
         let hover = design::tween(ui, response.id.with("hover"), response.hovered());
         if hover > 0. {
             ui.painter()
-                .rect_filled(r, design::RADIUS, ink.rail.lerp_to_gamma(ink.hover, hover));
+                .rect_filled(r, 9, ink.control.lerp_to_gamma(ink.hover, hover));
+            ui.painter().rect_stroke(
+                r,
+                9,
+                Stroke::new(1., ink.border.lerp_to_gamma(ink.border_strong, hover)),
+                egui::StrokeKind::Inside,
+            );
         }
         glyph(
             ui,
             Find,
-            r.center(),
-            ink.muted.lerp_to_gamma(ink.accent, hover),
+            row.center(),
+            ink.muted.lerp_to_gamma(ink.accent, 0.85 * hover),
         );
         if response.clicked() {
             *action = Some(Palette);
@@ -582,13 +723,13 @@ fn palette_trigger(ui: &mut Ui, compact: bool, en: bool, action: &mut Option<Act
         ink.border
     };
     let p = ui.painter();
-    p.rect_filled(r, design::RADIUS, fill);
-    p.rect_stroke(
-        r,
-        design::RADIUS,
-        Stroke::new(1., stroke),
-        egui::StrokeKind::Inside,
+    p.rect_filled(r, 10, fill);
+    let sheen = egui::Rect::from_min_size(
+        r.min + vec2(1., 1.),
+        vec2(r.width() - 2., r.height() * 0.46),
     );
+    p.rect_filled(sheen, 9, Color32::from_rgba_unmultiplied(255, 255, 255, 9));
+    p.rect_stroke(r, 10, Stroke::new(1., stroke), egui::StrokeKind::Inside);
     glyph(ui, Find, r.left_center() + vec2(17., 0.), ink.muted);
     let mut label = egui::text::LayoutJob::simple_singleline(
         if en {
@@ -627,17 +768,335 @@ enum SettingsSection {
     Diagnostics = 5,
 }
 
+fn gallery_card_shell(
+    ui: &mut Ui,
+    width: f32,
+    height: f32,
+    active: bool,
+    hovered: bool,
+    fill: Color32,
+    ink: design::Ink,
+) -> (egui::Rect, egui::Response) {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let p = ui.painter();
+    if active {
+        p.rect_filled(rect.expand(2.), 14, ink.primary.gamma_multiply(0.14));
+    }
+    p.rect_filled(rect, 12, fill);
+    p.rect_stroke(
+        rect,
+        12,
+        Stroke::new(
+            if active { 2. } else { 1. },
+            if active {
+                ink.primary
+            } else if hovered {
+                ink.border_strong
+            } else {
+                ink.border
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    (rect, response)
+}
+
+fn selected_check(p: &egui::Painter, rect: egui::Rect, active: bool, ink: design::Ink) {
+    if !active {
+        return;
+    }
+    let c = rect.right_top() + vec2(-14., 14.);
+    p.circle_filled(c, 7., ink.primary);
+    p.circle_filled(c, 2.6, Color32::WHITE);
+}
+
+fn theme_gallery_card(
+    ui: &mut Ui,
+    theme: session::AppTheme,
+    active: bool,
+    en: bool,
+    width: f32,
+) -> bool {
+    let ink = design::Ink::of(ui);
+    let p2 = design::Ink::for_theme(theme, theme.dark());
+    let height = 166.;
+    let (rect, response) = gallery_card_shell(ui, width, height, active, false, p2.card, ink);
+    let hovered = response.hovered();
+    let p = ui.painter();
+    if hovered && !active {
+        p.rect_stroke(
+            rect,
+            12,
+            Stroke::new(1., ink.border_strong),
+            egui::StrokeKind::Inside,
+        );
+    }
+    // top light sheen
+    p.rect_filled(
+        egui::Rect::from_min_size(rect.min + vec2(1., 1.), vec2(width - 2., 24.)),
+        11,
+        Color32::from_rgba_unmultiplied(255, 255, 255, if theme.dark() { 10 } else { 70 }),
+    );
+    // Miniature application window representing the actual theme tokens.
+    let mini = egui::Rect::from_min_size(rect.min + vec2(10., 10.), vec2(width - 20., 96.));
+    p.rect_filled(mini, 7, p2.canvas);
+    p.rect_stroke(
+        mini,
+        7,
+        Stroke::new(1., p2.border),
+        egui::StrokeKind::Inside,
+    );
+    let bar = egui::Rect::from_min_size(mini.min, vec2(mini.width(), 15.));
+    p.rect_filled(bar, 7, p2.rail);
+    for (i, c) in [p2.live, p2.warn, p2.danger].iter().enumerate() {
+        p.circle_filled(
+            egui::pos2(bar.left() + 9. + i as f32 * 6.5, bar.center().y),
+            2.0,
+            *c,
+        );
+    }
+    p.rect_filled(
+        egui::Rect::from_center_size(bar.center(), vec2(38., 4.)),
+        2,
+        p2.muted.gamma_multiply(0.55),
+    );
+    let side = egui::Rect::from_min_size(mini.min + vec2(0., 15.), vec2(36., mini.height() - 15.));
+    p.rect_filled(side, 0, p2.rail);
+    p.rect_filled(
+        egui::Rect::from_min_size(side.min + vec2(5., 8.), vec2(26., 9.)),
+        3,
+        p2.selected,
+    );
+    p.rect_filled(
+        egui::Rect::from_min_size(side.min + vec2(6., 10.5), vec2(3., 4.)),
+        1,
+        p2.primary,
+    );
+    for i in 0..3 {
+        p.rect_filled(
+            egui::Rect::from_min_size(
+                side.min + vec2(7., 25. + i as f32 * 10.),
+                vec2(22. - i as f32 * 4., 3.),
+            ),
+            1.5,
+            p2.muted.gamma_multiply(0.55),
+        );
+    }
+    let content = egui::Rect::from_min_size(
+        mini.min + vec2(42., 22.),
+        vec2(mini.width() - 50., mini.height() - 28.),
+    );
+    p.rect_filled(content, 4, p2.surface);
+    p.rect_stroke(
+        content,
+        4,
+        Stroke::new(1., p2.border),
+        egui::StrokeKind::Inside,
+    );
+    // Code-like token rows using actual theme colours.
+    let rows: &[(f32, f32, Color32)] = &[
+        (7., 34., p2.primary),
+        (7., 22., p2.muted),
+        (21., 40., p2.accent),
+        (13., 30., p2.live),
+        (7., 46., p2.text.gamma_multiply(0.78)),
+        (15., 26., p2.warn),
+        (7., 34., p2.muted),
+    ];
+    for (i, (x, w, c)) in rows.iter().enumerate() {
+        if i >= 6 {
+            break;
+        }
+        p.rect_filled(
+            egui::Rect::from_min_size(content.min + vec2(*x, 6. + i as f32 * 9.), vec2(*w, 4.)),
+            2,
+            *c,
+        );
+    }
+    p.rect_filled(
+        egui::Rect::from_min_size(content.max - vec2(32., 16.), vec2(25., 8.)),
+        3,
+        p2.primary,
+    );
+    // Name + badge + swatches
+    p.text(
+        rect.min + vec2(12., 113.),
+        Align2::LEFT_TOP,
+        theme.label(),
+        design::display(13.),
+        p2.text,
+    );
+    p.text(
+        rect.right_top() + vec2(-12., 115.),
+        Align2::RIGHT_TOP,
+        if theme.dark() {
+            if en {
+                "Dark"
+            } else {
+                "Тёмная"
+            }
+        } else if en {
+            "Light"
+        } else {
+            "Светлая"
+        },
+        design::mono(9.),
+        p2.muted,
+    );
+    for (i, c) in [
+        p2.canvas, p2.raised, p2.primary, p2.accent, p2.live, p2.text,
+    ]
+    .iter()
+    .enumerate()
+    {
+        let x = rect.left() + 12. + i as f32 * 19.;
+        p.rect_filled(
+            egui::Rect::from_min_size(egui::pos2(x, rect.top() + 139.), vec2(15., 11.)),
+            3,
+            *c,
+        );
+    }
+    selected_check(p, rect, active, ink);
+    response.clicked()
+}
+
+fn palette_gallery_card(
+    ui: &mut Ui,
+    scheme: colors::Scheme,
+    active: bool,
+    _en: bool,
+    width: f32,
+) -> bool {
+    let ink = design::Ink::of(ui);
+    let height = 166.;
+    let (rect, response) = gallery_card_shell(ui, width, height, active, false, ink.card, ink);
+    let hovered = response.hovered();
+    let p = ui.painter();
+    if hovered && !active {
+        p.rect_stroke(
+            rect,
+            12,
+            Stroke::new(1., ink.border_strong),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let (bg, fg) = scheme.palette();
+    let ansi = scheme.ansi();
+    let a = |i: usize| -> Color32 {
+        ansi.map(|x| Color32::from_rgb(x[i].r, x[i].g, x[i].b))
+            .unwrap_or(fg.gamma_multiply(0.7))
+    };
+    let mini = egui::Rect::from_min_size(rect.min + vec2(10., 10.), vec2(width - 20., 100.));
+    p.rect_filled(mini, 7, bg);
+    p.rect_stroke(
+        mini,
+        7,
+        Stroke::new(1., fg.gamma_multiply(0.18)),
+        egui::StrokeKind::Inside,
+    );
+    let mono = design::mono(8.2);
+    let x0 = mini.left() + 8.;
+    let line_h = 14.5;
+    let y0 = mini.top() + 12.;
+    p.text(
+        egui::pos2(x0, y0),
+        Align2::LEFT_TOP,
+        "user@0xTerm:~$",
+        mono.clone(),
+        a(2),
+    );
+    p.text(
+        egui::pos2(x0 + 70., y0),
+        Align2::LEFT_TOP,
+        "cargo test",
+        mono.clone(),
+        fg,
+    );
+    p.rect_filled(
+        egui::Rect::from_min_size(egui::pos2(x0 + 116., y0 + 1.), vec2(5., 9.)),
+        1,
+        fg,
+    );
+    p.text(
+        egui::pos2(x0, y0 + line_h),
+        Align2::LEFT_TOP,
+        "running 115 tests",
+        mono.clone(),
+        fg.gamma_multiply(0.78),
+    );
+    p.text(
+        egui::pos2(x0 + 82., y0 + line_h),
+        Align2::LEFT_TOP,
+        "ok",
+        mono.clone(),
+        a(2),
+    );
+    p.text(
+        egui::pos2(x0, y0 + line_h * 2.),
+        Align2::LEFT_TOP,
+        "error[E0308]:",
+        mono.clone(),
+        a(1),
+    );
+    p.text(
+        egui::pos2(x0, y0 + line_h * 3.),
+        Align2::LEFT_TOP,
+        "ssh ops@10.0.0.8",
+        mono.clone(),
+        a(4),
+    );
+    p.text(
+        egui::pos2(x0, y0 + line_h * 4.),
+        Align2::LEFT_TOP,
+        "/srv/app",
+        mono.clone(),
+        a(6),
+    );
+    p.text(
+        egui::pos2(x0 + 48., y0 + line_h * 4.),
+        Align2::LEFT_TOP,
+        "git:(main)",
+        mono,
+        a(3),
+    );
+    // ANSI swatches (8 primary + 8 bright)
+    for i in 0..8 {
+        let x = rect.left() + 12. + i as f32 * 21.;
+        p.rect_filled(
+            egui::Rect::from_min_size(egui::pos2(x, rect.top() + 135.), vec2(15., 9.)),
+            3,
+            a(i),
+        );
+        p.rect_filled(
+            egui::Rect::from_min_size(egui::pos2(x, rect.top() + 146.), vec2(15., 7.)),
+            3,
+            a(i + 8),
+        );
+    }
+    p.text(
+        rect.min + vec2(12., 114.),
+        Align2::LEFT_TOP,
+        scheme.label(),
+        design::display(13.),
+        ink.text,
+    );
+    p.text(
+        rect.right_top() + vec2(-12., 116.),
+        Align2::RIGHT_TOP,
+        "16 ANSI",
+        design::mono(9.),
+        ink.subtle,
+    );
+    selected_check(p, rect, active, ink);
+    response.clicked()
+}
+
 fn settings_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     let ink = design::Ink::of(ui);
-    Frame::NONE
-        .fill(ink.card)
-        .stroke(Stroke::new(1., ink.border))
-        .corner_radius(design::RADIUS_PANEL)
-        .inner_margin(14)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
-        });
+    design::card_frame(ui, ink.card, ink.border, 14).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui);
+    });
 }
 
 fn pref_row(ui: &mut Ui, title: &str, hint: &str, control: impl FnOnce(&mut Ui)) {
@@ -661,16 +1120,34 @@ fn settings_nav(ui: &mut Ui, label: &str, active: bool) -> bool {
     let sel = design::tween(ui, response.id.with("active"), active);
     let fill = ink
         .surface
-        .lerp_to_gamma(ink.hover, hover)
+        .lerp_to_gamma(ink.hover, hover * 0.9)
         .lerp_to_gamma(ink.selected, sel);
     if active || response.hovered() {
-        ui.painter().rect_filled(r, design::RADIUS, fill);
+        if active {
+            ui.painter()
+                .rect_filled(r.expand(2.), 12, ink.primary.gamma_multiply(0.08 * sel));
+        }
+        ui.painter().rect_filled(r, 10, fill);
     }
     if active {
         ui.painter().rect_filled(
-            egui::Rect::from_center_size(egui::pos2(r.left() + 2., r.center().y), vec2(3., 18.)),
-            1.5,
-            ink.primary,
+            egui::Rect::from_min_size(
+                r.min + vec2(1., 1.),
+                vec2(r.width() - 2., r.height() * 0.42),
+            ),
+            9,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 12),
+        );
+        ui.painter().rect_stroke(
+            r,
+            10,
+            Stroke::new(
+                1.,
+                ink.primary
+                    .lerp_to_gamma(Color32::WHITE, 0.28)
+                    .gamma_multiply(0.6),
+            ),
+            egui::StrokeKind::Inside,
         );
     }
     if response.has_focus() {
@@ -704,7 +1181,15 @@ impl TerminalApp {
         let wide = ui.available_width() >= if self.extras.blocks { 960. } else { 720. };
         if self.extras.prefs.appearance.sidebar {
             let mut expanded = wide && !self.extras.prefs.appearance.compact_rail;
-            let surface = Frame::NONE.fill(ink.rail).inner_margin(10);
+            let glass = design::glass_active(ui.ctx());
+            let surface = if glass {
+                Frame::NONE
+                    .fill(ink.rail)
+                    .stroke(Stroke::new(1., ink.border.gamma_multiply(0.55)))
+                    .inner_margin(10)
+            } else {
+                Frame::NONE.fill(ink.rail).inner_margin(10)
+            };
             let rail = Panel::left("compact")
                 .exact_size(60.)
                 .resizable(false)
@@ -717,17 +1202,34 @@ impl TerminalApp {
             let mut toggle = false;
             Panel::show_switched(ui, &mut expanded, rail, full, |ui, open| {
                 ui.spacing_mut().item_spacing.y = 1.;
+                // Sidebar's floating scrollbar sits in the right frame margin in
+                // collapsed mode (never shifting the icon centerline); expanded
+                // mode reserves a consistent 8 px right gutter.
+                ui.style_mut().spacing.scroll.floating_allocated_width = 0.0;
+                let nav_width = if open {
+                    (ui.available_width() - 8.).max(120.)
+                } else {
+                    ui.available_width()
+                };
                 ui.horizontal(|ui| {
-                    ui.set_height(36.);
-                    ui.spacing_mut().item_spacing.x = 10.;
-                    let (tile, logo) = if open {
-                        ui.allocate_exact_size(vec2(34., 34.), Sense::click())
-                    } else {
-                        ui.allocate_exact_size(vec2(38., 38.), Sense::click())
-                    };
-                    brand_mark(ui, tile, if open { 10 } else { 11 });
+                    ui.set_height(42.);
                     if open {
-                        null_exterm_wordmark(ui, ink);
+                        ui.set_width(nav_width);
+                    }
+                    ui.spacing_mut().item_spacing.x = 9.;
+                    let (slot, logo) = if open {
+                        ui.allocate_exact_size(vec2(40., 40.), Sense::click())
+                    } else {
+                        ui.allocate_exact_size(vec2(ui.available_width(), 42.), Sense::click())
+                    };
+                    let tile = if open {
+                        slot
+                    } else {
+                        egui::Rect::from_center_size(slot.center(), vec2(38., 38.))
+                    };
+                    mascot_mark(ui, tile, if open { 12 } else { 13 });
+                    if open {
+                        app_wordmark(ui, ink);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.label(
                                 RichText::new(format!("v{}", xterm_core::VERSION))
@@ -738,17 +1240,24 @@ impl TerminalApp {
                     }
                     if logo
                         .on_hover_text(if en {
-                            "Toggle sidebar"
+                            "0xTerm · toggle sidebar"
                         } else {
-                            "Боковая панель"
+                            "0xTerm · боковая панель"
                         })
                         .clicked()
                     {
                         toggle = true;
                     }
                 });
-                ui.add_space(6.);
-                palette_trigger(ui, !open, en, action);
+                ui.add_space(8.);
+                ui.allocate_ui_with_layout(
+                    vec2(nav_width, 34.),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.set_width(nav_width);
+                        palette_trigger(ui, !open, en, action);
+                    },
+                );
                 ui.add_space(2.);
                 let current = self.dialog.as_ref().map(|d| d.kind);
                 let label = |a| if open { page_title(a, en) } else { "" };
@@ -771,8 +1280,10 @@ impl TerminalApp {
                     ui.add_space(2.);
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         ScrollArea::vertical()
+                            .max_width(nav_width)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
+                                ui.set_width(nav_width);
                                 if open {
                                     nav_section(
                                         ui,
@@ -783,7 +1294,7 @@ impl TerminalApp {
                                         },
                                     );
                                 } else {
-                                    ui.separator();
+                                    compact_divider(ui, ink);
                                 }
                                 button(
                                     ui,
@@ -854,7 +1365,7 @@ impl TerminalApp {
                                     if open {
                                         nav_section(ui, name);
                                     } else {
-                                        ui.separator();
+                                        compact_divider(ui, ink);
                                     }
                                     for &a in items {
                                         let active = match a {
@@ -1278,6 +1789,7 @@ impl TerminalApp {
         let mut save = false;
         let mut close = false;
         let mut next = None;
+        let saved_prefs = self.extras.prefs.clone();
         let pref = &mut self.extras.draft;
         let en = pref.appearance.english;
         let ink = design::Ink::of(ui);
@@ -1370,7 +1882,11 @@ impl TerminalApp {
                         }
                     }
                     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                        design::kicker_text(ui, &format!("0xTerm · {}", xterm_core::VERSION), ink.subtle);
+                        ui.label(
+                            RichText::new(format!("0xTerm · v{}", xterm_core::VERSION))
+                                .font(design::mono(10.))
+                                .color(ink.subtle),
+                        );
                         ui.label(
                             RichText::new(if en {
                                 "Changes apply when saved."
@@ -1395,7 +1911,7 @@ impl TerminalApp {
                         match d.index {
                             0 => {
                                 ui.label(
-                                    RichText::new(if en { "Application theme" } else { "Тема приложения" })
+                                    RichText::new(if en { "Application themes" } else { "Темы приложения" })
                                         .font(design::display(design::SECTION))
                                         .color(ink.text),
                                 );
@@ -1408,65 +1924,88 @@ impl TerminalApp {
                                     .size(design::SMALL)
                                     .color(ink.muted),
                                 );
-                                ui.add_space(8.);
-                                let mut theme_changed = false;
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing = vec2(8., 8.);
-                                    for theme in session::AppTheme::ALL {
-                                        let p2 = design::Ink::for_theme(*theme, theme.dark());
-                                        let (rect, response) =
-                                            ui.allocate_exact_size(vec2(142., 54.), Sense::click());
-                                        let active = a.app_theme == *theme;
-                                        let hovered = response.hovered();
-                                        let painter = ui.painter();
-                                        painter.rect_filled(rect, design::RADIUS, p2.canvas);
-                                        painter.rect_stroke(
-                                            rect,
-                                            design::RADIUS,
-                                            Stroke::new(
-                                                if active { 2. } else { 1. },
-                                                if active {
-                                                    ink.primary
-                                                } else if hovered {
-                                                    ink.border_strong
-                                                } else {
-                                                    ink.border
-                                                },
-                                            ),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                        let swatch = egui::Rect::from_min_size(
-                                            rect.min + vec2(10., 11.),
-                                            vec2(22., 22.),
-                                        );
-                                        painter.rect_filled(swatch, 6, p2.primary);
-                                        painter.rect_filled(
-                                            swatch.shrink(6.),
-                                            3,
-                                            p2.on_primary,
-                                        );
-                                        painter.text(
-                                            rect.min + vec2(40., 10.),
-                                            Align2::LEFT_TOP,
-                                            theme.label(),
-                                            design::body(12.5),
-                                            p2.text,
-                                        );
-                                        painter.text(
-                                            rect.min + vec2(40., 27.),
-                                            Align2::LEFT_TOP,
-                                            if theme.dark() { "Dark" } else { "Light" },
-                                            design::mono(9.5),
-                                            p2.muted,
-                                        );
-                                        if active {
-                                            painter.circle_filled(
-                                                rect.right_top() + vec2(-12., 12.),
-                                                3.5,
-                                                p2.primary,
-                                            );
+                                ui.add_space(10.);
+                                settings_card(ui, |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = vec2(8., 8.);
+                                        reference::section(ui, if en { "Appearance material" } else { "Материал интерфейса" });
+                                        for mode in [session::AppearanceMode::Solid, session::AppearanceMode::LiquidGlass] {
+                                            let active = a.appearance_mode == mode;
+                                            let label = if mode == session::AppearanceMode::Solid {
+                                                if en { "Solid" } else { "Обычный" }
+                                            } else {
+                                                mode.label()
+                                            };
+                                            let text = RichText::new(label).size(design::META).color(if active { ink.text } else { ink.muted });
+                                            if ui.add(egui::Button::new(text)
+                                                .fill(if active { ink.selected } else { ink.control })
+                                                .stroke(Stroke::new(1., if active { ink.primary } else { ink.border }))
+                                                .corner_radius(design::RADIUS_CONTROL)
+                                                .min_size(vec2(0., 30.))).clicked()
+                                            {
+                                                a.appearance_mode = mode;
+                                            }
                                         }
-                                        if response.clicked() {
+                                    });
+                                    let glass_mode = a.appearance_mode == session::AppearanceMode::LiquidGlass;
+                                    ui.add_space(4.);
+                                    ui.add_enabled_ui(glass_mode, |ui| {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing = vec2(10., 6.);
+                                            ui.label(RichText::new(if en { "Intensity" } else { "Интенсивность" }).size(design::SMALL).color(ink.muted));
+                                            ui.add_sized([130., 18.], egui::Slider::new(&mut a.glass_intensity, 0..=100).show_value(false));
+                                            ui.label(RichText::new(format!("{}%", a.glass_intensity)).font(design::mono(10.)).color(ink.muted));
+                                            ui.add_space(6.);
+                                            ui.label(RichText::new(if en { "Opacity" } else { "Непрозрачность" }).size(design::SMALL).color(ink.muted));
+                                            ui.add_sized([130., 18.], egui::Slider::new(&mut a.surface_opacity, 60..=100).show_value(false));
+                                            ui.label(RichText::new(format!("{}%", a.surface_opacity)).font(design::mono(10.)).color(ink.muted));
+                                            ui.add_space(6.);
+                                            ui.label(RichText::new(if en { "Softness" } else { "Мягкость" }).size(design::SMALL).color(ink.muted));
+                                            ui.add_sized([120., 18.], egui::Slider::new(&mut a.blur_intensity, 0..=100).show_value(false));
+                                            ui.label(RichText::new(format!("{}%", a.blur_intensity)).font(design::mono(10.)).color(ink.muted));
+                                            ui.checkbox(
+                                                &mut a.glass_fallback,
+                                                if en { "Opaque fallback" } else { "Непрозрачный резерв" },
+                                            );
+                                        });
+                                    });
+                                    if glass_mode && (a.glass_fallback || matches!(a.performance, session::PerformanceMode::BatterySaver | session::PerformanceMode::Compatibility)) {
+                                        ui.label(
+                                            RichText::new(if en {
+                                                "Fallback active: Liquid Glass is rendered as opaque layered surfaces."
+                                            } else {
+                                                "Резервный режим активен: Liquid Glass отображается непрозрачными слоями."
+                                            })
+                                            .size(design::SMALL)
+                                            .color(ink.warn),
+                                        );
+                                    }
+                                    ui.label(
+                                        RichText::new(if en {
+                                            "Solid keeps calm flat Junction surfaces. Liquid Glass adds layered translucent panels, soft shadows, edge highlights and a smooth midnight backdrop; terminal cells stay opaque. True backdrop blur is a Windows 11 DWM Acrylic hint only; on Linux Softness tunes the painted material."
+                                        } else {
+                                            "Обычный режим — спокойные плоские поверхности Junction. Liquid Glass добавляет слоистые полупрозрачные панели, мягкие тени, световые грани и плавный ночной фон; терминал остаётся непрозрачным. Настоящее размытие фона — только подсказка Windows 11 DWM Acrylic; в Linux «Мягкость» настраивает нарисованный материал."
+                                        })
+                                        .size(design::SMALL)
+                                        .color(ink.subtle),
+                                    );
+                                });
+                                // Apply glass live while the draft is being edited.
+                                design::set_glass(ui.ctx(), Some(a));
+                                ui.add_space(10.);
+                                let mut theme_changed = false;
+                                let gallery_w = ui.available_width();
+                                let card_w = if gallery_w >= 820. {
+                                    198.
+                                } else if gallery_w >= 600. {
+                                    182.
+                                } else {
+                                    (gallery_w - 4.).clamp(150., 240.)
+                                };
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = vec2(10., 10.);
+                                    for theme in session::AppTheme::ALL {
+                                        if theme_gallery_card(ui, *theme, a.app_theme == *theme, en, card_w) {
                                             a.app_theme = *theme;
                                             theme_changed = true;
                                         }
@@ -1606,88 +2145,68 @@ impl TerminalApp {
                                     .color(ink.muted),
                                 );
                                 ui.add_space(8.);
+                                let gallery_w = ui.available_width();
+                                let card_w = if gallery_w >= 820. {
+                                    198.
+                                } else if gallery_w >= 600. {
+                                    182.
+                                } else {
+                                    (gallery_w - 4.).clamp(150., 240.)
+                                };
                                 ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing = vec2(7., 7.);
-                                    for s in colors::Scheme::ALL {
-                                        let (bg, fg) = s.palette();
-                                        let (rect, response) =
-                                            ui.allocate_exact_size(vec2(116., 58.), Sense::click());
-                                        let active = *s == pref.theme;
-                                        let hovered = response.hovered();
-                                        let p = ui.painter();
-                                        p.rect_filled(rect, design::RADIUS, bg);
-                                        p.rect_stroke(
-                                            rect,
-                                            design::RADIUS,
-                                            Stroke::new(
-                                                if active { 2. } else { 1. },
-                                                if active {
-                                                    ink.primary
-                                                } else if hovered {
-                                                    ink.border_strong
-                                                } else {
-                                                    ink.border
-                                                },
-                                            ),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                        p.text(
-                                            rect.min + vec2(9., 7.),
-                                            Align2::LEFT_TOP,
-                                            s.label(),
-                                            design::display(11.5),
-                                            fg,
-                                        );
-                                        let ansi = s.ansi();
-                                        for i in 0..8 {
-                                            let c = ansi.map(|x| x[i]).map(|x| Color32::from_rgb(x.r, x.g, x.b)).unwrap_or(fg.gamma_multiply(0.6));
-                                            p.rect_filled(
-                                                egui::Rect::from_min_size(
-                                                    rect.min + vec2(9. + i as f32 * 12., 29.),
-                                                    vec2(9., 9.),
-                                                ),
-                                                2,
-                                                c,
-                                            );
-                                        }
-                                        p.text(
-                                            rect.min + vec2(9., 42.),
-                                            Align2::LEFT_TOP,
-                                            "~/xTerm ❯ cargo",
-                                            design::mono(8.8),
-                                            fg.gamma_multiply(0.82),
-                                        );
-                                        if active {
-                                            p.circle_filled(
-                                                rect.right_top() + vec2(-10., 10.),
-                                                3.2,
-                                                ink.primary,
-                                            );
-                                        }
-                                        if response.clicked() {
-                                            pref.theme = *s;
+                                    ui.spacing_mut().item_spacing = vec2(10., 10.);
+                                    for scheme in colors::Scheme::ALL {
+                                        if palette_gallery_card(ui, *scheme, pref.theme == *scheme, en, card_w) {
+                                            pref.theme = *scheme;
                                         }
                                     }
                                 });
                                 ui.add_space(10.);
                                 settings_card(ui, |ui| {
                                     let (bg, fg) = pref.theme.palette();
+                                    let term_family = ui
+                                        .ctx()
+                                        .data(|d| {
+                                            d.get_temp::<egui::FontFamily>(egui::Id::unique("terminal-family"))
+                                                .unwrap_or(egui::FontFamily::Monospace)
+                                        });
+                                    let term_size = a.font.clamp(8, 32) as f32;
+                                    let term_font = egui::FontId::new(term_size, term_family);
+                                    let ansi = pref.theme.ansi();
+                                    let prompt_color = ansi
+                                        .map(|x| Color32::from_rgb(x[2].r, x[2].g, x[2].b))
+                                        .unwrap_or(fg.gamma_multiply(0.8));
+                                    let path_color = ansi
+                                        .map(|x| Color32::from_rgb(x[4].r, x[4].g, x[4].b))
+                                        .unwrap_or(fg.gamma_multiply(0.8));
                                     Frame::NONE
                                         .fill(bg)
-                                        .corner_radius(design::RADIUS)
+                                        .corner_radius(10)
                                         .inner_margin(egui::Margin::symmetric(14, 12))
                                         .show(ui, |ui| {
                                             ui.set_width(ui.available_width());
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 0.;
+                                                ui.label(RichText::new("ops@0xTerm").font(term_font.clone()).color(prompt_color));
+                                                ui.label(RichText::new(":").font(term_font.clone()).color(fg));
+                                                ui.label(RichText::new("~").font(term_font.clone()).color(path_color));
+                                                ui.label(RichText::new("$ ssh admin@10.0.0.8 /srv/app").font(term_font.clone()).color(fg));
+                                            });
                                             ui.label(
-                                                RichText::new("~/xTerm  ❯ cargo test")
-                                                    .font(design::mono(
-                                                        (a.font.clamp(8, 32) as f32 * 0.9).max(11.),
-                                                    ))
-                                                    .color(fg),
+                                                RichText::new(format!(
+                                                    "{} {}  ·  {}",
+                                                    pref.theme.label(),
+                                                    if en { "terminal palette preview" } else { "предпросмотр палитры" },
+                                                    if en { "ANSI colours untouched" } else { "ANSI-цвета не изменяются" }
+                                                ))
+                                                .font(term_font.clone())
+                                                .color(fg.gamma_multiply(0.7)),
                                             );
                                         });
                                     ui.add_space(10.);
                                     ui.horizontal_wrapped(|ui| {
+                                        let before_ui = a.ui_font.clone();
+                                        let before_term = a.font_family.clone();
                                         ui.vertical(|ui| {
                                             ui.label(RichText::new(if en { "UI font" } else { "Шрифт интерфейса" }).size(design::META).color(ink.muted));
                                             egui::ComboBox::from_id_salt("ui-font")
@@ -1722,7 +2241,28 @@ impl TerminalApp {
                                                     }
                                                 });
                                         });
+                                        if a.ui_font != before_ui || a.font_family != before_term {
+                                            // Live preview with the draft font selection;
+                                            // persisted only when Save is pressed.
+                                            let mut preview_prefs = saved_prefs.clone();
+                                            preview_prefs.appearance.ui_font = a.ui_font.clone();
+                                            preview_prefs.appearance.font_family = a.font_family.clone();
+                                            hooks(ui.ctx(), &preview_prefs);
+                                            ui.ctx().request_repaint();
+                                        }
                                     });
+                                    ui.add_space(8.);
+                                    ui.label(RichText::new(if en { "UI font preview" } else { "Предпросмотр шрифта интерфейса" }).size(design::META).color(ink.muted));
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(
+                                                "0xTerm — The quick brown fox jumps over the lazy dog. Съешь ещё этих мягких французских булок, да выпей чаю. 0123456789",
+                                            )
+                                            .font(design::body(14.))
+                                            .color(ink.text),
+                                        )
+                                        .wrap(),
+                                    );
                                     ui.add_space(8.);
                                     pref_row(
                                         ui,
@@ -1747,9 +2287,9 @@ impl TerminalApp {
                                 ui.add_space(8.);
                                 ui.label(
                                     RichText::new(if en {
-                                        "Fonts are detected from the operating system and applied live after saving. Unicode fallback keeps Cyrillic and box-drawing glyphs available."
+                                        "Fonts are detected from the operating system and previewed live here; the choice is persisted when Save is pressed. Unicode fallback keeps Cyrillic and box-drawing glyphs available."
                                     } else {
-                                        "Шрифты определяются из системы и применяются после сохранения. Резервные глифы сохраняют кириллицу и рамки."
+                                        "Шрифты определяются из системы и предпросматриваются сразу; выбор сохраняется кнопкой «Сохранить». Резервные глифы сохраняют кириллицу и рамки."
                                     })
                                     .size(design::SMALL)
                                     .color(ink.subtle),
@@ -1790,9 +2330,9 @@ impl TerminalApp {
                                         ui,
                                         if en { "UI theme" } else { "Тема интерфейса" },
                                         if en {
-                                            "Warm paper light or deep ink dark."
+                                            "Calm midnight dark or cool slate light."
                                         } else {
-                                            "Тёплая светлая бумага или глубокий тёмный фон."
+                                            "Спокойная тёмная ночь или холодный светлый графит."
                                         },
                                         |ui| {
                                             ui.selectable_value(&mut a.theme_mode, session::ThemeMode::Dark, if en{"Dark"}else{"Тёмная"});
@@ -1899,6 +2439,16 @@ impl TerminalApp {
                                     ui.separator();
                                     ui.checkbox(&mut a.confirm, if en { "Confirm all pastes" } else { "Подтверждать каждую вставку" });
                                     ui.checkbox(&mut a.hooks, if en { "Command Blocks for Bash, Zsh, Fish and PowerShell" } else { "Маркеры Command Blocks для Bash, Zsh, Fish и PowerShell" });
+                                    ui.checkbox(&mut a.semantic_hints, if en { "Optional semantic hints (IP addresses, URLs, paths using default colour only)" } else { "Семантические подсказки (IP-адреса, URL, пути только для стандартного цвета)" });
+                                    ui.label(
+                                        RichText::new(if en {
+                                            "Hints never change terminal bytes and never override ANSI/truecolor output from applications such as Vim, tmux or htop."
+                                        } else {
+                                            "Подсказки не изменяют байты терминала и никогда не переопределяют ANSI/truecolor вывод приложений вроде Vim, tmux и htop."
+                                        })
+                                        .size(design::SMALL)
+                                        .color(ink.subtle),
+                                    );
                                     ui.label(
                                         RichText::new(if en {
                                             "Snippet Run always asks for confirmation. After reconnecting, Command Blocks are rebuilt from daemon history."
@@ -2157,6 +2707,7 @@ impl TerminalApp {
             self.extras.capture = None;
         }
         if close && !save {
+            hooks(ctx, &self.extras.prefs);
             super::configure_style(
                 ctx,
                 self.extras.prefs.appearance.theme_mode,

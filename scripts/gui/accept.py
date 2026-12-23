@@ -7,7 +7,7 @@ Uses a new X server, HOME, shell cwd, daemon, host key and loopback SSH server.
 Never inject input into the developer's desktop. Evidence stays in target/.
 """
 
-import os, subprocess as sp, tempfile, shutil, socket, time, json, pathlib, sys
+import os, subprocess as sp, tempfile, shutil, socket, time, json, pathlib, sys, hashlib
 from Xlib import X, XK, display
 from Xlib.ext import xtest
 from PIL import Image
@@ -147,6 +147,74 @@ def click(x, y):
     wait()
 
 
+def drag(x1, y1, x2, y2, settle=0.6):
+    xtest.fake_input(d, X.MotionNotify, x=x1, y=y1)
+    wait(0.12)
+    xtest.fake_input(d, X.ButtonPress, 1)
+    wait(0.15)
+    steps = 16
+    for i in range(1, steps + 1):
+        xtest.fake_input(d, X.MotionNotify,
+                         x=int(x1 + (x2 - x1) * i / steps),
+                         y=int(y1 + (y2 - y1) * i / steps))
+        d.sync()
+        time.sleep(0.025)
+    wait(0.18)
+    xtest.fake_input(d, X.ButtonRelease, 1)
+    wait(settle)
+
+
+def wheel(x, y, clicks, button=5):
+    xtest.fake_input(d, X.MotionNotify, x=x, y=y)
+    wait(0.08)
+    for _ in range(clicks):
+        xtest.fake_input(d, X.ButtonPress, button)
+        xtest.fake_input(d, X.ButtonRelease, button)
+        d.sync()
+        time.sleep(0.04)
+    wait(0.3)
+
+
+def settings_audit():
+    """Exercise appearance material, gallery selection, save and restart persistence."""
+    (config / "preferences.json").write_text(json.dumps(dict(
+        updates=dict(auto=False),
+        appearance=dict(english=True, close_behavior=2, theme_mode="dark"),
+    )))
+    launch()
+    resize(1360, 870)
+    chord("Control_L+comma")
+    wait(0.6)
+    snap("audit-settings-top")
+    click(774, 294)  # Liquid Glass material
+    wait(0.4)
+    snap("audit-settings-glass-draft")
+    click(945, 520)  # Graphite theme card
+    wait(0.4)
+    snap("audit-settings-theme-draft")
+    wheel(900, 600, 34, 5)
+    snap("audit-settings-bottom")
+    click(1297, 808)  # Save
+    wait(1.0)
+    saved = json.loads((config / "preferences.json").read_text())["appearance"]
+    assert saved["appearance_mode"] == "liquid_glass", saved
+    assert saved["app_theme"] == "graphite", saved
+    snap("audit-settings-saved")
+    close()
+    gui.wait(5)
+    launch()
+    resize(1360, 870)
+    snap("audit-restart")
+    again = json.loads((config / "preferences.json").read_text())["appearance"]
+    assert again["appearance_mode"] == "liquid_glass" and again["app_theme"] == "graphite"
+    chord("Control_L+comma")
+    wait(0.6)
+    snap("audit-restart-settings")
+    close()
+    gui.wait(5)
+    print("settings save and restart persistence passed", flush=True)
+
+
 def close():
     from Xlib.protocol import event
 
@@ -219,8 +287,12 @@ def idle():
             profile = pathlib.Path(tmp)
             prefs = profile / "xterm-rs"
             prefs.mkdir()
+            _appearance = dict(close_behavior=2)
+            if os.environ.get("XTERM_GLASS") == "1":
+                _appearance.update(appearance_mode="liquid_glass", glass_intensity=70,
+                                   surface_opacity=84, blur_intensity=55)
             (prefs / "preferences.json").write_text(json.dumps(
-                dict(appearance=dict(close_behavior=2), updates=dict(auto=False))
+                dict(appearance=_appearance, updates=dict(auto=False))
             ))
             env = dict(os.environ, HOME=tmp, XDG_CONFIG_HOME=tmp, XDG_RUNTIME_DIR=tmp,
                        XDG_STATE_HOME=tmp)
@@ -451,6 +523,12 @@ def gallery():
         launch()
         resize(1360, 870)
         snap("terminal-" + theme)
+        click(30, 31)  # collapse sidebar via mascot toggle
+        wait(0.35)
+        snap("sidebar-collapsed-" + theme)
+        click(30, 31)
+        wait(0.35)
+        snap("sidebar-expanded-" + theme)
         for name, key, _ in pages:
             chord("Escape")
             chord(key)
@@ -472,6 +550,15 @@ def gallery():
                 click(300, 423)
                 wait(0.7)
                 snap("settings-diagnostics-dark")
+                click(315, 383)
+                wait(0.4)
+                snap("shortcuts-dark")
+                resize(780, 640)
+                wait(0.4)
+                snap("shortcuts-small-dark")
+                resize(1360, 870)
+                click(315, 222)
+                wait(0.4)
         chord("Escape")
         if theme == "dark":
             chord("cs+r")
@@ -488,6 +575,33 @@ def gallery():
                 resize(820, 610)
                 snap(name + "-small-dark")
                 resize(1360, 870)
+        close()
+        gui.wait(5)
+    # Liquid Glass captures (dark + light) for visual acceptance.
+    for theme in ("dark", "light"):
+        (config / "preferences.json").write_text(json.dumps(dict(
+            updates=dict(auto=False),
+            appearance=dict(english=True, theme_mode=theme, close_behavior=2,
+                            sidebar=True, appearance_mode="liquid_glass",
+                            glass_intensity=70, surface_opacity=84, blur_intensity=55),
+        )))
+        launch()
+        resize(1360, 870)
+        snap("glass-terminal-" + theme)
+        click(30, 31)
+        wait(0.35)
+        snap("glass-sidebar-collapsed-" + theme)
+        click(30, 31)
+        wait(0.35)
+        chord("Escape")
+        wait(0.2)
+        chord("Control_L+comma")
+        wait(0.8)
+        snap("glass-settings-" + theme)
+        chord("Escape")
+        chord("Control_L+Alt_L+s")
+        wait(0.3)
+        snap("glass-sftp-" + theme)
         close()
         gui.wait(5)
 
@@ -520,18 +634,41 @@ def keychain_sftp():
     (config / "preferences.json").write_text(json.dumps(dict(
         updates=dict(auto=False), appearance=dict(english=True, close_behavior=2),
     )))
+    # Large file for a real active-transfer capture and integrity assertion.
+    big = home / "files" / "big.bin"
+    with big.open("wb") as fh:
+        for _ in range(24):
+            fh.write(os.urandom(1024 * 1024))
+    big_hash = hashlib.sha256(big.read_bytes()).hexdigest()
     log = out / "server.log"
     launch()
     resize(1360, 870)
     chord("Control_L+Alt_L+s")
     wait(0.4)
     snap("keychain-sftp-before")
-    # Connect button: find via screenshot layout (bottom of right connect card).
-    click(875, 616)
+    # Connect button: find via screenshot layout (right connect card).
+    click(881, 358)
     wait(1.5)
     snap("keychain-sftp-connected")
     text = log.read_text()
     assert text.count("public key verification") >= 1, text[-500:]
+    # Manual local path to ~/files and real drag upload of a 24 MiB file.
+    click(590, 208)
+    chord("Control_L+a")
+    type_text(str(home / "files"))
+    chord("Return")
+    wait(0.6)
+    drag(320, 348, 1040, 460, settle=0.05)
+    wait(0.12)
+    snap("keychain-sftp-transfer-active")
+    deadline = time.time() + 25
+    remote_big = home / "remote" / "big.bin"
+    while time.time() < deadline and (not remote_big.exists() or remote_big.stat().st_size != big.stat().st_size):
+        wait(0.1)
+    assert remote_big.exists() and remote_big.stat().st_size == big.stat().st_size, "large transfer failed"
+    assert hashlib.sha256(remote_big.read_bytes()).hexdigest() == big_hash, "file integrity mismatch"
+    snap("keychain-sftp-transfer-done")
+    wait(0.3)
     # Restart application and reconnect using the same saved key_id.
     chord("Control_L+Alt_L+s")
     close()
@@ -540,7 +677,7 @@ def keychain_sftp():
     resize(1360, 870)
     chord("Control_L+Alt_L+s")
     wait(0.4)
-    click(875, 616)
+    click(881, 358)
     wait(1.5)
     snap("keychain-sftp-restarted")
     assert log.read_text().count("public key verification") >= 2, log.read_text()[-500:]
@@ -564,13 +701,22 @@ def exercise():
             ]
         )
     )
+    _appearance = dict(english=True)
+    if os.environ.get("XTERM_GLASS") == "1":
+        _appearance.update(appearance_mode="liquid_glass", glass_intensity=70,
+                           surface_opacity=84, blur_intensity=55)
     (config / "preferences.json").write_text(
-        json.dumps(dict(updates=dict(auto=False), appearance=dict(english=True)))
+        json.dumps(dict(updates=dict(auto=False), appearance=_appearance))
     )
+    (home / "remote" / "sub").mkdir(exist_ok=True)
+    (home / "remote" / "sub" / "deep.txt").write_text("deep\n")
     trusted = (config / "known_hosts").read_bytes()
     (config / "known_hosts").unlink()
     if "--keychain" in sys.argv:
         keychain_sftp()
+        return
+    if "--settings-audit" in sys.argv:
+        settings_audit()
         return
     if "--gallery" in sys.argv:
         gallery()
@@ -960,39 +1106,56 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
     forwarding()
     click(66, 407)  # SFTP sidebar
     wait(0.4)
-    click(871, 611)  # Connect SFTP using the saved vault password
+    snap("sftp-before-connect")
+    click(881, 358)  # Connect SFTP using the saved vault password
     wait(1.5)
     snap("sftp-connected")
-    # Local pane starts in Home (never the install/cwd); open the files folder.
-    click(300, 482)
+    # Manual local path entry: type the absolute home/files folder and Enter.
+    click(590, 208)
+    chord("Control_L+a")
+    type_text(str(files))
     chord("Return")
     wait(0.6)
-    # Select remote fixture.txt and download into the local files folder.
-    click(950, 522)
-    click(951, 305)  # Remote Download
+    snap("sftp-local-path")
+    # Drag upload.txt from the local pane to the remote pane (real DnD upload).
+    drag(320, 348, 1040, 450)
+    wait(1.2)
+    assert (home / "remote" / "upload.txt").read_text() == "Upload test\n", "drag upload failed"
+    # Manual remote relative path entry: "sub" resolves under current "/" and lists deep.txt.
+    click(1100, 208)
+    chord("Control_L+a")
+    type_text("sub")
+    chord("Return")
     wait(0.8)
-    assert (files / "fixture.txt").read_bytes() == (home / "remote" / "fixture.txt").read_bytes()
-    # Local files folder is sorted by name: fixture.txt (y=482), upload.txt (y=522).
-    click(300, 522)
-    click(358, 305)  # Local Upload
-    wait(0.8)
-    assert (home / "remote" / "upload.txt").read_text() == "Upload test\n"
+    snap("sftp-remote-path")
+    # Drag remote deep.txt back to the local files pane (real DnD download).
+    drag(900, 348, 360, 450)
+    wait(1.2)
+    assert (files / "deep.txt").read_text() == "deep\n", "drag download failed"
+    snap("sftp-transferred")
+    # Conflict handling on drag upload: remote "/" now contains upload.txt.
+    click(1100, 208)
+    chord("Control_L+a")
+    type_text("/")
+    chord("Return")
+    wait(0.6)
     (files / "upload.txt").write_text("replacement")
-    click(300, 522)
-    click(358, 305)
-    wait(0.4)
+    # Local files now: deep.txt (y=348), upload.txt (y=374).
+    drag(320, 374, 1040, 450)
+    wait(0.5)
     snap("conflict")
     chord("Escape")
+    wait(0.3)
     assert (home / "remote/upload.txt").read_text() == "Upload test\n"
-    click(300, 522)
-    click(358, 305)
-    wait(0.4)
+    drag(320, 374, 1040, 450)
+    wait(0.5)
     chord("Tab")
     chord("Tab")
     chord("Tab")
     chord("Return")
-    wait(0.7)
+    wait(0.8)
     assert (home / "remote/upload.txt").read_text() == "replacement"
+    snap("sftp")
     snap("sftp")
     resize(1000, 700)
     click(95, 550)  # Logs & diagnostics

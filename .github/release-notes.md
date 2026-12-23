@@ -1,38 +1,33 @@
-# 0xTerm v@VERSION@ — NULL Identity & Crimson Edition
+# 0xTerm v@VERSION@ — Liquid Glass Refinement & Windows Reliability
 
 **Windows x64 pre-release.** Physical Windows 11 desktop acceptance is still
 pending; this build is published as a pre-release and is not marked latest.
-Windows compile, installer/portable packaging and updater helper checks run in
-Windows CI; they do not replace physical Windows 11 acceptance.
+Windows compile, real Inno Setup installer upgrade checks, installer/portable
+packaging and updater helper checks run in Windows CI; they do not replace
+manual Windows 11 hardware acceptance.
 
-- **NULL Identity & Crimson Edition**: original "Null Void" logo (empty-set
-  aperture zero ring cut by a signal-red blade on a deep ink tile), custom
-  `NULL EXTERM` sidebar wordmark with hex accent, saturated crimson brand
-  palette across chrome/navigation/actions/focus while preserving semantic
-  teal/amber/blue/red and every existing theme and terminal palette.
-- **Windows 11 chrome polish**: native title bar and Snap Layouts kept intact;
-  DWM caption/text/border colours now follow the Junction canvas, text and
-  crimson frame, with dark mode and rounded corners, and are skipped under
-  Windows High Contrast.
-- **SFTP redesign**: resizable persisted split divider, editable local and
-  remote path bars with breadcrumbs and Home, per-host remote and local folder
-  persistence (`sftp.json`, no credentials), aligned sortable
-  Name/Size/Mode/Type/Modified columns, Ctrl/Shift multi-select and arrow-key
-  navigation, terminal-here and copy-path actions, properties dialog, and a
-  compact connect card that starts local browsing in Documents/Home instead of
-  the installation folder.
-- **Saved SFTP credentials fixed**: the connect card now hydrates the selected
-  host through the vault (`ssh::find`) so saved passwords and Keychain
-  identities are recognised instead of falsely reported as missing; Keychain
-  rows show identity name, type and fingerprint, and temporary overrides stay
-  distinct from saving to the host.
-- **Single version source**: all header, About, CLI, settings and updater
-  labels derive from the workspace `Cargo.toml` version via
-  `xterm_core::VERSION`; regression tests guard against stale literals.
-- **Built-in secure updater preserved**: Ed25519-signed update manifest
-  verification against the embedded production key, exact size/SHA-256
-  verification, private staging, consent, rollback and restart health checks.
-  See [docs/acceptance/updater/README.md](https://github.com/toxxxaka/0xTerm/blob/main/docs/acceptance/updater/README.md).
+- **Accepted Liquid Glass visual foundation preserved**: Solid and Liquid Glass
+  modes, dark/light themes, miniature theme/palette galleries, live font
+  previews and the custom 0xTerm wordmark.
+- **Collapsed sidebar fixed**: all navigation icons, mascot, search and
+  settings controls share the exact rail centerline with aligned hit areas,
+  selection/hover pills and group dividers; crisp device-pixel-snapped icon
+  strokes; scrollbars reserve a gutter and never cover controls.
+- **Mascot quality**: reprocessed from the original artwork with clean
+  anti-aliased matte, no white/blue edge speckles, premultiplied small-size
+  scaling and DPI-aware embedded textures. The left character remains the
+  official application icon.
+- **SFTP**: compact two-row header, slimmer pane chrome and rows giving a
+  larger file browser, Terminal/Esc moved to the left edge, working manual
+  paths, real drag-and-drop, SHA-256 verified large transfers and active queue.
+- **Containers**: clearer card/header/row separation and non-overlapping
+  scrollbar.
+- **Windows updater reliability**: helper copied outside the installation
+  directory before launch, Job Object breakaway fallback, durable phase logs
+  in `updates/updater.log`, failure rollback and automatic reopen, drained
+  installer pipes, and silent-upgrade relaunch fallback so updates from the
+  published v1.0.10 helper can recover. Production Ed25519 verification and
+  the signed update protocol are unchanged.
 
 Use the offline per-user installer or extract the entire portable ZIP and open
 0xTerm.exe. Back up your profile before upgrading. Compare downloads with
@@ -40,7 +35,7 @@ SHA256SUMS.txt. The signed update manifest
 (`0xTerm-v@VERSION@-windows-x64-update.json`) is uploaded after publication so
 the built-in updater can verify the release.
 
-Known gaps: physical Windows 11 GUI/updater acceptance has not been performed
-(CI-only Windows verification); Authenticode signing is not configured; some
-secondary English/Russian strings remain untranslated; live container and
-tunnel checks are limited to isolated loopback fixtures.
+Known gaps: physical Windows 11 manual acceptance has not been performed
+(Windows Server CI + validation workflow only); Authenticode signing is not
+configured; some secondary English/Russian strings remain untranslated; live
+container and tunnel checks are limited to isolated loopback fixtures.

@@ -123,57 +123,57 @@ impl Ink {
     pub fn new(dark: bool) -> Self {
         let c = Color32::from_rgb;
         if dark {
-            // Junction · Crimson Signal: deep blue-black chrome with a
-            // saturated signal-red brand accent. Teal stays semantic (live),
-            // amber warns, blue informs and errors stay red.
+            // Junction · Midnight Glass: deep midnight blue, graphite and
+            // restrained electric-blue accents. Teal remains semantic (live),
+            // amber warns, red is reserved for errors/destructive actions.
             Self {
-                canvas: c(13, 16, 23),
-                rail: c(9, 12, 18),
-                surface: c(21, 27, 36),
-                raised: c(27, 34, 48),
-                card: c(17, 22, 30),
-                border: c(48, 58, 73),
-                border_strong: c(74, 88, 110),
-                text: c(232, 236, 242),
-                muted: c(156, 168, 184),
-                subtle: c(112, 124, 142),
-                accent: c(255, 77, 103),
-                primary: c(255, 48, 79),
-                primary_border: c(255, 109, 130),
-                on_primary: c(20, 6, 10),
-                link: c(255, 107, 130),
-                selected: c(58, 22, 32),
-                hover: c(30, 38, 52),
-                control: c(27, 34, 48),
-                field: c(8, 11, 17),
+                canvas: c(16, 20, 29),
+                rail: c(12, 17, 25),
+                surface: c(23, 30, 42),
+                raised: c(32, 42, 57),
+                card: c(20, 27, 38),
+                border: c(48, 61, 80),
+                border_strong: c(76, 96, 124),
+                text: c(229, 234, 243),
+                muted: c(155, 170, 192),
+                subtle: c(112, 128, 150),
+                accent: c(120, 185, 245),
+                primary: c(84, 139, 255),
+                primary_border: c(132, 172, 255),
+                on_primary: c(7, 14, 28),
+                link: c(120, 185, 245),
+                selected: c(31, 57, 94),
+                hover: c(29, 40, 56),
+                control: c(32, 42, 57),
+                field: c(12, 17, 26),
                 danger: c(255, 107, 107),
-                warn: c(245, 186, 91),
-                live: c(42, 212, 192),
+                warn: c(242, 184, 75),
+                live: c(62, 214, 181),
             }
         } else {
             Self {
-                canvas: c(243, 240, 235),
-                rail: c(233, 228, 221),
-                surface: c(255, 253, 250),
+                canvas: c(238, 242, 248),
+                rail: c(228, 234, 243),
+                surface: c(255, 255, 255),
                 raised: c(255, 255, 255),
-                card: c(250, 246, 242),
-                border: c(214, 205, 194),
-                border_strong: c(176, 164, 150),
-                text: c(29, 33, 41),
-                muted: c(94, 101, 111),
-                subtle: c(124, 132, 143),
-                accent: c(185, 28, 56),
-                primary: c(194, 31, 58),
-                primary_border: c(148, 20, 42),
+                card: c(244, 247, 252),
+                border: c(203, 213, 227),
+                border_strong: c(148, 164, 185),
+                text: c(23, 34, 52),
+                muted: c(91, 107, 130),
+                subtle: c(122, 138, 160),
+                accent: c(47, 111, 228),
+                primary: c(37, 99, 235),
+                primary_border: c(29, 79, 191),
                 on_primary: c(255, 255, 255),
-                link: c(176, 24, 48),
-                selected: c(246, 218, 224),
-                hover: c(237, 229, 219),
-                control: c(240, 234, 225),
+                link: c(29, 95, 208),
+                selected: c(214, 228, 255),
+                hover: c(228, 236, 247),
+                control: c(232, 238, 247),
                 field: c(255, 255, 255),
-                danger: c(185, 58, 42),
-                warn: c(143, 88, 8),
-                live: c(11, 117, 108),
+                danger: c(201, 65, 65),
+                warn: c(138, 90, 0),
+                live: c(14, 143, 122),
             }
         }
     }
@@ -181,7 +181,8 @@ impl Ink {
         let ctx = ui.ctx();
         let theme = active_theme(ctx);
         let ink = Self::for_theme(theme, ui.visuals().dark_mode);
-        with_accent(ink, active_accent(ctx))
+        let ink = with_accent(ink, active_accent(ctx));
+        with_glass(ink, glass(ctx))
     }
 }
 
@@ -424,6 +425,188 @@ fn with_accent(mut p: Ink, accent: Option<u32>) -> Ink {
     p
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glass {
+    pub active: bool,
+    pub intensity: f32,
+    pub opacity: f32,
+    pub blur: f32,
+}
+impl Default for Glass {
+    fn default() -> Self {
+        Self {
+            active: false,
+            intensity: 0.6,
+            opacity: 0.84,
+            blur: 0.5,
+        }
+    }
+}
+fn glass_key() -> egui::Id {
+    egui::Id::unique("0xterm-glass-v1")
+}
+/// Publish the effective Liquid Glass parameters for this frame. Glass is
+/// automatically disabled by the compatibility fallback and in battery-saver /
+/// compatibility performance modes.
+pub fn set_glass(ctx: &egui::Context, a: Option<&session::Appearance>) {
+    let glass = match a {
+        Some(a) => {
+            let enabled = a.appearance_mode == session::AppearanceMode::LiquidGlass
+                && !a.glass_fallback
+                && !matches!(
+                    a.performance,
+                    session::PerformanceMode::BatterySaver
+                        | session::PerformanceMode::Compatibility
+                )
+                && !xterm_core::platform::is_remote_session();
+            Glass {
+                active: enabled,
+                intensity: a.glass_intensity.min(100) as f32 / 100.,
+                opacity: (a.surface_opacity.clamp(60, 100) as f32) / 100.,
+                blur: a.blur_intensity.min(100) as f32 / 100.,
+            }
+        }
+        None => Glass::default(),
+    };
+    ctx.data_mut(|d| d.insert_temp(glass_key(), glass));
+}
+pub fn glass(ctx: &egui::Context) -> Glass {
+    ctx.data(|d| d.get_temp(glass_key()).unwrap_or_default())
+}
+pub fn glass_active(ctx: &egui::Context) -> bool {
+    glass(ctx).active
+}
+fn with_glass(mut p: Ink, g: Glass) -> Ink {
+    if !g.active {
+        return p;
+    }
+    let dark = (p.canvas.r() as u16 + p.canvas.g() as u16 + p.canvas.b() as u16) <= 380;
+    let k = ((0.35 + 0.65 * g.intensity) * (0.85 + 0.15 * g.blur)).clamp(0.0, 1.0);
+    let a = |color: Color32, base: f32| -> Color32 {
+        let alpha = ((base * g.opacity).clamp(0.58, 1.0) * 255.) as u8;
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+    };
+    if dark {
+        // Layered midnight glass: cool navy tint on translucent surfaces,
+        // brighter cool rims and restrained internal lift.
+        let glass_tint = Color32::from_rgb(58, 92, 148);
+        p.rail = a(p.rail.lerp_to_gamma(glass_tint, 0.20 * k), 0.80);
+        p.surface = a(p.surface.lerp_to_gamma(glass_tint, 0.32 * k), 0.72);
+        p.raised = a(p.raised.lerp_to_gamma(glass_tint, 0.36 * k), 0.66);
+        p.card = a(p.card.lerp_to_gamma(glass_tint, 0.26 * k), 0.68);
+        p.control = a(p.control.lerp_to_gamma(glass_tint, 0.28 * k), 0.62);
+        p.field = a(p.field.lerp_to_gamma(glass_tint, 0.16 * k), 0.74);
+        p.border = p
+            .border
+            .lerp_to_gamma(Color32::from_rgb(152, 196, 255), 0.45 * k);
+        p.border_strong = p
+            .border_strong
+            .lerp_to_gamma(Color32::from_rgb(205, 228, 255), 0.48 * k);
+        p.hover = a(p.hover.lerp_to_gamma(glass_tint, 0.28 * k), 0.60);
+        p.selected = a(
+            p.selected
+                .lerp_to_gamma(Color32::from_rgb(66, 124, 220), 0.30 * k),
+            0.74,
+        );
+    } else {
+        let glass_tint = Color32::from_rgb(214, 230, 252);
+        p.rail = a(p.rail.lerp_to_gamma(glass_tint, 0.36 * k), 0.82);
+        p.surface = a(p.surface.lerp_to_gamma(glass_tint, 0.30 * k), 0.74);
+        p.raised = a(p.raised.lerp_to_gamma(glass_tint, 0.28 * k), 0.68);
+        p.card = a(p.card.lerp_to_gamma(glass_tint, 0.32 * k), 0.70);
+        p.control = a(p.control.lerp_to_gamma(glass_tint, 0.28 * k), 0.66);
+        p.field = a(p.field.lerp_to_gamma(glass_tint, 0.18 * k), 0.78);
+        p.border = p
+            .border
+            .lerp_to_gamma(Color32::from_rgb(255, 255, 255), 0.50 * k);
+        p.border_strong = p
+            .border_strong
+            .lerp_to_gamma(Color32::from_rgb(255, 255, 255), 0.40 * k);
+        p.hover = a(p.hover.lerp_to_gamma(glass_tint, 0.32 * k), 0.62);
+        p.selected = a(
+            p.selected
+                .lerp_to_gamma(Color32::from_rgb(170, 204, 255), 0.24 * k),
+            0.74,
+        );
+    }
+    p
+}
+
+/// Paint the calm glass backdrop: a single smooth GPU mesh gradient (no
+/// decorative blobs or geometric shapes). Cheap: four vertices, two triangles.
+pub fn paint_glass_backdrop(ui: &Ui, rect: egui::Rect, dark: bool) {
+    let g = glass(ui.ctx());
+    if !g.active || rect.width() < 1. || rect.height() < 1. {
+        return;
+    }
+    let k = ((0.35 + 0.65 * g.intensity) * (0.85 + 0.15 * g.blur)).clamp(0.0, 1.0);
+    let (tl, tr, bl, br) = if dark {
+        (
+            Color32::from_rgb(24, 35, 56),
+            Color32::from_rgb(15, 23, 39),
+            Color32::from_rgb(10, 15, 26),
+            Color32::from_rgb(8, 12, 20),
+        )
+    } else {
+        (
+            Color32::from_rgb(244, 248, 255),
+            Color32::from_rgb(235, 242, 252),
+            Color32::from_rgb(226, 234, 246),
+            Color32::from_rgb(220, 229, 242),
+        )
+    };
+    let mix = |c: Color32, base: Color32| c.lerp_to_gamma(base, 0.55 - 0.25 * k);
+    let (tl, tr, bl, br) = if dark {
+        (
+            mix(tl, Color32::from_rgb(17, 23, 35)),
+            mix(tr, Color32::from_rgb(12, 17, 27)),
+            mix(bl, Color32::from_rgb(9, 13, 21)),
+            mix(br, Color32::from_rgb(7, 10, 17)),
+        )
+    } else {
+        (
+            mix(tl, Color32::from_rgb(240, 244, 251)),
+            mix(tr, Color32::from_rgb(232, 238, 249)),
+            mix(bl, Color32::from_rgb(226, 233, 245)),
+            mix(br, Color32::from_rgb(221, 230, 243)),
+        )
+    };
+    let mut mesh = egui::Mesh::default();
+    let uv = egui::epaint::WHITE_UV;
+    let base = mesh.vertices.len() as u32;
+    for (pos, color) in [
+        (rect.left_top(), tl),
+        (rect.right_top(), tr),
+        (rect.left_bottom(), bl),
+        (rect.right_bottom(), br),
+    ] {
+        mesh.vertices.push(egui::epaint::Vertex { pos, uv, color });
+    }
+    mesh.indices
+        .extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 1, base + 3]);
+    ui.painter().add(egui::Shape::mesh(mesh));
+    if !dark {
+        // Subtle cool satin sheen at the top edge.
+        let mut sheen = egui::Mesh::default();
+        let base = sheen.vertices.len() as u32;
+        let top = Color32::from_rgba_unmultiplied(255, 255, 255, (60. * k) as u8);
+        let mid = Color32::from_rgba_unmultiplied(255, 255, 255, 0);
+        let y1 = rect.top() + rect.height() * 0.18;
+        for (pos, color) in [
+            (rect.left_top(), top),
+            (rect.right_top(), top),
+            (egui::pos2(rect.left(), y1), mid),
+            (egui::pos2(rect.right(), y1), mid),
+        ] {
+            sheen.vertices.push(egui::epaint::Vertex { pos, uv, color });
+        }
+        sheen
+            .indices
+            .extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 1, base + 3]);
+        ui.painter().add(egui::Shape::mesh(sheen));
+    }
+}
+
 /// Functional wayfinding identity for a workspace: station code, line name
 /// and a colour that stays legible in both themes.
 #[derive(Clone, Copy)]
@@ -448,7 +631,7 @@ impl Route {
 pub fn route(a: Action) -> Route {
     let c = Color32::from_rgb;
     let (code, name, dark, light) = match a {
-        Ssh => ("C-01", "HOSTS", c(255, 48, 79), c(185, 28, 56)),
+        Ssh => ("C-01", "HOSTS", c(96, 152, 255), c(37, 99, 235)),
         Keys => ("C-02", "KEYS", c(245, 186, 91), c(143, 88, 8)),
         Tunnels => ("C-03", "ROUTES", c(123, 211, 137), c(47, 125, 58)),
         Sftp => ("C-04", "FILES", c(91, 184, 255), c(17, 108, 158)),
@@ -460,15 +643,15 @@ pub fn route(a: Action) -> Route {
         Tasks => ("T-06", "TASKS", c(142, 167, 255), c(63, 85, 184)),
         Daemon => ("T-07", "DAEMON", c(167, 182, 199), c(66, 87, 108)),
         Blocks => ("T-08", "BLOCKS", c(77, 201, 182), c(14, 114, 103)),
-        Projects => ("W-01", "PROJECTS", c(255, 107, 130), c(163, 30, 55)),
+        Projects => ("W-01", "PROJECTS", c(112, 196, 255), c(28, 118, 190)),
         Spaces => ("W-02", "WORKSPACES", c(90, 200, 216), c(14, 114, 128)),
         Settings => ("S-01", "SETTINGS", c(169, 184, 200), c(76, 92, 107)),
         Update => ("S-02", "UPDATES", c(154, 217, 139), c(61, 122, 49)),
-        Palette => ("P-00", "COMMAND", c(255, 77, 103), c(169, 24, 48)),
+        Palette => ("P-00", "COMMAND", c(120, 185, 245), c(37, 99, 235)),
         Find => ("F-01", "SEARCH", c(91, 184, 255), c(17, 108, 158)),
-        Broadcast => ("T-09", "BROADCAST", c(255, 107, 130), c(163, 30, 55)),
+        Broadcast => ("T-09", "BROADCAST", c(112, 196, 255), c(28, 118, 190)),
         Save => ("W-03", "SESSION", c(154, 217, 139), c(61, 122, 49)),
-        _ => ("NX", "NULL TERMINAL", c(255, 48, 79), c(185, 28, 56)),
+        _ => ("0x", "TERMINAL", c(84, 139, 255), c(37, 99, 235)),
     };
     Route {
         code,
@@ -505,7 +688,17 @@ pub fn style_for(
     v.window_fill = p.raised;
     v.window_stroke = Stroke::new(1., p.border_strong);
     v.window_corner_radius = RADIUS_DIALOG.into();
-    v.menu_corner_radius = RADIUS.into();
+    v.menu_corner_radius = (RADIUS + 2).into();
+    v.window_shadow = egui::epaint::Shadow {
+        offset: [0, 6],
+        blur: 24,
+        spread: 0,
+        color: if dark {
+            Color32::from_rgba_unmultiplied(0, 0, 0, 120)
+        } else {
+            Color32::from_rgba_unmultiplied(30, 50, 80, 34)
+        },
+    };
     v.faint_bg_color = p.surface;
     v.extreme_bg_color = p.field;
     v.hyperlink_color = p.link;
@@ -540,7 +733,7 @@ pub fn style_for(
     s.spacing.scroll = egui::style::ScrollStyle::floating();
     s.spacing.scroll.bar_width = 8.;
     s.spacing.scroll.floating_width = 5.;
-    s.spacing.scroll.floating_allocated_width = 0.;
+    s.spacing.scroll.floating_allocated_width = 8.;
     s.spacing.scroll.dormant_handle_opacity = 0.45;
     s.spacing.scroll.active_handle_opacity = 0.7;
     s.spacing.scroll.interact_handle_opacity = 0.95;
@@ -563,22 +756,45 @@ pub fn style_for(
     s.text_styles.insert(TextStyle::Monospace, mono(MONO));
 }
 
+pub fn panel_shadow(ui: &Ui) -> egui::epaint::Shadow {
+    let dark = ui.visuals().dark_mode;
+    if glass_active(ui.ctx()) {
+        egui::epaint::Shadow {
+            offset: [0, 5],
+            blur: 18,
+            spread: 0,
+            color: if dark {
+                Color32::from_rgba_unmultiplied(0, 0, 0, 120)
+            } else {
+                Color32::from_rgba_unmultiplied(30, 50, 80, 36)
+            },
+        }
+    } else {
+        egui::epaint::Shadow::NONE
+    }
+}
+pub fn card_frame(ui: &Ui, fill: Color32, border: Color32, radius: u8) -> Frame {
+    let glass = glass_active(ui.ctx());
+    Frame::NONE
+        .fill(fill)
+        .stroke(Stroke::new(1., border))
+        .inner_margin(if glass { 16 } else { 14 })
+        .corner_radius(if glass { radius.max(14) } else { radius })
+        .shadow(panel_shadow(ui))
+}
 pub fn card(ui: &Ui) -> Frame {
     let p = Ink::of(ui);
-    Frame::NONE
-        .fill(p.card)
-        .stroke(Stroke::new(1., p.border))
-        .inner_margin(INSET)
-        .corner_radius(RADIUS_PANEL)
+    card_frame(ui, p.card, p.border, RADIUS_PANEL)
 }
 /// Raised panel used for primary content surfaces.
 pub fn panel_frame(ui: &Ui, raised: bool) -> Frame {
     let p = Ink::of(ui);
-    Frame::NONE
-        .fill(if raised { p.raised } else { p.surface })
-        .stroke(Stroke::new(1., p.border))
-        .inner_margin(INSET)
-        .corner_radius(RADIUS_PANEL)
+    card_frame(
+        ui,
+        if raised { p.raised } else { p.surface },
+        p.border,
+        RADIUS_PANEL,
+    )
 }
 pub fn primary_button(ui: &Ui, label: &str) -> egui::Button<'static> {
     let p = Ink::of(ui);
@@ -788,9 +1004,11 @@ mod tests {
         assert!(source.contains("xterm_core::VERSION"));
         assert!(!source.contains("v1.0."));
         assert!(!source.contains("0xTerm · 1.0."));
-        // Junction dark primary is the saturated signal red, not orange/teal.
+        // Junction dark primary is restrained electric blue (not red/orange).
         let p = Ink::new(true);
-        assert!(p.primary.r() > 230 && p.primary.g() < 90 && p.primary.b() < 110);
+        assert!(p.primary.b() > 220 && p.primary.r() < 120);
+        assert!(p.danger.r() > 220 && p.danger.g() < 160, "errors stay red");
         assert_ne!(p.live, p.primary, "live semantic stays teal");
+        assert_eq!(route(Ssh).code, "C-01");
     }
 }

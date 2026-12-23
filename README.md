@@ -5,7 +5,7 @@ PTY daemon owns shells, background tasks, schedules and SSH tunnels so they
 keep running after the graphical window closes. The client is built with
 `eframe`/`egui`; terminal emulation uses `alacritty_terminal`.
 
-**v1.0.10 — NULL Identity & Crimson Edition** is a pre-release.
+**v1.0.11 — Liquid Glass Refinement & Windows Reliability** is a pre-release.
 Physical Windows 11 validation is pending. See the [acceptance matrix and screenshots](docs/acceptance/README.md)
 for coverage and known gaps.
 
@@ -17,10 +17,10 @@ for coverage and known gaps.
 
 | File | Description |
 | --- | --- |
-| [`0xTerm-v1.0.10-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.10/0xTerm-v1.0.10-windows-x64-setup.exe) | Self-contained offline per-user installer (no admin required; bundles OpenSSH client tools) |
-| [`0xTerm-v1.0.10-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.10/0xTerm-v1.0.10-windows-x64-portable.zip) | Portable folder; unpack and run `0xTerm.exe` (legacy `xterm.exe` also included) |
-| [SHA256SUMS.txt](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.10/SHA256SUMS.txt) | SHA-256 checksums |
-| [CycloneDX SBOM](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.10/0xTerm-v1.0.9-sbom.cdx.json) | Software inventory |
+| [`0xTerm-v1.0.11-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.11/0xTerm-v1.0.11-windows-x64-setup.exe) | Self-contained offline per-user installer (no admin required; bundles OpenSSH client tools) |
+| [`0xTerm-v1.0.11-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.11/0xTerm-v1.0.11-windows-x64-portable.zip) | Portable folder; unpack and run `0xTerm.exe` (legacy `xterm.exe` also included) |
+| [SHA256SUMS.txt](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.11/SHA256SUMS.txt) | SHA-256 checksums |
+| [CycloneDX SBOM](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.11/0xTerm-v1.0.11-sbom.cdx.json) | Software inventory |
 
 **Simple end-user installation:**
 

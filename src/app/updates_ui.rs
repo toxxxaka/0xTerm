@@ -27,6 +27,10 @@ pub(super) struct Manager {
     confirm_install: bool,
     restart_after: bool,
     error: String,
+    last_status: String,
+    last_detail: String,
+    last_version: String,
+    show_log: bool,
 }
 
 fn unix_now() -> u64 {
@@ -64,22 +68,48 @@ impl Manager {
         self.initialized = true;
         self.history = updates::load_history();
         if let Some(value) = updates::take_update_result() {
-            let status = value["status"].as_str().unwrap_or("unknown").to_owned();
+            let mut status = value["status"].as_str().unwrap_or("unknown").to_owned();
             let version = value["version"].as_str().unwrap_or("").to_owned();
-            let detail = value["detail"].as_str().unwrap_or("").to_owned();
+            let mut detail = value["detail"].as_str().unwrap_or("").to_owned();
             let time = value["time"].as_u64().unwrap_or_else(unix_now);
+            // A "running" status on the next GUI start means the helper was
+            // terminated mid-install (crash, installer kill, power loss).
+            if status == "running" {
+                status = "interrupted".into();
+                detail = format!(
+                    "Update helper stopped before finishing ({detail}). Check updater.log and retry installation."
+                );
+            }
+            self.last_status = status.clone();
+            self.last_detail = detail.clone();
+            self.last_version = version.clone();
             let entry = HistoryEntry {
                 time,
-                version,
+                version: version.clone(),
                 channel: Channel::Stable,
                 status: status.clone(),
-                detail,
+                detail: detail.clone(),
             };
             self.history.push(entry);
             let _ = updates::save_history(&self.history);
-            if status == "applied" {
-                self.stage =
-                    "Update installed and verified. Restart 0xTerm to use the new version.".into();
+            match status.as_str() {
+                "applied" => {
+                    self.stage =
+                        "Update installed and verified. Restart 0xTerm to use the new version."
+                            .into();
+                }
+                "rolled_back" | "interrupted" | "failed" | "busy" => {
+                    self.error = format!(
+                        "{} {}: {detail}",
+                        if self.stage.is_empty() {
+                            "Previous update did not complete."
+                        } else {
+                            "Previous update failed."
+                        },
+                        version
+                    );
+                }
+                _ => {}
             }
         }
     }
@@ -231,9 +261,16 @@ pub(super) fn start_install_now(
     );
     let plan = updates::make_pending_install(candidate, staged, restart)?;
     let plan_path = updates::write_pending_install(&plan)?;
+    updates::append_updater_log(&format!(
+        "gui: install requested version={} restart={} install_dir={} staged={}",
+        plan.version, restart, plan.install_dir, plan.installer_path
+    ));
     app.stop_live();
     let _ = crate::ipc::request(xterm_core::Request::Stop);
     if let Err(e) = updates::spawn_helper(&plan_path) {
+        let detail = format!("Update helper failed to start: {e:#}");
+        updates::append_updater_log(&format!("gui: {detail}"));
+        updates::write_update_failure_result(&plan.version, &detail);
         let _ = std::fs::remove_file(&plan_path);
         return Err(e);
     }
@@ -261,6 +298,10 @@ impl TerminalApp {
         let _ = crate::ipc::request(xterm_core::Request::Stop);
         match updates::spawn_helper(&plan_path) {
             Ok(()) => {
+                updates::append_updater_log(&format!(
+                    "gui: install-on-exit launched helper for version={}",
+                    plan.version
+                ));
                 let _ = updates::record_history(HistoryEntry {
                     time: unix_now(),
                     version: plan.version.clone(),
@@ -270,8 +311,11 @@ impl TerminalApp {
                 });
             }
             Err(e) => {
+                let detail = format!("Update helper failed to start: {e:#}");
+                updates::append_updater_log(&format!("gui: install-on-exit {detail}"));
+                updates::write_update_failure_result(&plan.version, &detail);
                 let _ = std::fs::remove_file(&plan_path);
-                self.extras.notice = format!("Update helper failed to start: {e:#}");
+                self.extras.notice = detail;
             }
         }
     }
@@ -787,6 +831,10 @@ pub(super) fn update_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
 
     ui.add_space(12.);
     let history = app.extras.updates.history.clone();
+    let last_status = app.extras.updates.last_status.clone();
+    let last_detail = app.extras.updates.last_detail.clone();
+    let last_version = app.extras.updates.last_version.clone();
+    let mut show_log = app.extras.updates.show_log;
     reference::panel(ui, false).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -829,16 +877,68 @@ pub(super) fn update_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
                 .on_hover_text(&entry.detail);
             });
         }
+        if !last_status.is_empty() && last_status != "applied" && last_status != "install_started" {
+            egui::Frame::NONE
+                .fill(ink.control)
+                .stroke(Stroke::new(1., ink.danger))
+                .corner_radius(design::RADIUS_CONTROL)
+                .inner_margin(egui::Margin::symmetric(12, 10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new(format!(
+                            "{} {} · {}",
+                            if en { "Last update did not complete:" } else { "Последнее обновление не завершено:" },
+                            last_version, last_status
+                        ))
+                        .strong()
+                        .color(ink.danger),
+                    );
+                    ui.add(egui::Label::new(RichText::new(&last_detail).color(ink.muted)).wrap());
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(if en { "Show updater log" } else { "Показать журнал" }).clicked() {
+                            show_log = !show_log;
+                        }
+                        if ui.button(if en { "Copy log path" } else { "Копировать путь журнала" }).clicked() {
+                            if let Ok(path) = updates::updater_log_path() {
+                                ui.ctx().copy_text(path.display().to_string());
+                            }
+                        }
+                    });
+                });
+        }
+        if show_log {
+            let log = updates::read_updater_log_tail(40);
+            egui::Frame::NONE
+                .fill(ink.field)
+                .stroke(Stroke::new(1., ink.border))
+                .corner_radius(design::RADIUS_CONTROL)
+                .inner_margin(10)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical().id_salt("updater-log").max_height(180.).show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(if log.is_empty() { "(no updater log yet)" } else { &log })
+                                    .font(design::mono(10.5))
+                                    .color(ink.muted),
+                            )
+                            .selectable(true),
+                        );
+                    });
+                });
+        }
         ui.label(
             RichText::new(if en {
-                "Recovery: the updater helper keeps a rollback copy of the previous binaries; if the installer or the updated --version check fails, the previous binaries are restored automatically and the result is reported here."
+                "Recovery: the updater helper runs from a private directory outside the installation, keeps a rollback copy of the previous binaries, logs every phase to updates/updater.log, and restores + reopens 0xTerm if the installer or version check fails."
             } else {
-                "Восстановление: помощник сохраняет копию предыдущих исполняемых файлов; при ошибке установщика или проверки --version предыдущие файлы восстанавливаются автоматически, а результат появляется здесь."
+                "Восстановление: помощник запускается из отдельной папки вне каталога установки, сохраняет копию предыдущих файлов, пишет журнал в updates/updater.log и при ошибке установщика или проверки версии восстанавливает и заново открывает 0xTerm."
             })
             .size(design::SMALL)
             .color(ink.subtle),
         );
     });
+    app.extras.updates.show_log = show_log;
 
     if let Some(candidate) = candidate {
         if trigger_check {

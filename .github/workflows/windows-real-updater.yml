@@ -1,0 +1,67 @@
+name: Windows real Inno updater validation
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-real-updater-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  real-updater:
+    name: Real Inno Setup installer updater validation (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Download published release installers and signed manifest (skip until v1.0.11 exists)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = Join-Path $env:RUNNER_TEMP "real-updater-assets"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $skip = $false
+          try {
+            Invoke-WebRequest "https://github.com/toxxxaka/0xTerm/releases/download/v1.0.10/0xTerm-v1.0.10-windows-x64-setup.exe" -OutFile (Join-Path $dir "baseline-setup.exe")
+            Invoke-WebRequest "https://github.com/toxxxaka/0xTerm/releases/download/v1.0.11/0xTerm-v1.0.11-windows-x64-setup.exe" -OutFile (Join-Path $dir "target-setup.exe")
+            Invoke-WebRequest "https://github.com/toxxxaka/0xTerm/releases/download/v1.0.11/0xTerm-v1.0.11-windows-x64-update.json" -OutFile (Join-Path $dir "target-update.json")
+          } catch {
+            Write-Host "::notice title=Real updater validation::v1.0.11 release or signed manifest not published yet; skipping real-installer validation for this push."
+            $skip = $true
+          }
+          if ($skip) { "SKIP_REAL_UPDATER=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append }
+          if (-not $skip) {
+            $baseHash = (Get-FileHash (Join-Path $dir "baseline-setup.exe") -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($baseHash -ne "6e821f780de56ea464dcb6e0b0c77402a3b2003f60dc6875ee97a7518ac24cf5") { throw "v1.0.10 baseline installer digest mismatch: $baseHash" }
+            "REAL_UPDATER_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+      - name: Install NASM (required by the ring crate on Windows MSVC)
+        if: env.SKIP_REAL_UPDATER != '1'
+        shell: pwsh
+        run: |
+          choco install nasm -y --no-progress
+          echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Install pinned Rust toolchain
+        if: env.SKIP_REAL_UPDATER != '1'
+        shell: pwsh
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Verify signed manifest and build fixed release updater helper
+        if: env.SKIP_REAL_UPDATER != '1'
+        shell: pwsh
+        run: |
+          python -m pip install --quiet cryptography
+          python scripts/verify-update-manifest.py "$env:REAL_UPDATER_DIR\target-update.json"
+          cargo build --release --locked --bin xterm-update-helper
+      - name: Run real Inno Setup updater scenarios (fixed helper + legacy v1.0.10 fallback)
+        if: env.SKIP_REAL_UPDATER != '1'
+        shell: pwsh
+        run: |
+          ./scripts/validate-real-updater-ci.ps1 `
+            -BaselineInstaller "$env:REAL_UPDATER_DIR\baseline-setup.exe" `
+            -TargetInstaller "$env:REAL_UPDATER_DIR\target-setup.exe" `
+            -ManifestPath "$env:REAL_UPDATER_DIR\target-update.json" `
+            -Helper "target\release\xterm-update-helper.exe"

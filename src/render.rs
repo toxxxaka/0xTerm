@@ -19,6 +19,10 @@ struct StyledCell {
     background: Color32,
     flags: Flags,
     wide_spacer: bool,
+    /// True only for cells using the terminal's default foreground and not
+    /// covered by search/selection/inverse. Semantic hints may tint these,
+    /// never explicit ANSI/truecolor output.
+    semantic_default: bool,
 }
 
 impl Default for StyledCell {
@@ -30,6 +34,7 @@ impl Default for StyledCell {
             background: BACKGROUND,
             flags: Flags::empty(),
             wide_spacer: false,
+            semantic_default: false,
         }
     }
 }
@@ -57,6 +62,7 @@ struct FrameKey {
     pixels_per_point: u32,
     family: egui::FontFamily,
     search_open: bool,
+    semantic_hints: bool,
 }
 
 /// Retained rendering buffers for one terminal view.
@@ -86,6 +92,76 @@ pub struct TerminalView {
     pub origin: Pos2,
 }
 
+/// Classification used by the optional semantic hints. It only tints tokens
+/// rendered with the terminal's default foreground; explicit ANSI/truecolor
+/// cells are never touched and no terminal bytes are modified.
+fn classify_semantic(token: &str) -> Option<Color32> {
+    let t = token.trim_matches(|c: char| {
+        matches!(
+            c,
+            '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '\'' | '"'
+        )
+    });
+    if t.len() < 2 {
+        return None;
+    }
+    let lower = t.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("ssh://")
+    {
+        return Some(Color32::from_rgb(120, 185, 245));
+    }
+    // IPv4 address with optional :port
+    let host = t.split(':').next().unwrap_or(t);
+    let octets: Vec<&str> = host.split('.').collect();
+    if octets.len() == 4
+        && octets.iter().all(|o| {
+            !o.is_empty()
+                && o.len() <= 3
+                && o.chars().all(|c| c.is_ascii_digit())
+                && o.parse::<u16>().is_ok_and(|v| v <= 255)
+        })
+        && (t.len() == host.len()
+            || t[host.len()..]
+                .strip_prefix(':')
+                .is_some_and(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())))
+    {
+        return Some(Color32::from_rgb(120, 205, 225));
+    }
+    let looks_windows_path =
+        t.len() >= 3 && t.as_bytes()[1] == b':' && matches!(t.as_bytes()[2], b'\\' | b'/');
+    if t.starts_with('/') || t.starts_with("~/") || looks_windows_path {
+        return Some(Color32::from_rgb(110, 196, 180));
+    }
+    None
+}
+
+fn apply_semantic_hints(grid: &mut [Vec<StyledCell>]) {
+    for row in grid.iter_mut() {
+        let mut col = 0usize;
+        while col < row.len() {
+            if !row[col].semantic_default || row[col].wide_spacer || row[col].text.is_whitespace() {
+                col += 1;
+                continue;
+            }
+            let start = col;
+            let mut token = String::new();
+            while col < row.len()
+                && row[col].semantic_default
+                && !row[col].wide_spacer
+                && !row[col].text.is_whitespace()
+            {
+                token.push(row[col].text);
+                col += 1;
+            }
+            if let Some(color) = classify_semantic(&token) {
+                for cell in &mut row[start..col] {
+                    cell.foreground = color;
+                }
+            }
+        }
+    }
+}
+
 /// Draw the terminal grid, reusing buffers and a retained frame when the
 /// terminal content, geometry and palette have not changed.
 pub fn draw_terminal_cached(
@@ -106,6 +182,10 @@ pub fn draw_terminal_cached(
     let painter = ui.painter().with_clip_rect(ui.max_rect());
     let pixels_per_point = ui.ctx().pixels_per_point();
     let font_id = terminal_font(ui.ctx(), font_size);
+    let semantic_hints = ui.ctx().data(|d| {
+        d.get_temp::<bool>(egui::Id::unique("semantic-hints"))
+            .unwrap_or(false)
+    });
     let key = FrameKey {
         family: font_id.family.clone(),
         content_revision: backend.revision.load(std::sync::atomic::Ordering::Acquire),
@@ -119,6 +199,7 @@ pub fn draw_terminal_cached(
         scheme,
         pixels_per_point: pixels_per_point.to_bits(),
         search_open: backend.search.open,
+        semantic_hints,
     };
     if cache.key.as_ref() == Some(&key) {
         painter.extend(cache.shapes.iter().cloned());
@@ -161,6 +242,11 @@ pub fn draw_terminal_cached(
             {
                 continue;
             }
+            let default_fg = matches!(
+                cell.fg,
+                Color::Named(NamedColor::Foreground) | Color::Named(NamedColor::BrightForeground)
+            );
+            let mut semantic_default = default_fg && !cell.flags.contains(Flags::INVERSE);
             let mut foreground = scheme.resolve(cell.fg, content.colors);
             let mut background = scheme.resolve(cell.bg, content.colors);
 
@@ -178,6 +264,7 @@ pub fn draw_terminal_cached(
             }
 
             if let Some(active) = backend.search.hit(indexed.point) {
+                semantic_default = false;
                 background = if active {
                     colors::CURSOR
                 } else {
@@ -193,10 +280,12 @@ pub fn draw_terminal_cached(
                 .selection
                 .is_some_and(|range| range.contains(indexed.point))
             {
+                semantic_default = false;
                 background = Color32::from_rgb(63, 88, 130);
                 foreground = Color32::WHITE;
             }
             if cell.flags.contains(Flags::HIDDEN) {
+                semantic_default = false;
                 foreground = background;
             }
 
@@ -217,6 +306,7 @@ pub fn draw_terminal_cached(
                 background,
                 flags: cell.flags,
                 wide_spacer: cell.flags.contains(Flags::WIDE_CHAR_SPACER),
+                semantic_default,
             });
         }
 
@@ -229,6 +319,10 @@ pub fn draw_terminal_cached(
             })
             .map(|point| (point, content.cursor.shape))
     });
+
+    if semantic_hints {
+        apply_semantic_hints(&mut grid);
+    }
 
     let terminal_rect = Rect::from_min_size(
         origin,
@@ -542,4 +636,48 @@ fn cell_rect(origin: Pos2, row: usize, column: usize, cell_width: f32, row_heigh
         ),
         vec2(cell_width, row_height),
     )
+}
+
+#[cfg(test)]
+mod semantic_tests {
+    use super::*;
+
+    fn cell(ch: char, semantic_default: bool) -> StyledCell {
+        StyledCell {
+            text: ch,
+            semantic_default,
+            foreground: Color32::WHITE,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn semantic_patterns_are_classified_without_touching_plain_text() {
+        assert!(classify_semantic("192.168.1.20").is_some());
+        assert!(classify_semantic("192.168.1.20:22").is_some());
+        assert!(classify_semantic("https://example.test/path").is_some());
+        assert!(classify_semantic("/var/log/syslog").is_some());
+        assert!(classify_semantic("~/projects").is_some());
+        assert!(classify_semantic(r"C:\Users\dev").is_some());
+        assert!(classify_semantic("999.1.1.1").is_none());
+        assert!(classify_semantic("cargo").is_none());
+        assert!(classify_semantic("file.txt").is_none());
+    }
+
+    #[test]
+    fn semantic_hints_only_tint_default_foreground_cells() {
+        let row: Vec<StyledCell> = "/tmp/log 10.0.0.1".chars().map(|c| cell(c, true)).collect();
+        let mut grid = vec![row];
+        apply_semantic_hints(&mut grid);
+        let path_color = grid[0][0].foreground;
+        let ip_index = grid[0].iter().position(|c| c.text == '1').unwrap();
+        assert_ne!(grid[0][0].foreground, Color32::WHITE);
+        assert_ne!(grid[0][ip_index].foreground, Color32::WHITE);
+        // Explicit-colour cells keep their original foreground.
+        let explicit: Vec<StyledCell> = "/tmp/log".chars().map(|c| cell(c, false)).collect();
+        let mut grid = vec![explicit];
+        apply_semantic_hints(&mut grid);
+        assert!(grid[0].iter().all(|c| c.foreground == Color32::WHITE));
+        let _ = path_color;
+    }
 }

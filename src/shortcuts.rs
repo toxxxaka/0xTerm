@@ -1,5 +1,6 @@
+use crate::app::design;
 use crate::workspace::{Action, COMMANDS};
-use egui::{Key, Modifiers, Ui};
+use egui::{Key, Modifiers, RichText, Ui};
 use serde::{de::Visitor, ser::SerializeMap, Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 
@@ -417,43 +418,172 @@ impl Bindings {
     pub fn editor(
         &mut self,
         ui: &mut Ui,
-        capture: &mut Option<Action>,
+        capture: &mut Option<(Action, Option<usize>)>,
         error: &mut String,
         search: &mut String,
         import_text: &mut String,
     ) {
-        ui.horizontal(|ui| {
+        let ink = design::Ink::of(ui);
+        let en = ui.ctx().data(|d| {
+            d.get_temp::<bool>(egui::Id::unique("ui-en"))
+                .unwrap_or(false)
+        });
+        let mut filter_cat = ui
+            .ctx()
+            .data(|d| d.get_temp::<String>(egui::Id::unique("0xterm-shortcut-cat")))
+            .unwrap_or_default();
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(search)
-                    .hint_text("Search actions…")
-                    .desired_width(260.),
+                    .hint_text(if en {
+                        "Search actions or shortcuts…"
+                    } else {
+                        "Поиск действий или сочетаний…"
+                    })
+                    .desired_width(240.)
+                    .background_color(ink.field)
+                    .margin(egui::Margin::symmetric(9, 6)),
             );
-            if ui.button("Restore defaults").clicked() {
+            let categories = [
+                "",
+                "Workspace",
+                "Tabs",
+                "Terminal",
+                "Panels",
+                "Tools",
+                "Windows",
+            ];
+            egui::ComboBox::from_id_salt("shortcut-cat")
+                .selected_text(if filter_cat.is_empty() {
+                    if en {
+                        "All categories"
+                    } else {
+                        "Все категории"
+                    }
+                    .to_owned()
+                } else {
+                    filter_cat.clone()
+                })
+                .show_ui(ui, |ui| {
+                    for cat in categories {
+                        let label = if cat.is_empty() {
+                            if en {
+                                "All categories"
+                            } else {
+                                "Все категории"
+                            }
+                        } else {
+                            cat
+                        };
+                        ui.selectable_value(&mut filter_cat, cat.to_owned(), label);
+                    }
+                });
+            if ui
+                .button(if en {
+                    "Restore defaults"
+                } else {
+                    "Сбросить всё"
+                })
+                .clicked()
+            {
                 self.restore_all();
                 *error = String::new();
             }
-            if ui.button("Copy JSON").clicked() {
+            if ui
+                .button(if en {
+                    "Copy JSON"
+                } else {
+                    "Копировать JSON"
+                })
+                .clicked()
+            {
                 ui.ctx().copy_text(self.export_json());
             }
         });
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(import_text)
-                    .hint_text("Paste exported shortcut JSON to import")
-                    .desired_width(280.),
-            );
-            if ui.button("Import JSON").clicked() {
-                match Self::import_json(import_text) {
-                    Ok(imported) => {
-                        *self = imported;
-                        *error = String::new();
-                    }
-                    Err(e) => *error = e,
-                }
-            }
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::unique("0xterm-shortcut-cat"), filter_cat.clone())
         });
-        ui.small("Click a binding and press the full chord (for example Alt+Right or Ctrl+Alt+K); modifier keys alone are ignored until the final key is pressed. Esc cancels capture. Multiple bindings per action are supported; conflicts are rejected.");
-        if let Some(a) = *capture {
+        ui.add_space(4.);
+        ui.collapsing(
+            if en {
+                "Import / export JSON"
+            } else {
+                "Импорт / экспорт JSON"
+            },
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(import_text)
+                            .hint_text(if en {
+                                "Paste exported shortcut JSON"
+                            } else {
+                                "Вставьте JSON сочетаний"
+                            })
+                            .desired_width(360.)
+                            .background_color(ink.field),
+                    );
+                    if ui
+                        .button(if en {
+                            "Import JSON"
+                        } else {
+                            "Импортировать"
+                        })
+                        .clicked()
+                    {
+                        match Self::import_json(import_text) {
+                            Ok(imported) => {
+                                *self = imported;
+                                *error = String::new();
+                            }
+                            Err(e) => *error = e,
+                        }
+                    }
+                });
+            },
+        );
+        ui.label(
+            RichText::new(if en {
+                "Click a shortcut to edit it, or use + Add binding. Press the full chord (for example Alt+Right or Ctrl+Shift+F5); modifier keys alone are ignored until the final key. Esc cancels capture. Conflicts are rejected."
+            } else {
+                "Нажмите на сочетание для изменения или «+ Добавить». Введите полное сочетание (например Alt+Right или Ctrl+Shift+F5); одиночные модификаторы игнорируются. Esc отменяет захват. Конфликты отклоняются."
+            })
+            .size(design::SMALL)
+            .color(ink.muted),
+        );
+        if let Some((a, edit_idx)) = *capture {
+            egui::Frame::NONE
+                .fill(ink.selected)
+                .stroke(egui::Stroke::new(1., ink.primary))
+                .corner_radius(design::RADIUS_CONTROL)
+                .inner_margin(egui::Margin::symmetric(10, 7))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "{}: {} ({})",
+                                if en { "Capturing" } else { "Захват" },
+                                action_title(a, en),
+                                if edit_idx.is_some() {
+                                    if en {
+                                        "Esc cancels"
+                                    } else {
+                                        "Esc — отмена"
+                                    }
+                                } else if en {
+                                    "new binding · Esc cancels"
+                                } else {
+                                    "новое сочетание · Esc — отмена"
+                                }
+                            ))
+                            .strong()
+                            .color(ink.text),
+                        );
+                        if ui.button(if en { "Cancel" } else { "Отмена" }).clicked() {
+                            *capture = None;
+                            error.clear();
+                        }
+                    });
+                });
             let event = ui.input(|i| {
                 i.events.iter().find_map(|e| match e {
                     egui::Event::Key {
@@ -484,7 +614,11 @@ impl Bindings {
                         "Choose Ctrl/Alt chord not conflicting with interrupt, clipboard or zoom"
                             .into();
                 } else if let Some(chord) = normalize_chord(&chord(key, m)) {
-                    match self.add(a, &chord) {
+                    let outcome = match edit_idx {
+                        Some(idx) => self.replace(a, idx, &chord),
+                        None => self.add(a, &chord),
+                    };
+                    match outcome {
                         Ok(()) => {
                             *capture = None;
                             error.clear();
@@ -497,60 +631,327 @@ impl Bindings {
                 }
             }
         }
+        if !error.is_empty() {
+            ui.colored_label(ink.danger, error.as_str());
+        }
+        ui.add_space(4.);
+        let q = search.trim().to_lowercase();
+        let available = ui.available_height();
         egui::ScrollArea::vertical()
-            .max_height(280.)
+            .id_salt("bindings-scroll")
+            .max_height(if available > 200. {
+                (available - 12.).max(260.)
+            } else {
+                320.
+            })
+            .auto_shrink([false, false])
             .show(ui, |ui| {
-                egui::Grid::new("bindings-grid")
-                    .striped(true)
-                    .show(ui, |ui| {
-                        let q = search.trim().to_lowercase();
-                        for &(a, title, _, _) in COMMANDS {
-                            let labels = self.labels(a);
-                            if !q.is_empty()
-                                && !title.to_lowercase().contains(&q)
-                                && !labels.iter().any(|l| l.to_lowercase().contains(&q))
-                            {
-                                continue;
-                            }
-                            ui.label(title);
+                ui.set_width(ui.available_width());
+                let mut shown = 0usize;
+                for &(a, _title, _desc, _key) in COMMANDS {
+                    if !filter_cat.is_empty() && category(a) != filter_cat {
+                        continue;
+                    }
+                    let title = action_title(a, en);
+                    let labels = self.labels(a);
+                    if !q.is_empty()
+                        && !title.to_lowercase().contains(&q)
+                        && !labels.iter().any(|l| l.to_lowercase().contains(&q))
+                    {
+                        continue;
+                    }
+                    shown += 1;
+                    egui::Frame::NONE
+                        .fill(ink.card)
+                        .stroke(egui::Stroke::new(1., ink.border))
+                        .corner_radius(design::RADIUS_CONTROL)
+                        .inner_margin(egui::Margin::symmetric(10, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             ui.horizontal_wrapped(|ui| {
-                                let labels_now = self.labels(a);
-                                for l in &labels_now {
-                                    let text = if *capture == Some(a) {
-                                        "Press keys…".to_owned()
+                                ui.spacing_mut().item_spacing.x = 8.;
+                                ui.label(
+                                    RichText::new(title)
+                                        .font(design::display(14.))
+                                        .color(ink.text),
+                                );
+                                design::badge(ui, category(a), false);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add(egui::Button::new(
+                                                RichText::new(if en {
+                                                    "Reset"
+                                                } else {
+                                                    "Сброс"
+                                                })
+                                                .size(design::SMALL),
+                                            ))
+                                            .on_hover_text(if en {
+                                                "Restore this action's default bindings"
+                                            } else {
+                                                "Вернуть стандартные сочетания"
+                                            })
+                                            .clicked()
+                                        {
+                                            *capture = None;
+                                            error.clear();
+                                            self.reset(a);
+                                        }
+                                        if ui
+                                            .add(egui::Button::new(
+                                                RichText::new(if en {
+                                                    "+ Add binding"
+                                                } else {
+                                                    "+ Добавить"
+                                                })
+                                                .size(design::SMALL),
+                                            ))
+                                            .clicked()
+                                        {
+                                            *capture = Some((a, None));
+                                            error.clear();
+                                        }
+                                    },
+                                );
+                            });
+                            ui.add_space(4.);
+                            let labels_now = self.labels(a);
+                            if labels_now.is_empty() {
+                                ui.label(
+                                    RichText::new(if en {
+                                        "No shortcut assigned"
                                     } else {
-                                        l.clone()
+                                        "Сочетание не назначено"
+                                    })
+                                    .size(design::SMALL)
+                                    .color(ink.warn),
+                                );
+                            }
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = egui::vec2(6., 6.);
+                                for (idx, l) in labels_now.iter().enumerate() {
+                                    let capturing = *capture == Some((a, Some(idx)));
+                                    let text = if capturing {
+                                        if en {
+                                            "Press keys…"
+                                        } else {
+                                            "Нажмите…"
+                                        }
+                                    } else {
+                                        l.as_str()
                                     };
+                                    let conflict = self.conflict(a, l);
+                                    let border = if conflict.is_some() {
+                                        ink.warn
+                                    } else if capturing {
+                                        ink.primary
+                                    } else {
+                                        ink.border_strong
+                                    };
+                                    let pill = egui::Button::new(
+                                        RichText::new(text).font(design::mono(12.)).color(
+                                            if conflict.is_some() {
+                                                ink.warn
+                                            } else {
+                                                ink.text
+                                            },
+                                        ),
+                                    )
+                                    .fill(ink.control)
+                                    .stroke(egui::Stroke::new(
+                                        if capturing { 1.6 } else { 1. },
+                                        border,
+                                    ))
+                                    .corner_radius(design::RADIUS_CONTROL)
+                                    .min_size(egui::vec2(0., 28.))
+                                    .wrap_mode(egui::TextWrapMode::Extend);
                                     if ui
-                                        .button(text)
-                                        .on_hover_text("Click to add another binding")
+                                        .add(pill)
+                                        .on_hover_text(if en {
+                                            "Click to edit this binding"
+                                        } else {
+                                            "Нажмите, чтобы изменить сочетание"
+                                        })
                                         .clicked()
                                     {
-                                        *capture = Some(a);
+                                        *capture = Some((a, Some(idx)));
                                         error.clear();
                                     }
                                     if ui
-                                        .small_button("×")
-                                        .on_hover_text("Remove binding")
+                                        .add(
+                                            egui::Button::new(RichText::new("×").color(ink.muted))
+                                                .fill(transparent_color())
+                                                .frame(false)
+                                                .min_size(egui::vec2(22., 24.)),
+                                        )
+                                        .on_hover_text(if en {
+                                            "Remove binding"
+                                        } else {
+                                            "Удалить сочетание"
+                                        })
                                         .clicked()
                                     {
                                         *capture = None;
                                         error.clear();
                                         self.remove(a, l);
                                     }
+                                    if let Some(other) = conflict {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} {}",
+                                                if en { "Conflict:" } else { "Конфликт:" },
+                                                action_title(other, en)
+                                            ))
+                                            .size(design::SMALL)
+                                            .color(ink.warn),
+                                        );
+                                    }
                                 }
                             });
-                            if ui.small_button("Reset").clicked() {
-                                *capture = None;
-                                error.clear();
-                                self.reset(a);
-                            }
-                            ui.end_row();
-                        }
-                    });
+                        });
+                    ui.add_space(5.);
+                }
+                if shown == 0 {
+                    ui.label(
+                        RichText::new(if en {
+                            "No shortcuts match the search or category filter."
+                        } else {
+                            "Нет сочетаний по фильтру."
+                        })
+                        .size(design::SMALL)
+                        .color(ink.muted),
+                    );
+                }
             });
     }
+
+    fn replace(&mut self, a: Action, idx: usize, chord: &str) -> Result<(), String> {
+        let s = normalize_chord(chord).ok_or_else(|| format!("Invalid shortcut chord: {chord}"))?;
+        if let Some(other) = self.conflict(a, &s) {
+            return Err(format!("{s} already assigned to {}", other_title(other)));
+        }
+        let mut list = self.labels(a);
+        if list.get(idx).is_none() {
+            return self.add(a, &s);
+        }
+        if list.iter().enumerate().any(|(i, l)| i != idx && l == &s) {
+            return Err(format!("{s} is already bound to this action"));
+        }
+        list[idx] = s;
+        self.0.insert(format!("{a:?}"), list);
+        Ok(())
+    }
 }
+
+fn transparent_color() -> egui::Color32 {
+    egui::Color32::TRANSPARENT
+}
+
+pub fn category(a: Action) -> &'static str {
+    match a {
+        Action::Projects | Action::Spaces | Action::Save | Action::Forget => "Workspace",
+        Action::New
+        | Action::Next
+        | Action::Prev
+        | Action::Rename
+        | Action::CloseTab
+        | Action::Duplicate
+        | Action::PinTab
+        | Action::TabColor
+        | Action::CloseOthers
+        | Action::CloseLeft
+        | Action::CloseRight
+        | Action::Reopen
+        | Action::Close => "Tabs",
+        Action::Copy
+        | Action::Paste
+        | Action::Find
+        | Action::Scheme
+        | Action::Broadcast
+        | Action::Custom
+        | Action::Snippets => "Terminal",
+        Action::Right
+        | Action::Down
+        | Action::Focus
+        | Action::Label
+        | Action::Prompt
+        | Action::Detach
+        | Action::Sidebar => "Panels",
+        Action::Ssh
+        | Action::Keys
+        | Action::Tunnels
+        | Action::Sftp
+        | Action::Logs
+        | Action::Containers
+        | Action::Backup
+        | Action::Update
+        | Action::Profiles
+        | Action::Tasks
+        | Action::Daemon
+        | Action::Blocks
+        | Action::Isolate => "Tools",
+        Action::Settings | Action::Palette => "Windows",
+    }
+}
+
+/// Localized action title for the shortcut editor. The canonical product
+/// name 0xTerm stays unchanged in both languages.
+pub fn action_title(a: Action, en: bool) -> &'static str {
+    if !en {
+        return other_title(a);
+    }
+    match a {
+        Action::Projects => "Projects",
+        Action::Settings => "Settings",
+        Action::Sidebar => "Sidebar",
+        Action::Find => "Search output",
+        Action::Blocks => "Command blocks",
+        Action::Spaces => "Workspaces",
+        Action::Tasks => "Background tasks",
+        Action::Daemon => "Daemon manager",
+        Action::New => "New tab",
+        Action::Right => "Split right",
+        Action::Down => "Split down",
+        Action::Focus => "Focus next pane",
+        Action::Next => "Next tab",
+        Action::Prev => "Previous tab",
+        Action::Rename => "Rename tab",
+        Action::Label => "Rename pane",
+        Action::Prompt => "Customize prompt",
+        Action::Ssh => "SSH hosts",
+        Action::Save => "Save session",
+        Action::Forget => "Forget saved session",
+        Action::Profiles => "Shell profiles",
+        Action::Isolate => "Container isolation",
+        Action::Scheme => "Terminal themes",
+        Action::Broadcast => "Broadcast input",
+        Action::Custom => "Snippets quick panel",
+        Action::Snippets => "Snippets workspace",
+        Action::Copy => "Copy",
+        Action::Paste => "Paste",
+        Action::Close => "Close pane",
+        Action::CloseTab => "Close tab",
+        Action::Detach => "Detach window (keep processes)",
+        Action::Palette => "Command palette",
+        Action::Keys => "SSH keychain",
+        Action::Tunnels => "Port forwarding",
+        Action::Logs => "Logs & diagnostics",
+        Action::Containers => "Containers",
+        Action::Duplicate => "Duplicate tab",
+        Action::PinTab => "Pin tab",
+        Action::TabColor => "Tab color",
+        Action::CloseOthers => "Close other tabs",
+        Action::CloseLeft => "Close tabs to the left",
+        Action::CloseRight => "Close tabs to the right",
+        Action::Reopen => "Reopen closed tab",
+        Action::Backup => "Backup & restore",
+        Action::Update => "Check for updates",
+        Action::Sftp => "SFTP files",
+    }
+}
+
 fn other_title(a: Action) -> &'static str {
     COMMANDS
         .iter()
@@ -638,6 +1039,20 @@ mod tests {
         assert_eq!(legacy.label(Action::New), "Ctrl+Shift+F5");
         let imported = Bindings::import_json(&b.export_json()).unwrap();
         assert_eq!(imported.lookup(Key::T, Modifiers::ALT), Some(Action::New));
+    }
+    #[test]
+    fn editor_replace_rebinds_and_rejects_conflicts() {
+        let mut b = Bindings::default();
+        b.replace(Action::New, 0, "Ctrl+Alt+Shift+N").unwrap();
+        assert_eq!(b.labels(Action::New)[0], "Ctrl+Alt+Shift+N");
+        assert_eq!(
+            b.lookup(Key::N, Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT),
+            Some(Action::New)
+        );
+        assert!(b.replace(Action::New, 0, "Ctrl+Shift+P").is_err());
+        assert!(b.replace(Action::New, 0, "NoSuchKey").is_err());
+        b.reset(Action::New);
+        assert_eq!(b.labels(Action::New)[0], default_value(Action::New));
     }
 }
 

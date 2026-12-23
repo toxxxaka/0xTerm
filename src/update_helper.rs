@@ -98,7 +98,25 @@ fn sha256_file(path: &Path) -> Result<(u64, String), String> {
     Ok((total, hex))
 }
 
-fn write_result(plan: &Plan, status: &str, detail: &str) {
+fn append_log(plan: &Plan, line: &str) {
+    use std::io::Write;
+    let path = Path::new(&plan.result_path)
+        .parent()
+        .map(|p| p.join("updater.log"))
+        .unwrap_or_else(|| PathBuf::from("updater.log"));
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "[{}] {line}", now());
+    }
+}
+
+fn write_status(plan: &Plan, status: &str, detail: &str) {
     let result = HelperResult {
         status: status.into(),
         version: plan.version.clone(),
@@ -111,14 +129,18 @@ fn write_result(plan: &Plan, status: &str, detail: &str) {
     if let Ok(bytes) = serde_json::to_vec_pretty(&result) {
         let _ = std::fs::write(&plan.result_path, bytes);
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(format!("{}.helper.log", plan.log_path))
-    {
-        use std::io::Write;
-        let _ = writeln!(f, "[{}] {status}: {detail}", now());
-    }
+}
+
+fn write_result(plan: &Plan, status: &str, detail: &str) {
+    write_status(plan, status, detail);
+    append_log(plan, &format!("result {status}: {detail}"));
+}
+
+/// Record a phase before it can block/fail so a terminated helper still
+/// leaves the last reached phase in last-result.json and updater.log.
+fn log_phase(plan: &Plan, phase: &str, detail: &str) {
+    append_log(plan, &format!("phase {phase}: {detail}"));
+    write_status(plan, "running", &format!("{phase}: {detail}"));
 }
 
 fn valid_filename(name: &str) -> bool {
@@ -364,12 +386,29 @@ fn run_checked(
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| format!("spawn: {e}"))?;
+    // Drain both pipes on helper threads while waiting: Inno Setup or the
+    // installed executable may emit output larger than the pipe buffer, and
+    // an undrained pipe would block the child until the 600 s timeout.
+    let mut out_pipe = child.stdout.take();
+    let mut err_pipe = child.stderr.take();
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = out_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = err_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
     let start = Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => {
-                return child.wait_with_output().map_err(|e| format!("wait: {e}"));
-            }
+            Ok(Some(status)) => break status,
             Ok(None) => {
                 if start.elapsed() > timeout {
                     let _ = child.kill();
@@ -380,7 +419,14 @@ fn run_checked(
             }
             Err(e) => return Err(format!("wait: {e}")),
         }
-    }
+    };
+    let stdout = out_reader.join().unwrap_or_default();
+    let stderr = err_reader.join().unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 fn installed_exe(plan: &Plan) -> std::result::Result<PathBuf, String> {
@@ -436,10 +482,10 @@ fn verify_installed(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-fn restart_app(plan: &Plan) {
+fn restart_app(plan: &Plan) -> Result<std::process::Child, String> {
     let exe = Path::new(&plan.app_exe);
     if !exe.is_file() {
-        return;
+        return Err(format!("restart executable missing: {}", exe.display()));
     }
     let mut cmd = std::process::Command::new(exe);
     if let Some(dir) = exe.parent() {
@@ -453,7 +499,8 @@ fn restart_app(plan: &Plan) {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0000_0008 | 0x0000_0200);
     }
-    let _ = cmd.spawn();
+    cmd.spawn()
+        .map_err(|e| format!("restart {}: {e}", exe.display()))
 }
 
 /// Verify the signed manifest carried by the plan and cross-check it against
@@ -521,7 +568,13 @@ fn verify_manifest(plan: &Plan) -> Result<ManifestFields, String> {
 }
 
 fn apply(plan: &Plan) -> Result<(), String> {
+    log_phase(
+        plan,
+        "verify_manifest",
+        &format!("version={} installer={}", plan.version, plan.installer_path),
+    );
     let fields = verify_manifest(plan)?;
+    log_phase(plan, "lock", "acquiring single-instance install lock");
     let _lock = InstallLock::acquire()?;
     let installer = PathBuf::from(&plan.installer_path);
     let meta =
@@ -539,6 +592,11 @@ fn apply(plan: &Plan) -> Result<(), String> {
     if !digest.eq_ignore_ascii_case(fields.sha256.trim()) {
         return Err("installer SHA-256 mismatch".into());
     }
+    log_phase(
+        plan,
+        "verify_installer",
+        &format!("sha256={digest} size={size}"),
+    );
     let install_dir = PathBuf::from(&plan.install_dir);
     if !install_dir.is_dir() {
         return Err("install directory is missing".into());
@@ -556,9 +614,16 @@ fn apply(plan: &Plan) -> Result<(), String> {
             fields.version
         ));
     }
+    log_phase(
+        plan,
+        "wait_gui_exit",
+        &format!("waiting pid={} installed={current}", plan.wait_pid),
+    );
     if !wait_for_pid(plan.wait_pid, Duration::from_secs(90)) {
         return Err("the running 0xTerm process did not exit in time".into());
     }
+    // Give the daemon/child processes a brief moment to release file handles.
+    std::thread::sleep(Duration::from_millis(800));
     // Copy the verified installer into a private directory and verify the
     // copy; execute only that copy to shrink the verify/execute window.
     let exec_root = xterm_core::platform::config_root()
@@ -613,6 +678,11 @@ fn apply(plan: &Plan) -> Result<(), String> {
         let _ = std::fs::remove_dir_all(&exec_dir);
         return Err(e);
     }
+    log_phase(
+        plan,
+        "stage_installer",
+        &format!("verified copy at {}", exec_path.display()),
+    );
     let rollback = PathBuf::from(&plan.rollback_dir);
     let backup_result = copy_binaries(
         &install_dir,
@@ -623,22 +693,61 @@ fn apply(plan: &Plan) -> Result<(), String> {
         let _ = std::fs::remove_dir_all(&exec_dir);
         return Err(e);
     }
+    log_phase(
+        plan,
+        "backup",
+        &format!("previous binaries saved to {}", rollback.display()),
+    );
     let mut cmd = std::process::Command::new(&exec_path);
+    if let Some(dir) = exec_path.parent() {
+        cmd.current_dir(dir);
+    }
     cmd.arg("/VERYSILENT")
         .arg("/SUPPRESSMSGBOXES")
         .arg("/NORESTART")
         .arg("/CLOSEAPPLICATIONS")
         .arg("/RESTARTAPPLICATIONS=no")
+        .arg("/NORELAUNCH")
         .arg(format!("/LOG={}", plan.log_path))
         .arg(format!("/DIR={}", plan.install_dir));
+    log_phase(
+        plan,
+        "installer_launch",
+        &format!(
+            "exe={} dir={} log={}",
+            exec_path.display(),
+            plan.install_dir,
+            plan.log_path
+        ),
+    );
     let outcome = run_checked(cmd, Duration::from_secs(600));
     let _ = std::fs::remove_dir_all(&exec_dir);
+    match &outcome {
+        Err(e) => log_phase(plan, "installer_run", &format!("error: {e}")),
+        Ok(out) => log_phase(
+            plan,
+            "installer_exit",
+            &format!(
+                "code={:?} success={}",
+                out.status.code(),
+                out.status.success()
+            ),
+        ),
+    }
     let fail_reason = match outcome {
         Err(e) => Some(format!("installer failed to run: {e}")),
         Ok(out) if !out.status.success() => Some(format!("installer exited with {}", out.status)),
-        Ok(_) => verify_installed(plan).err(),
+        Ok(_) => {
+            log_phase(
+                plan,
+                "verify_version",
+                "checking installed executable --version",
+            );
+            verify_installed(plan).err()
+        }
     };
     if let Some(reason) = fail_reason {
+        log_phase(plan, "rollback", &format!("reason: {reason}"));
         let rollback_note = match restore_binaries(
             &rollback,
             &install_dir,
@@ -649,6 +758,11 @@ fn apply(plan: &Plan) -> Result<(), String> {
         };
         return Err(format!("{reason}; {rollback_note}"));
     }
+    log_phase(
+        plan,
+        "verified",
+        &format!("installed version {}", plan.version),
+    );
     Ok(())
 }
 
@@ -683,19 +797,56 @@ fn main() {
             std::process::exit(3);
         }
     };
+    log_phase(
+        &plan,
+        "helper_start",
+        &format!(
+            "pid={} schema={} version={}",
+            std::process::id(),
+            plan.schema,
+            plan.version
+        ),
+    );
     match apply(&plan) {
         Ok(()) => {
-            write_result(&plan, "applied", "installer succeeded and version verified");
+            let mut detail = "installer succeeded and version verified".to_string();
             if plan.restart {
-                restart_app(&plan);
+                log_phase(&plan, "restart", "launching updated application");
+                match restart_app(&plan) {
+                    Ok(child) => {
+                        detail.push_str(&format!("; updated app started pid={}", child.id()));
+                        append_log(&plan, &format!("phase restart: started pid={}", child.id()));
+                    }
+                    Err(e) => {
+                        detail.push_str(&format!("; restart failed: {e}"));
+                        append_log(&plan, &format!("phase restart_error: {e}"));
+                    }
+                }
             }
+            write_result(&plan, "applied", &detail);
         }
         Err(e) => {
             if e.contains("already in progress") {
                 write_result(&plan, "busy", &e);
                 std::process::exit(4);
             }
-            write_result(&plan, "rolled_back", &e);
+            let mut detail = e;
+            if plan.restart {
+                log_phase(
+                    &plan,
+                    "recover_restart",
+                    "reopening previous application after rollback",
+                );
+                match restart_app(&plan) {
+                    Ok(child) => {
+                        detail.push_str(&format!("; previous app restarted pid={}", child.id()));
+                    }
+                    Err(err) => detail.push_str(&format!("; previous app restart failed: {err}")),
+                }
+            }
+            append_log(&plan, &format!("failure: {detail}"));
+            write_result(&plan, "rolled_back", &detail);
+            std::process::exit(1);
         }
     }
 }

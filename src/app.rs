@@ -2,7 +2,7 @@ mod backup_ui;
 mod chrome;
 mod connections;
 mod containers_ui;
-mod design;
+pub(crate) mod design;
 mod management;
 mod ops;
 mod palette;
@@ -250,9 +250,11 @@ struct Extras {
     host_options: std::sync::Arc<Vec<crate::ssh::Connection>>,
     #[cfg(windows)]
     native_dark: Option<bool>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    native_glass: bool,
     projects: projects::ProjectsUi,
     profiles: profiles::Editor,
-    capture: Option<Action>,
+    capture: Option<(Action, Option<usize>)>,
     shortcut_search: String,
     shortcut_import: String,
     alerts: Option<std::sync::mpsc::Receiver<String>>,
@@ -1150,6 +1152,15 @@ impl TerminalApp {
                                 .unwrap_or(ink.accent);
                             let fraction = design::tween(ui, r.id.with("active-tab"), active);
                             if active {
+                                // Subtle top-lit glass edge + restrained halo.
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_min_size(
+                                        r.rect.min + egui::vec2(1., 1.),
+                                        egui::vec2(r.rect.width() - 2., r.rect.height() * 0.42),
+                                    ),
+                                    8,
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 10),
+                                );
                                 let bottom = r.rect.left_bottom();
                                 ui.painter().line_segment(
                                     [
@@ -1492,6 +1503,11 @@ impl TerminalApp {
     }
     fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        design::set_glass(&ctx, Some(&self.extras.prefs.appearance));
+        let glass_now = design::glass_active(&ctx);
+        if glass_now {
+            design::paint_glass_backdrop(ui, ui.max_rect(), ui.visuals().dark_mode);
+        }
         let frame_started = std::time::Instant::now();
         if self.extras.manager.quitting {
             self.finish_pending_update();
@@ -1724,9 +1740,16 @@ impl TerminalApp {
         );
         self.chrome(ui, &mut action);
 
-        let tab_frame = egui::Frame::NONE
-            .fill(design::Ink::of(ui).surface)
-            .inner_margin(egui::Margin::symmetric(9, 0));
+        let tab_ink = design::Ink::of(ui);
+        let tab_frame = if glass_now {
+            egui::Frame::NONE
+                .fill(tab_ink.rail)
+                .inner_margin(egui::Margin::symmetric(9, 0))
+        } else {
+            egui::Frame::NONE
+                .fill(tab_ink.surface)
+                .inner_margin(egui::Margin::symmetric(9, 0))
+        };
         egui::Panel::top("tabs")
             .exact_size(46.)
             .frame(tab_frame)
@@ -1762,61 +1785,79 @@ impl TerminalApp {
                     }
                 });
         }
+        let glass_page = page && glass_now;
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.inner_margin(4).fill(if page {
-                ui.visuals().panel_fill
-            } else {
-                self.extras.prefs.theme.palette().0
-            }))
+            .frame(
+                egui::Frame::NONE
+                    .inner_margin(4)
+                    .fill(if glass_page || glass_now {
+                        Color32::TRANSPARENT
+                    } else if page {
+                        ui.visuals().panel_fill
+                    } else {
+                        self.extras.prefs.theme.palette().0
+                    }),
+            )
             .show(ui, |ui| {
                 if page && self.dialog.is_some() {
                     let mut d = self.dialog.take().unwrap();
                     let mut done = false;
+                    let compact_page = d.kind == Sftp;
                     egui::Frame::NONE
-                        .inner_margin(design::INSET)
+                        .inner_margin(if compact_page { 6 } else { design::INSET })
                         .show(ui, |ui| {
                             reference::style(ui);
                             self.extras.motion.reveal(ui);
                             let en = self.extras.prefs.appearance.english;
                             let ink = design::Ink::of(ui);
-                            reference::page_header(ui, d.kind, page_title(d.kind, en), |ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new(if en {
-                                                "← Terminal"
-                                            } else {
-                                                "← Терминал"
-                                            })
-                                            .size(13.),
-                                        )
-                                        .fill(ink.control)
-                                        .stroke(egui::Stroke::new(1., ink.border))
-                                        .corner_radius(design::RADIUS_CONTROL)
-                                        .min_size(egui::vec2(0., 32.))
-                                        .shortcut_text("Esc"),
-                                    )
-                                    .clicked()
-                                {
-                                    done = true;
-                                }
-                            });
-                            ui.add_space(10.);
-                            reference::route_rule(ui, d.kind);
-                            ui.add_space(10.);
                             if !d.error.is_empty() {
                                 ui.colored_label(ink.danger, &d.error);
                             }
-                            egui::ScrollArea::both()
-                                .id_salt(("workspace", d.kind as u8))
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    match self.tool_contents(ui, &mut d) {
-                                        Ok(close) => done |= close,
-                                        Err(e) => d.error = format!("{e:#}"),
+                            if compact_page {
+                                // SFTP is file-first: no oversized page header
+                                // or outer scroll region; the workspace fills
+                                // the available height and manages its own panes.
+                                match self.tool_contents(ui, &mut d) {
+                                    Ok(close) => done |= close,
+                                    Err(e) => d.error = format!("{e:#}"),
+                                }
+                            } else {
+                                reference::page_header(ui, d.kind, page_title(d.kind, en), |ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new(if en {
+                                                    "← Terminal"
+                                                } else {
+                                                    "← Терминал"
+                                                })
+                                                .size(13.),
+                                            )
+                                            .fill(ink.control)
+                                            .stroke(egui::Stroke::new(1., ink.border))
+                                            .corner_radius(design::RADIUS_CONTROL)
+                                            .min_size(egui::vec2(0., 32.))
+                                            .shortcut_text("Esc"),
+                                        )
+                                        .clicked()
+                                    {
+                                        done = true;
                                     }
                                 });
+                                ui.add_space(10.);
+                                reference::route_rule(ui, d.kind);
+                                ui.add_space(10.);
+                                egui::ScrollArea::both()
+                                    .id_salt(("workspace", d.kind as u8))
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        match self.tool_contents(ui, &mut d) {
+                                            Ok(close) => done |= close,
+                                            Err(e) => d.error = format!("{e:#}"),
+                                        }
+                                    });
+                            }
                         });
                     if d.kind == Settings && self.extras.capture.is_some() {
                         ctx.request_repaint();
@@ -1970,9 +2011,11 @@ impl eframe::App for TerminalApp {
         #[cfg(windows)]
         {
             let dark = ui.visuals().dark_mode;
-            if self.extras.native_dark != Some(dark) {
-                crate::windows::sync_theme(frame, dark);
+            let glass = design::glass_active(ui.ctx());
+            if self.extras.native_dark != Some(dark) || self.extras.native_glass != glass {
+                crate::windows::sync_theme(frame, dark, glass);
                 self.extras.native_dark = Some(dark);
+                self.extras.native_glass = glass;
             }
         }
         if let Some(window) = frame.winit_window() {

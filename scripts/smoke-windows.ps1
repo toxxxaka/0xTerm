@@ -93,7 +93,7 @@ try {
 & (Join-Path $PSScriptRoot "smoke-windows-gui.ps1") -Exe $xterm -Version $Version
 if (-not $?) { throw "GUI startup smoke failed" }
 # Upgrade in place must preserve user configuration.
-$p2 = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=upgrade.log" -Wait -PassThru
+$p2 = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/NORELAUNCH","/LOG=upgrade.log" -Wait -PassThru
 if ($p2.ExitCode -ne 0) { throw "Silent upgrade failed: $($p2.ExitCode)" }
 if (!(Test-Path $sentinel)) { throw "Upgrade removed user configuration" }
 $uninstaller = Join-Path $app "unins000.exe"
@@ -109,7 +109,7 @@ if ($env:GITHUB_ACTIONS -eq "true" -and $env:RUNNER_ENVIRONMENT -eq "github-host
         throw "Unexpected v1.0.7 installer digest"
     }
     foreach ($installer in @($previous, $setup)) {
-        $install = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+        $install = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/NORELAUNCH" -Wait -PassThru
         if ($install.ExitCode -ne 0) { throw "Upgrade fixture install failed for $installer" }
         $expected = if ($installer -eq $previous) { "1.0.7" } else { $Version }
         $actual = Invoke-XtermCli $xterm @("--version")

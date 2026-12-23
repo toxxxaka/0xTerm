@@ -3,6 +3,15 @@
 All notable changes to 0xTerm are documented here. Versions follow
 `major.minor.patch` and release tags use `v<version>`.
 
+## [1.0.11] (pre-release — physical Windows 11 validation pending)
+
+- **Sidebar**: corrected collapsed-rail icon centering, row/hit geometry, group dividers, mascot header, search and settings alignment; crisp pixel-snapped icon strokes; scrollbar gutters no longer overlap content.
+- **Identity**: clean reprocessed mascot matte (no white/blue edge speckles, premultiplied downsizing, native-size textures at high DPI); left-head app logo and single-face 0xTerm wordmark preserved.
+- **Liquid Glass**: accepted material system preserved (solid + glass, dark/light, theme galleries, live font preview).
+- **SFTP**: compact two-row header, smaller pane chrome/rows, larger file display area, Terminal/Esc control moved to the left edge.
+- **Containers**: separated card/header/row surfaces with clear borders and scrollbar gutter.
+- **Windows updater reliability**: helper staged outside install directory, job-breakaway fallback, durable phase logs, rollback + reopen, pipe draining; installer relaunch fallback for legacy v1.0.10 helper silent upgrades; real-Inno Windows CI validation workflow.
+
 ## [1.0.10] (pre-release — physical Windows 11 validation pending)
 
 - **NULL Identity & Crimson Edition**: original "Null Void" empty-set aperture logo and `NULL EXTERM` wordmark; crimson signal palette replaces orange/salmon accents while keeping semantic colours and existing themes/terminal palettes.

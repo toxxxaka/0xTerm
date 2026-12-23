@@ -1162,28 +1162,147 @@ pub fn helper_binary() -> Result<PathBuf> {
     Ok(candidate)
 }
 
-/// Spawn the detached helper with a single plan-file argument.
-pub fn spawn_helper(plan_path: &Path) -> Result<()> {
-    let helper = helper_binary()?;
-    let mut cmd = std::process::Command::new(&helper);
-    cmd.arg("--plan").arg(plan_path);
-    cmd.stdin(std::process::Stdio::null());
-    cmd.stdout(std::process::Stdio::null());
-    cmd.stderr(std::process::Stdio::null());
-    #[cfg(windows)]
+/// Persistent updater log that survives GUI termination. Contains phases,
+/// paths and exit codes only — never credentials or signed payloads.
+pub fn updater_log_path() -> Result<PathBuf> {
+    let root = xterm_core::platform::config_root()?.join("updates");
+    std::fs::create_dir_all(&root)?;
+    Ok(root.join("updater.log"))
+}
+
+pub fn append_updater_log(line: &str) {
+    let Ok(path) = updater_log_path() else {
+        return;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
     {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0000_0008 | 0x0000_0200);
+        let _ = writeln!(f, "[{now}] {line}");
     }
+}
+
+pub fn read_updater_log_tail(max_lines: usize) -> String {
+    let Ok(path) = updater_log_path() else {
+        return String::new();
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return String::new();
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(max_lines);
+    lines[start..].join("\n")
+}
+
+/// Copy the helper out of the installation directory before launching it.
+/// The Inno Setup installer replaces files in the installation directory; a
+/// helper executing from inside that directory locks `xterm-update-helper.exe`
+/// and can be terminated by the installer's Restart Manager instead of
+/// verifying the result and restarting 0xTerm.
+fn stage_helper_outside_install(helper: &Path) -> Result<PathBuf> {
+    let root = xterm_core::platform::config_root()?
+        .join("updates")
+        .join("helper");
+    std::fs::create_dir_all(&root)?;
+    let nonce = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    );
+    let dir = root.join(&nonce);
+    std::fs::create_dir_all(&dir)?;
+    let name = helper
+        .file_name()
+        .context("Update helper has no file name")?;
+    let copy = dir.join(name);
+    std::fs::copy(helper, &copy)
+        .with_context(|| format!("Cannot stage update helper {}", copy.display()))?;
     #[cfg(unix)]
     {
-        use std::os::unix::process::CommandExt;
-        unsafe {
-            cmd.pre_exec(xterm_core::detach);
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o700));
+    }
+    // Best-effort cleanup of helper copies from older runs.
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            if entry.path() != dir
+                && entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() > 24 * 3600)
+            {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
         }
     }
-    cmd.spawn()
-        .with_context(|| format!("Cannot start update helper {}", helper.display()))?;
+    Ok(copy)
+}
+
+/// Spawn the detached helper from a private copy outside the installation
+/// directory so an in-place installer cannot lock or terminate it.
+pub fn spawn_helper(plan_path: &Path) -> Result<()> {
+    let helper = helper_binary()?;
+    let staged = stage_helper_outside_install(&helper)?;
+    append_updater_log(&format!(
+        "gui: launching staged helper {} for plan {}",
+        staged.display(),
+        plan_path.display()
+    ));
+    let spawn = |breakaway: bool| -> Result<std::process::Child> {
+        let mut cmd = std::process::Command::new(&staged);
+        cmd.arg("--plan").arg(plan_path);
+        cmd.stdin(std::process::Stdio::null());
+        cmd.stdout(std::process::Stdio::null());
+        cmd.stderr(std::process::Stdio::null());
+        if let Some(dir) = staged.parent() {
+            cmd.current_dir(dir);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP (+ breakaway when the
+            // parent happens to be inside a Job Object).
+            let mut flags = 0x0000_0008 | 0x0000_0200;
+            if breakaway {
+                flags |= 0x0100_0000; // CREATE_BREAKAWAY_FROM_JOB
+            }
+            cmd.creation_flags(flags);
+        }
+        let _ = breakaway;
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            unsafe {
+                cmd.pre_exec(xterm_core::detach);
+            }
+        }
+        cmd.spawn()
+            .with_context(|| format!("Cannot start update helper {}", staged.display()))
+    };
+    #[cfg(windows)]
+    let child = match spawn(true) {
+        Ok(child) => child,
+        Err(first) => {
+            append_updater_log(&format!(
+                "gui: breakaway spawn failed ({}), retrying without breakaway",
+                first
+            ));
+            spawn(false)?
+        }
+    };
+    #[cfg(not(windows))]
+    let child = spawn(false)?;
+    append_updater_log(&format!("gui: helper started pid={}", child.id()));
     Ok(())
 }
 
@@ -1203,16 +1322,19 @@ pub fn install_locked() -> bool {
     let Ok(text) = std::fs::read_to_string(&path) else {
         return false;
     };
-    let created: u64 = text
-        .split_whitespace()
-        .next()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
+    let mut words = text.split_whitespace();
+    let created: u64 = words.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let holder = words.next().unwrap_or_default();
+    let holder_pid = holder
+        .strip_prefix("helper-")
+        .and_then(|v| v.parse::<u32>().ok());
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    if now.saturating_sub(created) > 30 * 60 {
+    let stale =
+        now.saturating_sub(created) > 30 * 60 || holder_pid.is_some_and(|pid| !pid_alive(pid));
+    if stale {
         let _ = std::fs::remove_file(&path);
         return false;
     }
@@ -1224,6 +1346,7 @@ pub fn update_e2e_cli(args: &[String]) -> Result<()> {
     let mut channel = Channel::Stable;
     let mut json_out: Option<PathBuf> = None;
     let mut apply = false;
+    let mut restart = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -1240,6 +1363,7 @@ pub fn update_e2e_cli(args: &[String]) -> Result<()> {
                 json_out = args.get(i).map(PathBuf::from);
             }
             "--apply" => apply = true,
+            "--restart" => restart = true,
             other => bail!("unknown --update-e2e option {other}"),
         }
         i += 1;
@@ -1260,7 +1384,7 @@ pub fn update_e2e_cli(args: &[String]) -> Result<()> {
             _ => {}
         }
     };
-    let mut plan = make_pending_install(&candidate, &staged, false)?;
+    let mut plan = make_pending_install(&candidate, &staged, restart)?;
     plan.wait_pid = 0;
     let plan_path = write_pending_install(&plan)?;
     let mut summary = serde_json::json!({
@@ -1301,6 +1425,58 @@ pub fn take_update_result() -> Option<serde_json::Value> {
         let _ = std::fs::remove_file(&path);
     }
     value
+}
+
+pub fn write_update_failure_result(version: &str, detail: &str) {
+    let Ok(path) = update_result_path() else {
+        return;
+    };
+    let value = serde_json::json!({
+        "status": "failed",
+        "version": version,
+        "detail": detail,
+        "time": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+    });
+    if let Ok(bytes) = serde_json::to_vec_pretty(&value) {
+        let _ = std::fs::write(path, bytes);
+    }
+}
+
+pub fn pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Path::new("/proc").join(pid.to_string()).exists()
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+        };
+        unsafe {
+            let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let r = WaitForSingleObject(handle, 0);
+            CloseHandle(handle);
+            r == WAIT_TIMEOUT
+        }
+    }
 }
 
 #[cfg(test)]

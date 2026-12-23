@@ -20,19 +20,22 @@ const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
 const DWMWA_BORDER_COLOR: u32 = 34;
 const DWMWA_CAPTION_COLOR: u32 = 35;
 const DWMWA_TEXT_COLOR: u32 = 36;
+const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
 const DWMWCP_ROUND: i32 = 2;
+const DWMSBT_NONE: i32 = 1;
+const DWMSBT_ACRYLIC: i32 = 3;
 const APP_USER_MODEL_ID: &str = "toxxxaka.0xTerm";
 
 /// Win32 COLORREF is 0x00BBGGRR.
 const fn colorref(r: u8, g: u8, b: u8) -> u32 {
     r as u32 | (g as u32) << 8 | (b as u32) << 16
 }
-const DARK_CAPTION: u32 = colorref(13, 16, 23); // #0D1017 canvas
-const DARK_TEXT: u32 = colorref(232, 236, 242); // #E8ECF2 primary text
-const DARK_BORDER: u32 = colorref(74, 38, 52); // crimson-tinted frame edge
-const LIGHT_CAPTION: u32 = colorref(243, 240, 235);
-const LIGHT_TEXT: u32 = colorref(29, 33, 41);
-const LIGHT_BORDER: u32 = colorref(190, 142, 154);
+const DARK_CAPTION: u32 = colorref(16, 20, 29); // #10141D canvas
+const DARK_TEXT: u32 = colorref(229, 234, 243); // #E5EAF3 primary text
+const DARK_BORDER: u32 = colorref(58, 84, 122); // restrained midnight-blue edge
+const LIGHT_CAPTION: u32 = colorref(238, 242, 248);
+const LIGHT_TEXT: u32 = colorref(23, 34, 52);
+const LIGHT_BORDER: u32 = colorref(160, 180, 210);
 
 /// Respect Windows High Contrast themes: never paint custom caption colours
 /// over a user-selected accessibility scheme.
@@ -69,7 +72,7 @@ pub fn set_app_user_model_id() {
 /// Apply dark DWM chrome matching the application's dark UI and rounded
 /// corners on Windows 11. Older Windows builds reject unsupported attributes;
 /// those calls are best-effort and never affect rendering.
-fn apply_window_style(hwnd: HWND, is_dark: bool) {
+fn apply_window_style(hwnd: HWND, is_dark: bool, glass: bool) {
     if hwnd.is_null() {
         return;
     }
@@ -115,6 +118,16 @@ fn apply_window_style(hwnd: HWND, is_dark: bool) {
             ] {
                 DwmSetWindowAttribute(hwnd, attr, &color as *const _ as *const _, color_size);
             }
+            // Windows 11 22H2+ backdrop material hint. The application always
+            // paints its own layered Liquid Glass materials, so this is a
+            // best-effort native composition hint, never a requirement.
+            let backdrop: i32 = if glass { DWMSBT_ACRYLIC } else { DWMSBT_NONE };
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                &backdrop as *const _ as *const _,
+                size,
+            );
         }
     }
 }
@@ -127,14 +140,15 @@ pub fn apply_to_creation_context(cc: &eframe::CreationContext<'_>) {
         apply_window_style(
             handle.hwnd.get() as HWND,
             cc.egui_ctx.theme() == eframe::egui::Theme::Dark,
+            false,
         );
     }
 }
 
-pub fn sync_theme(frame: &eframe::Frame, dark: bool) {
+pub fn sync_theme(frame: &eframe::Frame, dark: bool, glass: bool) {
     if let Ok(handle) = frame.window_handle() {
         if let RawWindowHandle::Win32(h) = handle.as_raw() {
-            apply_window_style(h.hwnd.get() as HWND, dark);
+            apply_window_style(h.hwnd.get() as HWND, dark, glass);
         }
     }
 }

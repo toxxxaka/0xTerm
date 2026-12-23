@@ -115,7 +115,7 @@ PY
 
 # Unsigned / tampered plans must fail closed and leave the install untouched.
 for p in unsigned tampered wrongver; do
-  TEST_INSTALL_DIR="$WORK/install" "$HELPER" --plan "$WORK/plan-$p.json"
+  TEST_INSTALL_DIR="$WORK/install" "$HELPER" --plan "$WORK/plan-$p.json" || true
   grep -q '"status": "rolled_back"' "$WORK/result-$p.json"
   "$WORK/install/xterm" --version | grep -q "0xTerm 1.0.8"
 done
@@ -128,13 +128,13 @@ grep -q '"status": "applied"' "$WORK/result-ok.json"
 
 # Downgrade refusal: reset to 1.0.9 and ask for 1.0.9 again.
 rm -rf "$WORK/rollback-ok" "$WORK/result-ok.json"
-TEST_INSTALL_DIR="$WORK/install" "$HELPER" --plan "$WORK/plan-ok.json"
+TEST_INSTALL_DIR="$WORK/install" "$HELPER" --plan "$WORK/plan-ok.json" || true
 grep -q '"status": "rolled_back"' "$WORK/result-ok.json"
 grep -q "not newer" "$WORK/result-ok.json"
 
 # Rollback on installer failure from 1.0.8.
 printf '#!/bin/sh\necho "0xTerm 1.0.8"\n' > "$WORK/install/xterm"; chmod +x "$WORK/install/xterm"
-TEST_INSTALL_DIR="$WORK/install" "$HELPER" --plan "$WORK/plan-fail.json"
+TEST_INSTALL_DIR="$WORK/install" "$HELPER" --plan "$WORK/plan-fail.json" || true
 grep -q '"status": "rolled_back"' "$WORK/result-fail.json"
 "$WORK/install/xterm" --version | grep -q "0xTerm 1.0.8"
 

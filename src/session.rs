@@ -64,6 +64,30 @@ impl Default for BackupSettings {
 fn default_animation_intensity() -> u8 {
     100
 }
+fn default_glass_intensity() -> u8 {
+    60
+}
+fn default_surface_opacity() -> u8 {
+    84
+}
+fn default_blur_intensity() -> u8 {
+    50
+}
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AppearanceMode {
+    #[default]
+    Solid,
+    LiquidGlass,
+}
+impl AppearanceMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Solid => "Solid",
+            Self::LiquidGlass => "Liquid Glass",
+        }
+    }
+}
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AppTheme {
@@ -215,6 +239,18 @@ pub struct Appearance {
     pub animation_intensity: u8,
     pub density: Density,
     pub performance: PerformanceMode,
+    #[serde(default)]
+    pub appearance_mode: AppearanceMode,
+    #[serde(default = "default_glass_intensity")]
+    pub glass_intensity: u8,
+    #[serde(default = "default_surface_opacity")]
+    pub surface_opacity: u8,
+    #[serde(default = "default_blur_intensity")]
+    pub blur_intensity: u8,
+    #[serde(default)]
+    pub glass_fallback: bool,
+    #[serde(default)]
+    pub semantic_hints: bool,
     pub snippet_confirm: bool,
     /// Battery Saver: ограничивать историю НОВЫХ панелей (по умолчанию
     /// выключено — существующая история никогда не усекается молча).
@@ -245,6 +281,12 @@ impl Default for Appearance {
             animation_intensity: 100,
             density: Density::Comfortable,
             performance: PerformanceMode::Automatic,
+            appearance_mode: AppearanceMode::Solid,
+            glass_intensity: default_glass_intensity(),
+            surface_opacity: default_surface_opacity(),
+            blur_intensity: default_blur_intensity(),
+            glass_fallback: false,
+            semantic_hints: false,
             snippet_confirm: true,
             battery_saver_scrollback: false,
         }
@@ -405,6 +447,44 @@ pub fn valid_name(name: &str) -> bool {
         && name.trim() == name
         && name.chars().count() <= 40
         && !name.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod appearance_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_preferences_default_to_solid_glass_and_semantic_off() {
+        let app: Appearance = serde_json::from_str(r#"{"english":true,"font":16}"#).unwrap();
+        assert_eq!(app.appearance_mode, AppearanceMode::Solid);
+        assert_eq!(app.glass_intensity, 60);
+        assert_eq!(app.surface_opacity, 84);
+        assert_eq!(app.blur_intensity, 50);
+        assert!(!app.glass_fallback);
+        assert!(!app.semantic_hints);
+        assert!(app.english);
+    }
+
+    #[test]
+    fn liquid_glass_settings_roundtrip() {
+        let app = Appearance {
+            appearance_mode: AppearanceMode::LiquidGlass,
+            glass_intensity: 72,
+            surface_opacity: 88,
+            blur_intensity: 41,
+            glass_fallback: true,
+            semantic_hints: true,
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&app).unwrap();
+        let back: Appearance = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.appearance_mode, AppearanceMode::LiquidGlass);
+        assert_eq!(back.glass_intensity, 72);
+        assert_eq!(back.surface_opacity, 88);
+        assert_eq!(back.blur_intensity, 41);
+        assert!(back.glass_fallback);
+        assert!(back.semantic_hints);
+    }
 }
 
 #[cfg(test)]

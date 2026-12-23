@@ -49,7 +49,7 @@ pub fn start(endpoint: &Endpoint, require_live: bool) -> Result<std::fs::File> {
 pub fn ensure_running(endpoint: &Endpoint, require_live: bool) -> Result<()> {
     if let Err(e) = endpoint.connect() {
         if require_live {
-            bail!("Нет работающего демона xTerm: {e}");
+            bail!("Нет работающего демона 0xTerm: {e}");
         }
         xterm_core::platform::log_diagnostic("ipc", "daemon not running; starting detached daemon");
         // Only the daemon holding the kernel lock may replace a stale endpoint.
@@ -107,11 +107,11 @@ fn spawn_daemon(endpoint: &Endpoint) -> Result<()> {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            bail!("Демон xTerm завершился: {status}");
+            bail!("Демон 0xTerm завершился: {status}");
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    bail!("Демон xTerm не ответил")
+    bail!("Демон 0xTerm не ответил")
 }
 
 pub fn dashboard() -> Result<xterm_core::Dashboard> {

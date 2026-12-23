@@ -403,11 +403,11 @@ fn table_columns(width: f32) -> [f32; 6] {
 }
 fn table_cell(ui: &mut Ui, width: f32, text: &str, color: Color32, header: bool) {
     ui.allocate_ui_with_layout(
-        egui::vec2(width, if header { 36. } else { 46. }),
+        egui::vec2(width, if header { 34. } else { 42. }),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_width(width);
-            ui.set_height(if header { 36. } else { 46. });
+            ui.set_height(if header { 34. } else { 42. });
             ui.add_space(10.);
             ui.add(
                 egui::Label::new(
@@ -501,200 +501,243 @@ fn containers_list(app: &mut TerminalApp, ui: &mut Ui) -> Result<()> {
             },
         );
     }
-    let width = ui.available_width();
-    let columns = table_columns(width);
+    let outer_width = ui.available_width();
+    // Reserve card margins and a dedicated right gutter for the floating
+    // scrollbar so it never covers the Actions column or creates horizontal
+    // overflow.
+    let inner_full = (outer_width - 34.).max(300.);
+    let table_width = (inner_full - 12.).max(280.);
+    let columns = table_columns(table_width);
     let headers = if en {
         ["Name", "Image", "Status", "Ports", "Uptime", "Actions"]
     } else {
         ["Имя", "Образ", "Статус", "Порты", "Время", "Действия"]
     };
     let ink = design::Ink::of(ui);
+    ui.style_mut().spacing.scroll.floating_allocated_width = 0.0;
     ui.add_space(4.);
-    egui::Frame::NONE
-        .fill(ink.control)
-        .stroke(egui::Stroke::new(1., ink.border))
-        .corner_radius(design::RADIUS_CONTROL)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.;
-                for (&w, title) in columns.iter().zip(headers) {
-                    if w > 0. {
-                        table_cell(ui, w, title, ink.muted, true);
-                    }
-                }
-            });
-        });
-    egui::ScrollArea::vertical()
-        .id_salt(("containers", &query))
-        .max_height(ui.available_height().clamp(210., 540.))
-        .show_rows(ui, 46., indices.len(), |ui, range| {
-            for &idx in &indices[range] {
-                let c = app.extras.containers.list[idx].clone();
-                let state = if c.state == "running" {
-                    ink.live
-                } else {
-                    ink.muted
-                };
-                let uptime = if c.state == "running" {
-                    c.status.strip_prefix("Up ").unwrap_or(&c.status)
-                } else {
-                    "—"
-                };
-                let values = [
-                    c.name.as_str(),
-                    &c.image,
-                    &c.state,
-                    if c.ports.is_empty() { "—" } else { &c.ports },
-                    uptime,
-                ];
-                ui.push_id(&c.id, |ui| {
-                    let rect = egui::Rect::from_min_size(
-                        ui.next_widget_position(),
-                        egui::vec2(width, 46.),
-                    );
-                    ui.painter().rect_filled(
-                        rect,
-                        design::RADIUS_CONTROL,
-                        if ui.rect_contains_pointer(rect) {
-                            ink.hover
-                        } else {
-                            ink.card
-                        },
-                    );
+    design::card_frame(ui, ink.card, ink.border, 12).show(ui, |ui| {
+        ui.set_width(inner_full);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            egui::Frame::NONE
+                .fill(ink.raised)
+                .stroke(egui::Stroke::new(1., ink.border_strong))
+                .corner_radius(9)
+                .inner_margin(egui::Margin::symmetric(4, 0))
+                .show(ui, |ui| {
+                    ui.set_width(table_width);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.;
-                        for (i, v) in values.iter().enumerate() {
-                            if columns[i] > 0. {
-                                table_cell(
-                                    ui,
-                                    columns[i],
-                                    v,
-                                    if i == 2 {
-                                        state
-                                    } else if i == 0 {
-                                        ink.text
-                                    } else {
-                                        ink.muted
-                                    },
-                                    false,
-                                );
+                        for (&w, title) in columns.iter().zip(headers) {
+                            if w > 0. {
+                                table_cell(ui, w, title, ink.text.gamma_multiply(0.78), true);
                             }
                         }
-                        ui.add_enabled_ui(!busy, |ui| {
-                            ui.menu_button(if en { "More" } else { "Меню" }, |ui| {
-                                ui.set_width(268.);
-                                ui.add(egui::Label::new(RichText::new(&c.name).strong()).wrap());
-                                ui.monospace(&c.image);
-                                ui.label(&c.status);
-                                if c.owned_by_xterm {
-                                    ui.label("0xTerm");
+                    });
+                });
+        });
+        ui.add_space(6.);
+        egui::ScrollArea::vertical()
+            .id_salt(("containers", &query))
+            .max_height((ui.available_height() - 4.).clamp(210., 560.))
+            .show_rows(ui, 48., indices.len(), |ui, range| {
+                ui.set_width(table_width);
+                for &idx in &indices[range] {
+                    let c = app.extras.containers.list[idx].clone();
+                    let state = if c.state == "running" {
+                        ink.live
+                    } else {
+                        ink.muted
+                    };
+                    let uptime = if c.state == "running" {
+                        c.status.strip_prefix("Up ").unwrap_or(&c.status)
+                    } else {
+                        "—"
+                    };
+                    let values = [
+                        c.name.as_str(),
+                        &c.image,
+                        &c.state,
+                        if c.ports.is_empty() { "—" } else { &c.ports },
+                        uptime,
+                    ];
+                    ui.push_id(&c.id, |ui| {
+                        let rect = egui::Rect::from_min_size(
+                            ui.next_widget_position(),
+                            egui::vec2(table_width, 42.),
+                        );
+                        let hovered = ui.rect_contains_pointer(rect);
+                        ui.painter().rect_filled(
+                            rect,
+                            8,
+                            if hovered {
+                                ink.hover.lerp_to_gamma(ink.primary, 0.08)
+                            } else {
+                                ink.surface
+                            },
+                        );
+                        ui.painter().rect_stroke(
+                            rect,
+                            8,
+                            egui::Stroke::new(
+                                1.,
+                                if hovered {
+                                    ink.border_strong
+                                } else {
+                                    ink.border.gamma_multiply(0.75)
+                                },
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.;
+                            ui.set_height(42.);
+                            ui.add_space(4.);
+                            for (i, v) in values.iter().enumerate() {
+                                if columns[i] > 0. {
+                                    table_cell(
+                                        ui,
+                                        columns[i],
+                                        v,
+                                        if i == 2 {
+                                            state
+                                        } else if i == 0 {
+                                            ink.text
+                                        } else {
+                                            ink.muted
+                                        },
+                                        false,
+                                    );
                                 }
-                                if !c.ports.is_empty() {
-                                    ui.label(&c.ports);
-                                }
-                                ui.separator();
-                                let id = c.id.clone();
-                                if c.state == "running" {
-                                    if ui.button(if en { "Stop" } else { "Стоп" }).clicked() {
+                            }
+                            ui.add_space(4.);
+                            ui.add_enabled_ui(!busy, |ui| {
+                                ui.menu_button(if en { "More" } else { "Меню" }, |ui| {
+                                    ui.set_width(268.);
+                                    ui.add(
+                                        egui::Label::new(RichText::new(&c.name).strong()).wrap(),
+                                    );
+                                    ui.monospace(&c.image);
+                                    ui.label(&c.status);
+                                    if c.owned_by_xterm {
+                                        ui.label("0xTerm");
+                                    }
+                                    if !c.ports.is_empty() {
+                                        ui.label(&c.ports);
+                                    }
+                                    ui.separator();
+                                    let id = c.id.clone();
+                                    if c.state == "running" {
+                                        if ui.button(if en { "Stop" } else { "Стоп" }).clicked()
+                                        {
+                                            ui.close();
+                                            app.extras.containers.start(
+                                                Job::Action(id.clone()),
+                                                move || {
+                                                    containers::simple(engine, "stop", &id)?;
+                                                    Ok("Остановлен".into())
+                                                },
+                                            );
+                                        }
+                                        let id = c.id.clone();
+                                        if ui.button(if en { "Logs" } else { "Логи" }).clicked()
+                                        {
+                                            ui.close();
+                                            app.extras
+                                                .containers
+                                                .start(Job::Logs(id.clone()), move || {
+                                                    containers::logs(&id, 200)
+                                                });
+                                        }
+                                        let id = c.id.clone();
+                                        if ui.button("Inspect").clicked() {
+                                            ui.close();
+                                            app.extras.containers.start(
+                                                Job::Inspect(id.clone()),
+                                                move || {
+                                                    let summary = containers::inspect_summary(&id)?;
+                                                    let stats =
+                                                        containers::stats(&id)?.unwrap_or_default();
+                                                    Ok(serde_json::json!({
+                                                        "summary": summary,
+                                                        "stats": stats
+                                                    })
+                                                    .to_string())
+                                                },
+                                            );
+                                        }
+                                        let id = c.id.clone();
+                                        if ui.button("Exec…").clicked() {
+                                            ui.close();
+                                            app.extras.containers.exec_target = Some(id);
+                                        }
+                                        let id = c.id.clone();
+                                        if c.owned_by_xterm
+                                            && ui
+                                                .button(if en {
+                                                    "Open shell"
+                                                } else {
+                                                    "Подключиться"
+                                                })
+                                                .clicked()
+                                        {
+                                            app.extras.containers.pending_open = Some((engine, id));
+                                        }
+                                    } else if ui
+                                        .button(if en { "Start" } else { "Старт" })
+                                        .clicked()
+                                    {
                                         ui.close();
                                         app.extras.containers.start(
                                             Job::Action(id.clone()),
                                             move || {
-                                                containers::simple(engine, "stop", &id)?;
-                                                Ok("Остановлен".into())
+                                                containers::simple(engine, "start", &id)?;
+                                                Ok("Запущен".into())
                                             },
                                         );
                                     }
                                     let id = c.id.clone();
-                                    if ui.button(if en { "Logs" } else { "Логи" }).clicked() {
-                                        ui.close();
-                                        app.extras
-                                            .containers
-                                            .start(Job::Logs(id.clone()), move || {
-                                                containers::logs(&id, 200)
-                                            });
-                                    }
-                                    let id = c.id.clone();
-                                    if ui.button("Inspect").clicked() {
+                                    if ui
+                                        .button(if en {
+                                            "Restart"
+                                        } else {
+                                            "Перезапуск"
+                                        })
+                                        .clicked()
+                                    {
                                         ui.close();
                                         app.extras.containers.start(
-                                            Job::Inspect(id.clone()),
+                                            Job::Action(id.clone()),
                                             move || {
-                                                let summary = containers::inspect_summary(&id)?;
-                                                let stats =
-                                                    containers::stats(&id)?.unwrap_or_default();
-                                                Ok(serde_json::json!({
-                                                    "summary": summary,
-                                                    "stats": stats
-                                                })
-                                                .to_string())
+                                                containers::simple(engine, "restart", &id)?;
+                                                Ok("Перезапущен".into())
                                             },
                                         );
                                     }
                                     let id = c.id.clone();
-                                    if ui.button("Exec…").clicked() {
-                                        ui.close();
-                                        app.extras.containers.exec_target = Some(id);
-                                    }
-                                    let id = c.id.clone();
-                                    if c.owned_by_xterm
-                                        && ui
-                                            .button(if en {
-                                                "Open shell"
+                                    if ui
+                                        .button(
+                                            RichText::new(if en {
+                                                "Delete"
                                             } else {
-                                                "Подключиться"
+                                                "Удалить"
                                             })
-                                            .clicked()
-                                    {
-                                        app.extras.containers.pending_open = Some((engine, id));
-                                    }
-                                } else if ui.button(if en { "Start" } else { "Старт" }).clicked()
-                                {
-                                    ui.close();
-                                    app.extras.containers.start(
-                                        Job::Action(id.clone()),
-                                        move || {
-                                            containers::simple(engine, "start", &id)?;
-                                            Ok("Запущен".into())
-                                        },
-                                    );
-                                }
-                                let id = c.id.clone();
-                                if ui
-                                    .button(if en {
-                                        "Restart"
-                                    } else {
-                                        "Перезапуск"
-                                    })
-                                    .clicked()
-                                {
-                                    ui.close();
-                                    app.extras.containers.start(
-                                        Job::Action(id.clone()),
-                                        move || {
-                                            containers::simple(engine, "restart", &id)?;
-                                            Ok("Перезапущен".into())
-                                        },
-                                    );
-                                }
-                                let id = c.id.clone();
-                                if ui
-                                    .button(
-                                        RichText::new(if en { "Delete" } else { "Удалить" })
                                             .color(design::Ink::of(ui).danger),
-                                    )
-                                    .clicked()
-                                {
-                                    // Необратимое действие: требуется явное
-                                    // подтверждение отдельным диалогом.
-                                    app.extras.containers.pending_delete = Some(id);
-                                }
+                                        )
+                                        .clicked()
+                                    {
+                                        // Необратимое действие: требуется явное
+                                        // подтверждение отдельным диалогом.
+                                        app.extras.containers.pending_delete = Some(id);
+                                    }
+                                });
                             });
                         });
                     });
-                });
-            }
-        });
+                }
+            });
+    });
     // Одноразовое выполнение команды в выбранном контейнере.
     if let Some(target) = app.extras.containers.exec_target.clone() {
         ui.separator();
