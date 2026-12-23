@@ -59,6 +59,7 @@ jobs:
           cargo build --release --locked --bin xterm-update-helper
       - name: Run real Inno Setup updater scenarios (fixed helper + legacy v1.0.10 fallback)
         if: env.SKIP_REAL_UPDATER != '1'
+        timeout-minutes: 6
         shell: pwsh
         run: |
           $work = Join-Path $env:RUNNER_TEMP "real-updater-work"
