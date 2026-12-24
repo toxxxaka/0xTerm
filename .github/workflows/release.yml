@@ -154,7 +154,25 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           VERSION: ${{ needs.validate.outputs.version }}
-        run: ./scripts/smoke-windows.ps1 -Version $env:VERSION
+        run: |
+          try {
+            ./scripts/smoke-windows.ps1 -Version $env:VERSION
+          } catch {
+            $message = $_.Exception.Message
+            Write-Host "::error title=Release Windows smoke failure::VERSION='$env:VERSION' $message"
+            if (Test-Path dist) { Write-Host "dist: $((Get-ChildItem dist -Name) -join ', ')" }
+            foreach ($log in @(
+              (Join-Path $env:LOCALAPPDATA "0xTerm\logs\startup.log"),
+              (Join-Path $env:LOCALAPPDATA "0xTerm\logs\application.log"),
+              (Join-Path $env:APPDATA "0xTerm\logs\startup.log")
+            )) {
+              if (Test-Path $log) {
+                $tail = (Get-Content $log -Tail 30) -join " | "
+                Write-Host "::error title=Release Windows log::$log ::$tail"
+              }
+            }
+            throw
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-x64
