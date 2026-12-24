@@ -65,7 +65,33 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $dir = $env:UPGRADE_ASSETS_DIR
-          ./scripts/validate-production-upgrade-ci.ps1 `
-            -BaselineInstaller (Join-Path $dir "0xTerm-v1.0.11-windows-x64-setup.exe") `
-            -TargetInstaller (Join-Path $dir "0xTerm-v1.0.12-windows-x64-setup.exe") `
-            -ManifestPath (Join-Path $dir "0xTerm-v1.0.12-windows-x64-update.json")
+          $work = Join-Path $env:RUNNER_TEMP "production-upgrade-work"
+          try {
+            ./scripts/validate-production-upgrade-ci.ps1 `
+              -BaselineInstaller (Join-Path $dir "0xTerm-v1.0.11-windows-x64-setup.exe") `
+              -TargetInstaller (Join-Path $dir "0xTerm-v1.0.12-windows-x64-setup.exe") `
+              -ManifestPath (Join-Path $dir "0xTerm-v1.0.12-windows-x64-update.json") `
+              -WorkDir $work
+          } catch {
+            $em = ($_.Exception.Message -replace "\r?\n", " | ")
+            Write-Host "::error title=ProductionUpgrade::$em"
+            if (Test-Path $work) {
+              Write-Host "--- work dir ---"
+              Get-ChildItem -Recurse $work -File | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+              foreach ($f in @("v1.0.11-discovery.log","v1.0.11-install.log","updater.log","install-1.0.12.log","last-result.json")) {
+                $p = Join-Path $work $f
+                if (Test-Path $p) { Write-Host "--- $f ---"; Get-Content $p -Tail 80 | Write-Host }
+              }
+            }
+            $cfgUpdates = Join-Path $env:APPDATA "0xTerm\updates"
+            if (Test-Path $cfgUpdates) {
+              Get-ChildItem $cfgUpdates -File | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
+              foreach ($f in @("updater.log","last-result.json","install-1.0.12.log")) {
+                $p = Join-Path $cfgUpdates $f
+                if (Test-Path $p) { Write-Host "--- appdata $f ---"; Get-Content $p -Tail 80 | Write-Host }
+              }
+            }
+            $appLog = Join-Path $env:LOCALAPPDATA "0xTerm\logs\application.log"
+            if (Test-Path $appLog) { Write-Host "--- application.log ---"; Get-Content $appLog -Tail 80 | Write-Host }
+            throw
+          }
