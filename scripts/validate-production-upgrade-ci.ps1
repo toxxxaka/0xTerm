@@ -202,9 +202,19 @@ Set-Content -Path $planScript -Encoding utf8NoBOM -Value $planPy
 & python $planScript
 if ($LASTEXITCODE -ne 0) { Die "plan generation failed" }
 
-Write-Host "::notice title=ProductionUpgrade::STEP: Running installed v1.0.11 production helper against real v1.0.12 Inno Setup installer"
+# The production GUI stages the installed helper outside the installation
+# directory before launching it (spawn_helper in v1.0.11), so the Inno Setup
+# Restart Manager cannot terminate the helper while replacing installed files.
+$stageDir = Join-Path $configRoot ("updates\helper\ci-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+$stagedHelper = Join-Path $stageDir "xterm-update-helper.exe"
+Copy-Item $helper $stagedHelper -Force
+$leftover = @(Get-Process -Name "0xTerm","xterm","xtermd","xterm-update-helper" -ErrorAction SilentlyContinue |
+  Where-Object { $_.Path -and $_.Path.StartsWith($installDir, [System.StringComparison]::OrdinalIgnoreCase) })
+if ($leftover.Count -gt 0) { Die ("processes still running under install dir before update: " + (($leftover | ForEach-Object { "$($_.Name):$($_.Id) $($_.Path)" }) -join "; ")) }
+Write-Host "::notice title=ProductionUpgrade::STEP: Running installed v1.0.11 production helper (staged outside install dir) against real v1.0.12 Inno Setup installer"
 $oldPid = $guiPid
-$p = Start-Process -FilePath $helper -ArgumentList @("--plan", "`"$planPath`"") -PassThru
+$p = Start-Process -FilePath $stagedHelper -ArgumentList @("--plan", "`"$planPath`"") -PassThru
 if (-not $p.WaitForExit(180000)) {
   Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
   Die "v1.0.11 production helper did not finish within 180s"
