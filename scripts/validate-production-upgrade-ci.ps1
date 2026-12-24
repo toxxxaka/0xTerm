@@ -236,7 +236,7 @@ Write-Host "Restarted GUI: pid=$($newGui.Id) version=$(Get-InstalledVersion $ins
 $upFlows = Join-Path $configRoot "updates\updater.log"
 if (-not (Test-Path $upFlows)) { Die "production updater.log missing" }
 foreach ($phase in @("helper_start","verify_manifest","lock","verify_installer","wait_gui_exit","stage_installer","backup","installer_launch","installer_exit","verify_version","verified","restart")) {
-  if (-not (Select-String -Path $upFlows -SimpleMatch "phase $phase" -Quiet)) { Die "updater.log missing phase $phase: $(Get-Content $upFlows -Raw)" }
+  if (-not (Select-String -Path $upFlows -SimpleMatch "phase $phase" -Quiet)) { Die "updater.log missing phase ${phase}: $(Get-Content $upFlows -Raw)" }
 }
 $exitLine = (Select-String -Path $upFlows -SimpleMatch "phase installer_exit" | Select-Object -Last 1).Line
 if ($exitLine -notmatch "code=Some\(0\) success=true") { Die "updater.log installer_exit did not report success: $exitLine" }
