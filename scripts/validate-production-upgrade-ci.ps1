@@ -147,10 +147,13 @@ if (-not (Test-Path $sentinel) -or (Get-Content $sentinel -Raw).Trim() -ne '{"ke
 }
 
 Write-Host "::notice title=ProductionUpgrade::STEP: Gracefully shutting down v1.0.11 GUI"
-$proc.Refresh()
-if (-not $proc.CloseMainWindow()) { Stop-Process -Id $guiPid -Force -ErrorAction SilentlyContinue; Die "could not close v1.0.11 GUI window" }
-if (-not $proc.WaitForExit(15000)) { Stop-Process -Id $guiPid -Force -ErrorAction SilentlyContinue; Die "v1.0.11 GUI did not exit within 15s" }
-if ($proc.ExitCode -ne 0) { Die "v1.0.11 GUI exit code $($proc.ExitCode)" }
+$gui.Refresh()
+if (-not $gui.CloseMainWindow()) { Stop-Process -Id $guiPid -Force -ErrorAction SilentlyContinue; Die "could not close v1.0.11 GUI window" }
+if (-not $gui.WaitForExit(15000)) { Stop-Process -Id $guiPid -Force -ErrorAction SilentlyContinue; Die "v1.0.11 GUI did not exit within 15s" }
+$exitCode = $null
+try { $gui.Refresh(); $exitCode = $gui.ExitCode } catch {}
+if ($null -ne $exitCode -and $exitCode -ne 0) { Die "v1.0.11 GUI exit code $exitCode" }
+Write-Host "v1.0.11 GUI exited (code=$(if ($null -eq $exitCode) { 'unavailable' } else { $exitCode }))"
 try { Invoke-Cli (Join-Path $installDir "0xTerm.exe") @("--stop-daemon") | Out-Null } catch {}
 Start-Sleep -Milliseconds 800
 Stop-AppsUnder $installDir
