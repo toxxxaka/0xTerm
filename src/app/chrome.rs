@@ -1182,13 +1182,18 @@ impl TerminalApp {
         if self.extras.prefs.appearance.sidebar {
             let mut expanded = wide && !self.extras.prefs.appearance.compact_rail;
             let glass = design::glass_active(ui.ctx());
+            // Horizontal margin 8 leaves a 44 px content rail inside the
+            // 60 px collapsed panel, with room outside the icon pill for a
+            // 3 px overlay scrollbar that never shifts the icons.
             let surface = if glass {
                 Frame::NONE
                     .fill(ink.rail)
                     .stroke(Stroke::new(1., ink.border.gamma_multiply(0.55)))
-                    .inner_margin(10)
+                    .inner_margin(egui::Margin::symmetric(8, 10))
             } else {
-                Frame::NONE.fill(ink.rail).inner_margin(10)
+                Frame::NONE
+                    .fill(ink.rail)
+                    .inner_margin(egui::Margin::symmetric(8, 10))
             };
             let rail = Panel::left("compact")
                 .exact_size(60.)
@@ -1202,15 +1207,20 @@ impl TerminalApp {
             let mut toggle = false;
             Panel::show_switched(ui, &mut expanded, rail, full, |ui, open| {
                 ui.spacing_mut().item_spacing.y = 1.;
-                // Sidebar's floating scrollbar sits in the right frame margin in
-                // collapsed mode (never shifting the icon centerline); expanded
-                // mode reserves a consistent 8 px right gutter.
+                // Floating overlay scrollbar: zero width allocation, hidden
+                // unless the nav actually overflows, and shown only while the
+                // rail is hovered/scrolled. Nothing can shift the icon axis.
+                ui.style_mut().spacing.scroll = egui::style::ScrollStyle::floating();
                 ui.style_mut().spacing.scroll.floating_allocated_width = 0.0;
-                let nav_width = if open {
-                    (ui.available_width() - 8.).max(120.)
-                } else {
-                    ui.available_width()
-                };
+                ui.style_mut().spacing.scroll.floating_width = 3.0;
+                ui.style_mut().spacing.scroll.bar_width = 6.0;
+                ui.style_mut().spacing.scroll.dormant_handle_opacity = 0.0;
+                ui.style_mut().spacing.scroll.active_handle_opacity = 0.55;
+                ui.style_mut().spacing.scroll.interact_handle_opacity = 0.9;
+                ui.style_mut().spacing.scroll.dormant_background_opacity = 0.0;
+                ui.style_mut().spacing.scroll.active_background_opacity = 0.0;
+                ui.style_mut().spacing.scroll.interact_background_opacity = 0.0;
+                let nav_width = ui.available_width().max(120.);
                 ui.horizontal(|ui| {
                     ui.set_height(42.);
                     if open {
@@ -1280,6 +1290,10 @@ impl TerminalApp {
                     ui.add_space(2.);
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         ScrollArea::vertical()
+                            .id_salt("sidebar-nav")
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                            )
                             .max_width(nav_width)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
@@ -1305,14 +1319,17 @@ impl TerminalApp {
                                 );
                                 for (i, g) in self.space_groups().iter().enumerate() {
                                     let mut click = None;
+                                    let group_label = if !open {
+                                        ""
+                                    } else if en && g.name == "Основное" {
+                                        "Main"
+                                    } else {
+                                        g.name.as_str()
+                                    };
                                     button(
                                         ui,
                                         Spaces,
-                                        if en && g.name == "Основное" {
-                                            "Main"
-                                        } else {
-                                            &g.name
-                                        },
+                                        group_label,
                                         i == 0 && current.is_none(),
                                         &mut click,
                                     );
@@ -1381,6 +1398,7 @@ impl TerminalApp {
                                         button(ui, a, label(a), active, action);
                                     }
                                 }
+                                ui.add_space(4.);
                             });
                     });
                 });

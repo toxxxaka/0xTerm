@@ -208,6 +208,7 @@ pub(super) struct Manager {
     split_ratio: f32,
     local_edit: Option<String>,
     local_edit_focus: bool,
+    remote_edit_focus: bool,
     local_anchor: Option<String>,
     remote_anchor: Option<String>,
     local_focus: Option<String>,
@@ -216,8 +217,11 @@ pub(super) struct Manager {
     remote_focus_pending: bool,
     local_path_text: String,
     remote_path_text: String,
+    local_address_edit: bool,
+    remote_address_edit: bool,
     queue_open: bool,
-    advanced_open: bool,
+    queue_pinned: bool,
+    settings_open: bool,
 }
 
 impl Default for Manager {
@@ -277,6 +281,7 @@ impl Default for Manager {
             split_ratio: saved.split_ratio.unwrap_or(0.5).clamp(0.25, 0.75),
             local_edit: None,
             local_edit_focus: false,
+            remote_edit_focus: false,
             local_anchor: None,
             remote_anchor: None,
             local_focus: None,
@@ -285,8 +290,11 @@ impl Default for Manager {
             remote_focus_pending: false,
             local_path_text: local_text,
             remote_path_text: String::new(),
+            local_address_edit: false,
+            remote_address_edit: false,
             queue_open: false,
-            advanced_open: false,
+            queue_pinned: false,
+            settings_open: false,
         }
     }
 }
@@ -493,6 +501,7 @@ impl Manager {
     /// отправляются в диалог конфликта.
     fn enqueue(&mut self, upload: bool, sources: Vec<String>, target_dir: String, overwrite: bool) {
         self.queue_open = true;
+        self.queue_pinned = false;
         if !overwrite && self.has_conflict(upload, &sources, &target_dir) {
             self.conflict = Some(ConflictBatch {
                 upload,
@@ -823,6 +832,7 @@ impl Manager {
                 Ev::Listing { path, entries } => {
                     self.remote_path = path.clone();
                     self.remote_path_text = path.clone();
+                    self.remote_address_edit = false;
                     self.remote_entries = entries;
                     self.sort();
                     self.remote_selected.clear();
@@ -1222,24 +1232,33 @@ pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(250));
     }
-
     let en = m.english;
     let tr = |en_text: &'static str, ru: &'static str| if en { en_text } else { ru };
     let mut edit_host = None;
     let mut open_hosts = false;
     let mut close_page = false;
+    let mut connect_requested = false;
+    // Cap the workspace width so the modal never grows past its intended
+    // compact file-manager frame on wide desktops.
+    let content_w = ui.available_width().min(1540.);
+    ui.set_max_width(content_w);
+    ui.set_width(content_w);
 
-    // Compact file-manager header: back-to-terminal control on the far left,
-    // connection status/actions and filter controls in only two slim rows.
-    let auth_summary = sftp_auth_summary(m);
-    let host_name = m
-        .hosts
-        .get(m.chosen_host)
-        .map(|h| h.name.clone())
-        .unwrap_or_default();
+    // Keep the transfer area collapsed once a transfer batch goes idle.
+    let active_transfers = m
+        .queue
+        .iter()
+        .filter(|t| matches!(t.state, TransferState::Active | TransferState::Queued))
+        .count();
+    if active_transfers == 0 && !m.queue_pinned && m.queue_open && !m.queue.is_empty() {
+        m.queue_open = false;
+    }
+
+    // Single compact connection toolbar: host, auth readiness, status and the
+    // primary connect/disconnect action. Secondary options live in the overflow.
     let ink = design::Ink::of(ui);
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 7.;
+        ui.spacing_mut().item_spacing.x = 6.;
         if ui
             .add(
                 egui::Button::new(RichText::new(tr("← Terminal", "← Терминал")).size(12.5))
@@ -1264,105 +1283,201 @@ pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
         chrome::glyph(ui, Sftp, tile.center(), ink.accent);
         ui.label(
             RichText::new("SFTP")
-                .font(design::display(16.5))
+                .font(design::display(15.5))
                 .color(ink.text),
         );
-        if m.connected.is_some() {
-            ui.add_space(2.);
-            reference::status(ui, m.connected.as_deref().unwrap_or_default(), ink.live);
-            if !host_name.is_empty() {
-                ui.label(
-                    RichText::new(&host_name)
-                        .font(design::display(13.))
-                        .color(ink.text),
-                );
+        ui.add_space(2.);
+
+        if m.hosts.is_empty() {
+            if ui
+                .add(reference::primary_ui(ui, tr("Open Hosts", "Открыть узлы")))
+                .clicked()
+            {
+                open_hosts = true;
             }
             ui.label(
-                RichText::new(auth_summary)
+                RichText::new(tr("No saved hosts yet", "Нет сохранённых узлов"))
                     .size(design::SMALL)
                     .color(ink.muted),
             );
-            if ui
-                .add(egui::Button::new(tr("Refresh", "Обновить")).min_size(vec2(0., 28.)))
-                .clicked()
-            {
-                m.refresh_remote();
+        } else {
+            m.chosen_host = m.chosen_host.min(m.hosts.len() - 1);
+            let names: Vec<(String, String)> = m
+                .hosts
+                .iter()
+                .map(|h| (h.name.clone(), h.host.clone()))
+                .collect();
+            let old = m.chosen_host;
+            let selected = names[m.chosen_host].0.clone();
+            egui::ComboBox::from_id_salt("sftp-host-toolbar")
+                .width(166.)
+                .selected_text(RichText::new(selected).size(design::META))
+                .show_ui(ui, |ui| {
+                    for (i, (name, host)) in names.iter().enumerate() {
+                        ui.selectable_value(&mut m.chosen_host, i, format!("{name} · {host}"));
+                    }
+                });
+            if old != m.chosen_host {
+                m.message.clear();
+                m.auth_override = AuthOverride::default();
+                if let Some(h) = m.hosts.get(m.chosen_host) {
+                    m.saved_host_id = h.id;
+                }
+                m.persist();
             }
-            if ui
-                .add(egui::Button::new(tr("Disconnect", "Отключиться")).min_size(vec2(0., 28.)))
-                .clicked()
-            {
-                m.disconnect_ui();
+            let id = m.hosts[m.chosen_host].id;
+            let snapshot = crate::ssh::find(id).unwrap_or_else(|_| m.hosts[m.chosen_host].clone());
+            let keys = crate::sshkeys::load().unwrap_or_default();
+            let (missing, missing_reason, _status, tone_ok) = auth_readiness(m, &snapshot, &keys);
+            let connected = m.connected.is_some();
+            let (dot_color, status_text) = if connected {
+                (
+                    ink.live,
+                    m.connected
+                        .clone()
+                        .unwrap_or_else(|| tr("Connected", "Подключено").into()),
+                )
+            } else if m.connecting {
+                (ink.warn, tr("Connecting…", "Подключение…").to_string())
+            } else {
+                (
+                    ink.subtle,
+                    tr("Not connected", "Нет подключения").to_string(),
+                )
+            };
+            let (dot, dot_resp) = ui.allocate_exact_size(vec2(8., 8.), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 3.5, dot_color);
+            dot_resp.on_hover_text(format!(
+                "{}@{}:{}",
+                snapshot.user, snapshot.host, snapshot.port
+            ));
+            ui.label(
+                RichText::new(&status_text)
+                    .font(design::mono(10.5))
+                    .color(if connected { ink.text } else { ink.muted }),
+            );
+            let auth_text = sftp_auth_summary(m);
+            let auth_tone = if missing {
+                ink.warn
+            } else if tone_ok {
+                ink.muted
+            } else {
+                ink.subtle
+            };
+            let auth_resp = ui.label(
+                RichText::new(auth_text.trim_start_matches("· "))
+                    .size(design::SMALL)
+                    .color(auth_tone),
+            );
+            if missing && !missing_reason.is_empty() {
+                auth_resp.on_hover_text(&missing_reason);
             }
-            if ui
-                .add(egui::Button::new(tr("Deploy key", "Установить ключ")).min_size(vec2(0., 28.)))
-                .clicked()
-            {
-                match deploy_key_cmd(m) {
-                    Ok(cmd) => m.send(cmd),
-                    Err(e) => m.message = format!("{e:#}"),
+            if connected {
+                if ui
+                    .add(egui::Button::new(tr("Disconnect", "Отключиться")).min_size(vec2(0., 28.)))
+                    .clicked()
+                {
+                    m.disconnect_ui();
+                }
+            } else if m.connecting {
+                ui.spinner();
+            } else {
+                let btn = ui.add_enabled(
+                    !missing,
+                    reference::primary_ui(ui, tr("Connect", "Подключить")),
+                );
+                let btn = if missing && !missing_reason.is_empty() {
+                    btn.on_disabled_hover_text(&missing_reason)
+                } else {
+                    btn
+                };
+                if btn.clicked() {
+                    connect_requested = true;
                 }
             }
-        } else if !host_name.is_empty() {
-            ui.add_space(2.);
-            ui.label(
-                RichText::new(format!(
-                    "{} · {}",
-                    tr("Not connected", "Нет подключения"),
-                    host_name
-                ))
-                .size(design::SMALL)
-                .color(ink.muted),
-            );
-            ui.label(
-                RichText::new(auth_summary)
-                    .size(design::SMALL)
-                    .color(ink.subtle),
-            );
         }
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 7.;
-        let ink = design::Ink::of(ui);
-        ui.add(
-            egui::TextEdit::singleline(&mut m.filter)
-                .desired_width(220.)
-                .hint_text(tr("Filter files…", "Фильтр файлов…"))
-                .background_color(ink.field)
-                .margin(egui::Margin::symmetric(8, 4)),
-        );
-        ui.checkbox(&mut m.show_hidden, tr("Hidden", "Скрытые"));
-        ui.weak(tr("Parallel", "Потоков"));
-        ui.add(egui::DragValue::new(&mut m.parallel).range(1..=4));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if let Some(host) = m.hosts.get(m.chosen_host) {
-                ui.label(
-                    RichText::new(format!("{}@{}:{}", host.user, host.host, host.port))
-                        .font(design::mono(10.5))
-                        .color(ink.subtle),
-                );
+
+        ui.menu_button(RichText::new("⋯").size(16.), |ui| {
+            if ui
+                .button(tr(
+                    "Connection settings & authentication…",
+                    "Параметры подключения и вход…",
+                ))
+                .clicked()
+            {
+                m.settings_open = true;
+                ui.close();
             }
-        });
+            if let Some(h) = m.hosts.get(m.chosen_host) {
+                if ui.button(tr("Edit host…", "Изменить узел…")).clicked() {
+                    edit_host = Some(h.id);
+                    ui.close();
+                }
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.weak(tr("Filter", "Фильтр"));
+                ui.add(
+                    egui::TextEdit::singleline(&mut m.filter)
+                        .desired_width(150.)
+                        .hint_text(tr("Files…", "Файлы…")),
+                );
+            });
+            ui.checkbox(&mut m.show_hidden, tr("Show hidden", "Показывать скрытые"));
+            ui.horizontal(|ui| {
+                ui.weak(tr("Parallel transfers", "Потоков передач"));
+                ui.add(egui::DragValue::new(&mut m.parallel).range(1..=4));
+            });
+            if m.connected.is_some() {
+                ui.separator();
+                if ui.button(tr("Refresh remote", "Обновить сервер")).clicked() {
+                    m.refresh_remote();
+                    ui.close();
+                }
+                if ui.button(tr("Deploy key", "Установить ключ")).clicked() {
+                    match deploy_key_cmd(m) {
+                        Ok(cmd) => m.send(cmd),
+                        Err(e) => m.message = format!("{e:#}"),
+                    }
+                    ui.close();
+                }
+            } else if !m.hosts.is_empty() {
+                ui.separator();
+                if ui.button(tr("Open Hosts", "Открыть узлы")).clicked() {
+                    open_hosts = true;
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text(tr("Options", "Параметры"));
     });
+
+    if connect_requested {
+        if let Some(id) = m.hosts.get(m.chosen_host).map(|h| h.id) {
+            connect_to_host(m, id);
+        }
+    }
+
     ui.add_space(4.);
     let total_h = ui.available_height().max(260.);
     let has_queue =
         app.extras.sftp_manager.connected.is_some() && !app.extras.sftp_manager.queue.is_empty();
     let queue_reserve = if has_queue {
         if app.extras.sftp_manager.queue_open {
-            190.
+            176.
         } else {
             30.
         }
     } else {
         0.
     };
-    let panes_h = (total_h - queue_reserve - 6.).max(220.);
+    let panes_h = (total_h - queue_reserve - 4.).max(210.);
     let mut result = Ok(());
     let width = ui.available_width();
-    let gap = 10.0;
+    let gap = 8.0;
     let split_ratio = app.extras.sftp_manager.split_ratio.clamp(0.25, 0.75);
-    if width >= 700. {
+    if width >= 560. {
         let left = ((width - gap) * split_ratio).round();
         let right = (width - left - gap).max(240.);
         let mut drag_to: Option<f32> = None;
@@ -1413,7 +1528,13 @@ pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
                     if app.extras.sftp_manager.connected.is_some() {
                         result = remote_panel(app, ui, right, panes_h);
                     } else {
-                        sftp_connect_form(app, ui, &mut open_hosts, &mut edit_host, panes_h);
+                        remote_disconnected_panel(
+                            app,
+                            ui,
+                            panes_h,
+                            &mut open_hosts,
+                            &mut connect_requested,
+                        );
                     }
                 },
             );
@@ -1423,13 +1544,19 @@ pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
             app.extras.sftp_manager.persist();
         }
     } else {
-        let half = ((panes_h - 10.) * 0.5).max(220.);
+        let half = ((panes_h - 8.) * 0.5).max(210.);
         local_panel(app, ui, width, half);
         ui.add_space(6.);
         if app.extras.sftp_manager.connected.is_some() {
             result = remote_panel(app, ui, width, half);
         } else {
-            sftp_connect_form(app, ui, &mut open_hosts, &mut edit_host, 260.);
+            remote_disconnected_panel(app, ui, half, &mut open_hosts, &mut connect_requested);
+        }
+    }
+    if connect_requested {
+        let m = &mut app.extras.sftp_manager;
+        if let Some(id) = m.hosts.get(m.chosen_host).map(|h| h.id) {
+            connect_to_host(m, id);
         }
     }
     result?;
@@ -1481,6 +1608,7 @@ pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
             );
             if r.clicked() {
                 m.queue_open = !m.queue_open;
+                m.queue_pinned = m.queue_open;
             }
             if m.queue_open {
                 queue_panel(app, ui);
@@ -1491,6 +1619,9 @@ pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
             ui.colored_label(design::Ink::of(ui).accent, msg);
         }
     }
+    if app.extras.sftp_manager.settings_open {
+        sftp_connection_dialog(app, ui, &mut open_hosts, &mut edit_host);
+    }
     rename_dialog(app, ui);
     conflict_dialog(app, ui);
     delete_confirm_dialog(app, ui);
@@ -1498,280 +1629,307 @@ pub(super) fn sftp_ui(app: &mut TerminalApp, ui: &mut Ui) -> Result<bool> {
     Ok(close_page)
 }
 
-fn sftp_connect_form(
+/// Advanced authentication configuration lives in a dedicated modal dialog,
+/// opened from the compact toolbar overflow. The disconnected browser pane
+/// stays a concise empty file-browser state instead of a permanent form.
+fn sftp_connection_dialog(
     app: &mut TerminalApp,
     ui: &mut Ui,
     open_hosts: &mut bool,
     edit_host: &mut Option<u64>,
-    height: f32,
 ) {
     let en = app.extras.prefs.appearance.english;
     let tr = |en_text: &'static str, ru: &'static str| if en { en_text } else { ru };
-    let m = &mut app.extras.sftp_manager;
-    let ink = design::Ink::of(ui);
-    reference::panel(ui, true).show(ui, |ui| {
-        ui.set_width(ui.available_width());
+    let ctx = ui.ctx().clone();
+    let mut connect_id: Option<u64> = None;
+    let mut close = false;
+    let modal = egui::Modal::new(egui::Id::unique("sftp-connection-dialog")).show(&ctx, |ui| {
+        ui.set_width(520.);
+        let m = &mut app.extras.sftp_manager;
+        let ink = design::Ink::of(ui);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(tr(
+                    "Connection settings & authentication",
+                    "Параметры подключения и вход",
+                ))
+                .font(design::display(17.))
+                .color(ink.text),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(tr("Close", "Закрыть")).clicked() {
+                    close = true;
+                }
+            });
+        });
+        ui.add_space(4.);
+        if m.hosts.is_empty() {
+            ui.weak(tr(
+                "No saved hosts yet. Save an SSH host to reuse its address and credentials here.",
+                "Пока нет сохранённых узлов. Добавьте SSH-узел, чтобы использовать его адрес и данные входа.",
+            ));
+            ui.add_space(8.);
+            *open_hosts = ui
+                .add(reference::primary_ui(ui, tr("Open Hosts", "Открыть узлы")))
+                .clicked();
+            return;
+        }
+        m.chosen_host = m.chosen_host.min(m.hosts.len() - 1);
+        let old = m.chosen_host;
+        let names: Vec<(String, String)> = m
+            .hosts
+            .iter()
+            .map(|h| (h.name.clone(), h.host.clone()))
+            .collect();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr("Saved host", "Сохранённый узел")).size(design::SMALL).color(ink.subtle));
+            egui::ComboBox::from_id_salt("sftp-host-dialog")
+                .width(270.)
+                .selected_text(names[m.chosen_host].0.clone())
+                .show_ui(ui, |ui| {
+                    for (i, (name, host)) in names.iter().enumerate() {
+                        ui.selectable_value(&mut m.chosen_host, i, format!("{name} · {host}"));
+                    }
+                });
+        });
+        if old != m.chosen_host {
+            m.message.clear();
+            m.auth_override = AuthOverride::default();
+            if let Some(h) = m.hosts.get(m.chosen_host) {
+                m.saved_host_id = h.id;
+                m.persist();
+            }
+        }
+        let id = m.hosts[m.chosen_host].id;
+        let snapshot = crate::ssh::find(id).unwrap_or_else(|_| m.hosts[m.chosen_host].clone());
+        ui.label(
+            RichText::new(format!(
+                "{}@{}:{}",
+                snapshot.user, snapshot.host, snapshot.port
+            ))
+            .font(design::mono(11.))
+            .color(ink.muted),
+        );
+        let keys = crate::sshkeys::load().unwrap_or_default();
+        let (missing, missing_reason, status, tone_ok) = auth_readiness(m, &snapshot, &keys);
+        ui.horizontal_wrapped(|ui| {
+            let tone = if missing { ink.warn } else if tone_ok { ink.live } else { ink.muted };
+            ui.label(
+                RichText::new(format!("{}: ", tr("Authentication", "Аутентификация")))
+                    .size(design::SMALL)
+                    .color(ink.subtle),
+            );
+            ui.label(RichText::new(&status).size(design::SMALL).color(tone));
+        });
+        if missing {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&missing_reason)
+                        .size(design::SMALL)
+                        .color(ink.warn),
+                )
+                .wrap(),
+            );
+        }
+        ui.add_space(4.);
         egui::ScrollArea::vertical()
-            .id_salt("sftp-connect-scroll")
-            .max_height((height - 34.).max(200.))
+            .id_salt("sftp-connection-settings-scroll")
+            .max_height(420.)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.style_mut().spacing.scroll.floating_allocated_width = 0.0;
-                ui.set_min_height((height - 26.).max(180.));
-                reference::section(ui, tr("Remote connection", "Подключение к серверу"));
-                if m.hosts.is_empty() {
-                    ui.weak(tr(
-                        "No saved hosts yet. Save an SSH host to reuse its address and credentials here.",
-                        "Пока нет сохранённых узлов. Добавьте SSH-узел, чтобы использовать его адрес и данные входа.",
-                    ));
-                    ui.add_space(8.);
-                    *open_hosts = ui
-                        .add(reference::primary_ui(ui, tr("Open Hosts", "Открыть узлы")))
-                        .clicked();
-                    return;
+                ui.set_min_height(180.);
+                use crate::ssh::AuthMethod;
+                reference::caption(ui, tr("AUTHENTICATION METHOD", "СПОСОБ ВХОДА"));
+                egui::ComboBox::from_id_salt("sftp-auth-choice")
+                    .width(ui.available_width())
+                    .selected_text(match m.auth_override.choice {
+                        AuthChoice::Host => tr("Use host configuration", "Как в настройках узла"),
+                        AuthChoice::Keychain => tr("Keychain identity", "Ключ из Keychain"),
+                        AuthChoice::KeyFile => tr("Private key file…", "Файл закрытого ключа…"),
+                        AuthChoice::Password => tr("Password…", "Пароль…"),
+                        AuthChoice::Agent => "SSH agent",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut m.auth_override.choice, AuthChoice::Host, tr("Use host configuration", "Как в настройках узла"));
+                        ui.selectable_value(&mut m.auth_override.choice, AuthChoice::Keychain, tr("Keychain identity", "Ключ из Keychain"));
+                        ui.selectable_value(&mut m.auth_override.choice, AuthChoice::KeyFile, tr("Private key file…", "Файл закрытого ключа…"));
+                        ui.selectable_value(&mut m.auth_override.choice, AuthChoice::Password, tr("Password…", "Пароль…"));
+                        ui.selectable_value(&mut m.auth_override.choice, AuthChoice::Agent, "SSH agent");
+                    });
+                if m.auth_override.choice == AuthChoice::Host {
+                    let host_desc = match snapshot.auth {
+                        AuthMethod::Key => if snapshot.key_id != 0 {
+                            keys.iter().find(|k| k.id == snapshot.key_id)
+                                .map(|k| format!("Keychain · {} · {}", k.name, k.fingerprint))
+                                .unwrap_or_else(|| tr("Keychain identity (missing)", "Ключ Keychain (отсутствует)").into())
+                        } else if snapshot.identity.is_empty() {
+                            tr("No key selected for this host", "Ключ для узла не выбран").into()
+                        } else {
+                            format!("{} {}", tr("Key file", "Файл ключа"), snapshot.identity)
+                        },
+                        AuthMethod::Password => tr("Saved password from the local vault", "Сохранённый пароль из локального хранилища").into(),
+                        AuthMethod::Agent => "SSH agent".into(),
+                    };
+                    ui.label(RichText::new(host_desc).size(design::SMALL).color(ink.muted));
                 }
-                ui.add_space(6.);
-                m.chosen_host = m.chosen_host.min(m.hosts.len() - 1);
-                let old = m.chosen_host;
-                reference::caption(ui, tr("Saved host", "Сохранённый узел"));
-                ui.add_enabled_ui(!m.connecting, |ui| {
-                    egui::ComboBox::from_id_salt("sftp-host")
-                        .width(ui.available_width())
-                        .selected_text(&m.hosts[m.chosen_host].name)
-                        .show_ui(ui, |ui| {
-                            for (i, h) in m.hosts.iter().enumerate() {
-                                ui.selectable_value(
-                                    &mut m.chosen_host,
-                                    i,
-                                    format!("{}  ·  {}", h.name, h.host),
-                                );
-                            }
-                        });
-                });
-                if old != m.chosen_host {
-                    m.message.clear();
-                    m.auth_override = AuthOverride::default();
-                    if let Some(h) = m.hosts.get(m.chosen_host) {
-                        m.saved_host_id = h.id;
-                        m.local_edit_focus = false;
-                        m.persist();
-                    }
-                }
-                let id = m.hosts[m.chosen_host].id;
-                // ssh::load() strips vault secrets; hydrate the chosen host so
-                // saved passwords/keys are recognised accurately.
-                let snapshot =
-                    crate::ssh::find(id).unwrap_or_else(|_| m.hosts[m.chosen_host].clone());
-                ui.label(
-                    RichText::new(format!(
-                        "{}@{}:{}",
-                        snapshot.user, snapshot.host, snapshot.port
-                    ))
-                    .font(design::mono(11.))
-                    .color(ink.muted),
-                );
-                ui.add_space(4.);
-                let keys = crate::sshkeys::load().unwrap_or_default();
-                let (missing, missing_reason, status, tone_ok) =
-                    auth_readiness(m, &snapshot, &keys);
-                ui.horizontal_wrapped(|ui| {
-                    let tone = if missing { ink.warn } else if tone_ok { ink.live } else { ink.muted };
-                    ui.label(
-                        RichText::new(format!("{}: ", tr("Authentication", "Аутентификация")))
-                            .size(design::SMALL)
-                            .color(ink.subtle),
-                    );
-                    ui.label(RichText::new(&status).size(design::SMALL).color(tone));
-                });
-                if missing {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(&missing_reason)
-                                .size(design::SMALL)
-                                .color(ink.warn),
-                        )
-                        .wrap(),
-                    );
-                }
-                ui.add_space(8.);
-                // Primary actions stay immediately accessible even when the
-                // advanced configuration is collapsed.
-                ui.horizontal_wrapped(|ui| {
-                    if m.connecting {
-                        ui.spinner();
-                        ui.label(tr("Connecting…", "Подключение…"));
-                    } else {
-                        if ui
-                            .add_enabled(
-                                !missing,
-                                reference::primary_ui(ui, tr("Connect SFTP", "Подключить SFTP")),
-                            )
-                            .clicked()
-                        {
-                            let over = m.auth_override.clone();
-                            match crate::ssh::find(id)
-                                .and_then(|host| connect_params_with(host, Some(&over)))
-                            {
-                                Ok(params) => {
-                                    if over.choice != AuthChoice::Host && over.save_to_host {
-                                        match save_sftp_auth(&snapshot, &over) {
-                                            Ok(()) => {
-                                                if let Ok(list) = crate::ssh::load() {
-                                                    m.hosts = list;
-                                                }
-                                                m.auth_override.save_to_host = false;
-                                                m.auth_override.password.clear();
-                                                m.auth_override.passphrase.clear();
-                                            }
-                                            Err(e) => m.message = format!("{e:#}"),
-                                        }
-                                    }
-                                    if m.message.is_empty() {
-                                        m.queue.clear();
-                                        m.start_worker(params);
-                                    }
+                match m.auth_override.choice {
+                    AuthChoice::Host => {}
+                    AuthChoice::Keychain => {
+                        let selected = m
+                            .auth_override
+                            .key_id
+                            .and_then(|kid| keys.iter().find(|k| k.id == kid).cloned());
+                        egui::ComboBox::from_id_salt("sftp-keychain")
+                            .width(ui.available_width())
+                            .selected_text(match &selected {
+                                Some(k) => k.name.clone(),
+                                None => tr("Choose a Keychain identity", "Выберите ключ из Keychain").into(),
+                            })
+                            .show_ui(ui, |ui| {
+                                for k in keys.iter().filter(|k| !k.private_path.is_empty()) {
+                                    ui.selectable_value(
+                                        &mut m.auth_override.key_id,
+                                        Some(k.id),
+                                        format!("{} · {}", k.name, k.key_type),
+                                    );
                                 }
-                                Err(e) => m.message = format!("{e:#}"),
+                            });
+                        if let Some(k) = &selected {
+                            ui.add(egui::Label::new(RichText::new(format!("{} · {}", k.name, k.key_type)).size(design::SMALL).color(ink.text)).truncate());
+                            if !k.fingerprint.is_empty() {
+                                ui.add(egui::Label::new(RichText::new(&k.fingerprint).font(design::mono(10.)).color(ink.muted)).truncate()).on_hover_text(&k.fingerprint);
                             }
-                        }
-                        if ui.button(tr("Edit host", "Изменить узел")).clicked() {
-                            *edit_host = Some(id);
-                        }
-                    }
-                });
-                ui.add_space(6.);
-                let header = egui::CollapsingHeader::new(
-                    RichText::new(tr(
-                        "Connection settings & authentication",
-                        "Параметры подключения и вход",
-                    ))
-                    .size(design::META)
-                    .color(ink.muted),
-                )
-                .id_salt("sftp-advanced")
-                .default_open(m.advanced_open);
-                let resp = header.show(ui, |ui| {
-                    use crate::ssh::AuthMethod;
-                    reference::caption(ui, tr("AUTHENTICATION METHOD", "СПОСОБ ВХОДА"));
-                    egui::ComboBox::from_id_salt("sftp-auth-choice")
-                        .width(ui.available_width())
-                        .selected_text(match m.auth_override.choice {
-                            AuthChoice::Host => tr("Use host configuration", "Как в настройках узла"),
-                            AuthChoice::Keychain => tr("Keychain identity", "Ключ из Keychain"),
-                            AuthChoice::KeyFile => tr("Private key file…", "Файл закрытого ключа…"),
-                            AuthChoice::Password => tr("Password…", "Пароль…"),
-                            AuthChoice::Agent => "SSH agent",
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut m.auth_override.choice, AuthChoice::Host, tr("Use host configuration", "Как в настройках узла"));
-                            ui.selectable_value(&mut m.auth_override.choice, AuthChoice::Keychain, tr("Keychain identity", "Ключ из Keychain"));
-                            ui.selectable_value(&mut m.auth_override.choice, AuthChoice::KeyFile, tr("Private key file…", "Файл закрытого ключа…"));
-                            ui.selectable_value(&mut m.auth_override.choice, AuthChoice::Password, tr("Password…", "Пароль…"));
-                            ui.selectable_value(&mut m.auth_override.choice, AuthChoice::Agent, "SSH agent");
-                        });
-                    if m.auth_override.choice == AuthChoice::Host {
-                        let host_desc = match snapshot.auth {
-                            AuthMethod::Key => if snapshot.key_id != 0 {
-                                keys.iter().find(|k| k.id == snapshot.key_id)
-                                    .map(|k| format!("Keychain · {} · {}", k.name, k.fingerprint))
-                                    .unwrap_or_else(|| tr("Keychain identity (missing)", "Ключ Keychain (отсутствует)").into())
-                            } else if snapshot.identity.is_empty() {
-                                tr("No key selected for this host", "Ключ для узла не выбран").into()
-                            } else {
-                                format!("{} {}", tr("Key file", "Файл ключа"), snapshot.identity)
-                            },
-                            AuthMethod::Password => tr("Saved password from the local vault", "Сохранённый пароль из локального хранилища").into(),
-                            AuthMethod::Agent => "SSH agent".into(),
-                        };
-                        ui.label(RichText::new(host_desc).size(design::SMALL).color(ink.muted));
-                    }
-                    match m.auth_override.choice {
-                        AuthChoice::Host => {}
-                        AuthChoice::Keychain => {
-                            let selected = m
-                                .auth_override
-                                .key_id
-                                .and_then(|kid| keys.iter().find(|k| k.id == kid).cloned());
-                            egui::ComboBox::from_id_salt("sftp-keychain")
-                                .width(ui.available_width())
-                                .selected_text(match &selected {
-                                    Some(k) => k.name.clone(),
-                                    None => tr("Choose a Keychain identity", "Выберите ключ из Keychain").into(),
-                                })
-                                .show_ui(ui, |ui| {
-                                    for k in keys.iter().filter(|k| !k.private_path.is_empty()) {
-                                        ui.selectable_value(
-                                            &mut m.auth_override.key_id,
-                                            Some(k.id),
-                                            format!("{} · {}", k.name, k.key_type),
-                                        );
-                                    }
-                                });
-                            if let Some(k) = &selected {
-                                ui.add(egui::Label::new(RichText::new(format!("{} · {}", k.name, k.key_type)).size(design::SMALL).color(ink.text)).truncate());
-                                if !k.fingerprint.is_empty() {
-                                    ui.add(egui::Label::new(RichText::new(&k.fingerprint).font(design::mono(10.)).color(ink.muted)).truncate()).on_hover_text(&k.fingerprint);
-                                }
-                                ui.add(egui::Label::new(RichText::new(&k.private_path).font(design::mono(10.)).color(ink.subtle)).truncate()).on_hover_text(&k.private_path);
-                                if k.encrypted {
-                                    ui.label(RichText::new(tr("Encrypted key · passphrase required", "Зашифрованный ключ · нужна парольная фраза")).size(design::SMALL).color(ink.warn));
-                                }
-                                reference::field(ui, tr("Passphrase (temporary)", "Парольная фраза (временно)"), &mut m.auth_override.passphrase, true);
+                            ui.add(egui::Label::new(RichText::new(&k.private_path).font(design::mono(10.)).color(ink.subtle)).truncate()).on_hover_text(&k.private_path);
+                            if k.encrypted {
+                                ui.label(RichText::new(tr("Encrypted key · passphrase required", "Зашифрованный ключ · нужна парольная фраза")).size(design::SMALL).color(ink.warn));
                             }
-                        }
-                        AuthChoice::KeyFile => {
-                            reference::field(ui, tr("Private key path", "Путь к закрытому ключу"), &mut m.auth_override.key_path, false);
                             reference::field(ui, tr("Passphrase (temporary)", "Парольная фраза (временно)"), &mut m.auth_override.passphrase, true);
                         }
-                        AuthChoice::Password => {
-                            reference::field(
-                                ui,
-                                if m.auth_override.save_to_host {
-                                    tr("Password (saved to host after connecting)", "Пароль (сохранится в узле после входа)")
-                                } else {
-                                    tr("Password (temporary, not saved)", "Пароль (временный, не сохраняется)")
-                                },
-                                &mut m.auth_override.password,
-                                true,
-                            );
-                        }
-                        AuthChoice::Agent => {
-                            ui.label(RichText::new(tr("Authenticate with the running SSH agent.", "Аутентификация через запущенный SSH-агент.")).size(design::SMALL).color(ink.muted));
-                        }
                     }
-                    if m.auth_override.choice != AuthChoice::Host {
-                        ui.checkbox(
-                            &mut m.auth_override.save_to_host,
-                            tr(
-                                "Save this authentication to the host (explicit change)",
-                                "Сохранить этот способ входа в узле (изменение настроек)",
-                            ),
-                        );
-                        ui.label(
-                            RichText::new(tr(
-                                "Without this checkbox the choice applies to the current SFTP connection only.",
-                                "Без этой галочки выбор действует только на текущее подключение SFTP.",
-                            ))
-                            .size(design::SMALL)
-                            .color(ink.subtle),
+                    AuthChoice::KeyFile => {
+                        reference::field(ui, tr("Private key path", "Путь к закрытому ключу"), &mut m.auth_override.key_path, false);
+                        reference::field(ui, tr("Passphrase (temporary)", "Парольная фраза (временно)"), &mut m.auth_override.passphrase, true);
+                    }
+                    AuthChoice::Password => {
+                        reference::field(
+                            ui,
+                            if m.auth_override.save_to_host {
+                                tr("Password (saved to host after connecting)", "Пароль (сохранится в узле после входа)")
+                            } else {
+                                tr("Password (temporary, not saved)", "Пароль (временный, не сохраняется)")
+                            },
+                            &mut m.auth_override.password,
+                            true,
                         );
                     }
+                    AuthChoice::Agent => {
+                        ui.label(RichText::new(tr("Authenticate with the running SSH agent.", "Аутентификация через запущенный SSH-агент.")).size(design::SMALL).color(ink.muted));
+                    }
+                }
+                if m.auth_override.choice != AuthChoice::Host {
+                    ui.checkbox(
+                        &mut m.auth_override.save_to_host,
+                        tr(
+                            "Save this authentication to the host (explicit change)",
+                            "Сохранить этот способ входа в узле (изменение настроек)",
+                        ),
+                    );
                     ui.label(
                         RichText::new(tr(
-                            "Supported: saved host password, temporary password, imported Keychain identity, external key file and SSH agent. Secrets never appear in logs or diagnostics.",
-                            "Поддерживается: сохранённый пароль узла, временный пароль, ключ из Keychain, внешний файл ключа и SSH-агент. Секреты не попадают в журналы и диагностику.",
+                            "Without this checkbox the choice applies to the current SFTP connection only.",
+                            "Без этой галочки выбор действует только на текущее подключение SFTP.",
                         ))
                         .size(design::SMALL)
                         .color(ink.subtle),
                     );
-                });
-                m.advanced_open = resp.openness > 0.5;
-                if !m.message.is_empty() {
-                    ui.add_space(4.);
-                    ui.add(egui::Label::new(RichText::new(&m.message).color(ink.danger)).wrap());
                 }
+                ui.label(
+                    RichText::new(tr(
+                        "Supported: saved host password, temporary password, imported Keychain identity, external key file and SSH agent. Secrets never appear in logs or diagnostics.",
+                        "Поддерживается: сохранённый пароль узла, временный пароль, ключ из Keychain, внешний файл ключа и SSH-агент. Секреты не попадают в журналы и диагностику.",
+                    ))
+                    .size(design::SMALL)
+                    .color(ink.subtle),
+                );
             });
+        if !m.message.is_empty() {
+            ui.add_space(4.);
+            ui.add(egui::Label::new(RichText::new(&m.message).color(ink.danger)).wrap());
+        }
+        ui.add_space(6.);
+        ui.horizontal(|ui| {
+            if m.connected.is_some() {
+                if ui
+                    .add(egui::Button::new(tr("Disconnect", "Отключиться")).min_size(vec2(0., 28.)))
+                    .clicked()
+                {
+                    m.disconnect_ui();
+                }
+            } else if m.connecting {
+                ui.spinner();
+                ui.label(tr("Connecting…", "Подключение…"));
+            } else {
+                let btn = ui.add_enabled(
+                    !missing,
+                    reference::primary_ui(ui, tr("Connect SFTP", "Подключить SFTP")),
+                );
+                let btn = if missing && !missing_reason.is_empty() {
+                    btn.on_disabled_hover_text(&missing_reason)
+                } else {
+                    btn
+                };
+                if btn.clicked() {
+                    connect_id = Some(id);
+                }
+            }
+            if ui.button(tr("Edit host", "Изменить узел")).clicked() {
+                *edit_host = Some(id);
+                close = true;
+            }
+        });
     });
+    if let Some(id) = connect_id {
+        connect_to_host(&mut app.extras.sftp_manager, id);
+    }
+    if close || modal.should_close() {
+        app.extras.sftp_manager.settings_open = false;
+    }
+}
+
+/// Connect using the selected host and current (possibly temporary)
+/// authentication override. Shared by the toolbar, dialog and empty remote
+/// pane so connection behaviour stays identical everywhere.
+fn connect_to_host(m: &mut Manager, id: u64) {
+    let over = m.auth_override.clone();
+    let snapshot = match crate::ssh::find(id) {
+        Ok(host) => host,
+        Err(e) => {
+            m.message = format!("{e:#}");
+            return;
+        }
+    };
+    match connect_params_with(snapshot.clone(), Some(&over)) {
+        Ok(params) => {
+            if over.choice != AuthChoice::Host && over.save_to_host {
+                match save_sftp_auth(&snapshot, &over) {
+                    Ok(()) => {
+                        if let Ok(list) = crate::ssh::load() {
+                            m.hosts = list;
+                        }
+                        m.auth_override.save_to_host = false;
+                        m.auth_override.password.clear();
+                        m.auth_override.passphrase.clear();
+                    }
+                    Err(e) => m.message = format!("{e:#}"),
+                }
+            }
+            if m.message.is_empty() {
+                m.queue.clear();
+                m.start_worker(params);
+            }
+        }
+        Err(e) => m.message = format!("{e:#}"),
+    }
 }
 
 fn auth_readiness(
@@ -2453,8 +2611,8 @@ fn sftp_pane_frame(ui: &Ui) -> egui::Frame {
     egui::Frame::NONE
         .fill(ink.surface)
         .stroke(egui::Stroke::new(1., ink.border))
-        .corner_radius(12)
-        .inner_margin(10)
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(8, 6))
         .shadow(design::panel_shadow(ui))
 }
 
@@ -2472,95 +2630,12 @@ fn local_panel(app: &mut TerminalApp, ui: &mut Ui, _width: f32, height: f32) {
     let resp = sftp_pane_frame(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.vertical(|ui| {
-            ui.set_min_height((height - 24.).max(180.));
+            ui.set_min_height((height - 12.).max(180.));
             ui.style_mut().spacing.scroll.floating_allocated_width = 0.0;
             let ink = design::Ink::of(ui);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.;
-                reference::section(
-                    ui,
-                    if m.english {
-                        "Local"
-                    } else {
-                        "Локально"
-                    },
-                );
-                if ui
-                    .add_enabled(
-                        m.connected.is_some() && !m.local_selected.is_empty(),
-                        egui::Button::new(if m.english {
-                            "Upload"
-                        } else {
-                            "Загрузить"
-                        }),
-                    )
-                    .clicked()
-                {
-                    m.enqueue(
-                        true,
-                        m.local_selected
-                            .iter()
-                            .map(|n| m.local_path.join(n).display().to_string())
-                            .collect(),
-                        m.remote_path.clone(),
-                        false,
-                    );
-                }
-                if ui
-                    .button(if m.english {
-                        "Terminal"
-                    } else {
-                        "Терминал"
-                    })
-                    .on_hover_text(if m.english {
-                        "Open a local terminal in this folder"
-                    } else {
-                        "Открыть локальный терминал в этом каталоге"
-                    })
-                    .clicked()
-                {
-                    open_local = Some(m.local_path.clone());
-                }
-                if ui
-                    .button("⟳")
-                    .on_hover_text(if m.english {
-                        "Refresh"
-                    } else {
-                        "Обновить"
-                    })
-                    .clicked()
-                {
-                    m.refresh_local();
-                }
-                if ui
-                    .button(if m.english {
-                        "New folder"
-                    } else {
-                        "Каталог"
-                    })
-                    .on_hover_text(if m.english {
-                        "New folder in the current directory"
-                    } else {
-                        "Новый каталог в текущем"
-                    })
-                    .clicked()
-                {
-                    let stamp = now_ms() % 10_000;
-                    let target = m.local_path.join(format!(
-                        "{}-{stamp}",
-                        if m.english {
-                            "new-folder"
-                        } else {
-                            "новый-каталог"
-                        }
-                    ));
-                    match std::fs::create_dir(&target) {
-                        Ok(()) => m.refresh_local(),
-                        Err(e) => m.message = format!("{e}"),
-                    }
-                }
-            });
-            // Manual path entry: always visible and directly editable.
+            // One compact navigation/address row: history buttons, a single
+            // adaptive address bar (breadcrumb mode ↔ editable path mode) and
+            // a secondary-actions overflow menu.
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.;
                 if ui
@@ -2608,125 +2683,248 @@ fn local_panel(app: &mut TerminalApp, ui: &mut Ui, _width: f32, height: f32) {
                 {
                     navigate = Some((default_local_dir(), true));
                 }
-                let edit_w = (ui.available_width() - 30.).max(80.);
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut m.local_path_text)
-                        .font(design::mono(11.5))
-                        .desired_width(edit_w)
-                        .margin(egui::Margin::symmetric(6, 3))
-                        .background_color(ink.field)
-                        .hint_text(if m.english {
-                            "Type or paste a path and press Enter…"
+                let bar_w = (ui.available_width() - 48.).max(90.);
+                ui.allocate_ui_with_layout(
+                    vec2(bar_w, 24.),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(bar_w);
+                        if m.local_address_edit {
+                            egui::Frame::NONE
+                                .fill(ink.field)
+                                .stroke(egui::Stroke::new(1., ink.primary))
+                                .corner_radius(6)
+                                .inner_margin(egui::Margin::symmetric(5, 2))
+                                .show(ui, |ui| {
+                                    ui.set_width(bar_w - 12.);
+                                    let resp = ui.add(
+                                        egui::TextEdit::singleline(&mut m.local_path_text)
+                                            .font(design::mono(11.5))
+                                            .desired_width(f32::INFINITY)
+                                            .frame(egui::Frame::NONE)
+                                            .margin(egui::Margin::symmetric(2, 1))
+                                            .hint_text(if m.english {
+                                                "Type or paste a path and press Enter…"
+                                            } else {
+                                                "Введите или вставьте путь и нажмите Enter…"
+                                            }),
+                                    );
+                                    if m.local_edit_focus {
+                                        resp.request_focus();
+                                        m.local_edit_focus = false;
+                                    }
+                                    let entered = (resp.lost_focus() || resp.has_focus())
+                                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                    if entered {
+                                        match resolve_local_path_at(
+                                            &m.local_path_text,
+                                            Some(&m.local_path),
+                                        ) {
+                                            Ok(path) => {
+                                                m.message.clear();
+                                                navigate = Some((path, true));
+                                            }
+                                            Err(e) => m.message = format!("{e:#}"),
+                                        }
+                                        m.local_address_edit = false;
+                                        ui.memory_mut(|mem| mem.surrender_focus(resp.id));
+                                    } else if resp.has_focus()
+                                        && ui.input(|i| i.key_pressed(egui::Key::Escape))
+                                    {
+                                        m.local_path_text = m.local_path.display().to_string();
+                                        m.local_address_edit = false;
+                                        ui.memory_mut(|mem| mem.surrender_focus(resp.id));
+                                    } else if resp.lost_focus() {
+                                        m.local_path_text = m.local_path.display().to_string();
+                                        m.local_address_edit = false;
+                                    }
+                                });
                         } else {
-                            "Введите или вставьте путь и нажмите Enter…"
-                        }),
-                );
-                if m.local_edit_focus {
-                    resp.request_focus();
-                    m.local_edit_focus = false;
-                }
-                // Singleline TextEdit loses focus on Enter (egui contract), so
-                // detect Enter via lost_focus as well; this is the direct path
-                // entry flow: click/paste -> Enter -> navigate.
-                let entered = (resp.lost_focus() || resp.has_focus())
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if entered {
-                    match resolve_local_path_at(&m.local_path_text, Some(&m.local_path)) {
-                        Ok(path) => {
-                            m.message.clear();
-                            navigate = Some((path, true));
+                            egui::Frame::NONE
+                                .fill(ink.field)
+                                .stroke(egui::Stroke::new(1., ink.border))
+                                .corner_radius(6)
+                                .inner_margin(egui::Margin::symmetric(5, 2))
+                                .show(ui, |ui| {
+                                    ui.set_width(bar_w - 12.);
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 3.;
+                                        let path = m.local_path.display().to_string();
+                                        ui.menu_button("…", |ui| {
+                                            ui.label(short_path(&path)).on_hover_text(&path);
+                                            if ui
+                                                .button(if m.english {
+                                                    "Copy path"
+                                                } else {
+                                                    "Копировать путь"
+                                                })
+                                                .clicked()
+                                            {
+                                                ui.ctx().copy_text(path.clone());
+                                                ui.close();
+                                            }
+                                            if let Some(root) = m.local_path.ancestors().last() {
+                                                if ui.button(root.display().to_string()).clicked() {
+                                                    navigate = Some((root.to_owned(), true));
+                                                    ui.close();
+                                                }
+                                            }
+                                        });
+                                        let mut parts = Vec::new();
+                                        let mut rest =
+                                            path.trim_end_matches(std::path::MAIN_SEPARATOR);
+                                        for _ in 0..2 {
+                                            if rest.is_empty() {
+                                                break;
+                                            }
+                                            let (base, leaf) = rest
+                                                .rsplit_once(std::path::MAIN_SEPARATOR)
+                                                .unwrap_or(("", rest));
+                                            parts.push((rest, leaf));
+                                            rest = base;
+                                        }
+                                        if parts.is_empty() {
+                                            ui.weak("/");
+                                        }
+                                        for (dest, leaf) in parts.iter().rev() {
+                                            ui.weak("›");
+                                            let title = if leaf.chars().count() > 14 {
+                                                format!(
+                                                    "{}…",
+                                                    leaf.chars().take(13).collect::<String>()
+                                                )
+                                            } else {
+                                                leaf.to_string()
+                                            };
+                                            if ui
+                                                .add(
+                                                    egui::Label::new(
+                                                        RichText::new(title)
+                                                            .size(design::SMALL)
+                                                            .color(ink.muted),
+                                                    )
+                                                    .sense(Sense::click()),
+                                                )
+                                                .on_hover_text(*dest)
+                                                .clicked()
+                                            {
+                                                navigate = Some((
+                                                    if dest.ends_with(':') {
+                                                        PathBuf::from(format!(
+                                                            "{}{}",
+                                                            dest,
+                                                            std::path::MAIN_SEPARATOR
+                                                        ))
+                                                    } else {
+                                                        PathBuf::from(dest)
+                                                    },
+                                                    true,
+                                                ));
+                                            }
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new("✎").size(11.),
+                                                        )
+                                                        .frame(false)
+                                                        .min_size(vec2(20., 18.)),
+                                                    )
+                                                    .on_hover_text(if m.english {
+                                                        "Edit path (Enter to go, Esc to cancel)"
+                                                    } else {
+                                                        "Изменить путь (Enter — перейти, Esc — отмена)"
+                                                    })
+                                                    .clicked()
+                                                {
+                                                    m.local_path_text =
+                                                        m.local_path.display().to_string();
+                                                    m.local_address_edit = true;
+                                                    m.local_edit_focus = true;
+                                                    ui.ctx().request_repaint();
+                                                }
+                                            },
+                                        );
+                                    });
+                                });
                         }
-                        Err(e) => m.message = format!("{e:#}"),
-                    }
-                }
-                if resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    m.local_path_text = m.local_path.display().to_string();
-                    ui.memory_mut(|mem| mem.surrender_focus(resp.id));
-                }
-                let focused = resp.has_focus();
-                if !focused && m.message.is_empty() {
-                    m.local_path_text = m.local_path.display().to_string();
-                }
-                if ui
-                    .add(egui::Button::new("⧉").min_size(vec2(22., 22.)))
-                    .on_hover_text(if m.english {
-                        "Copy path"
-                    } else {
-                        "Копировать путь"
-                    })
-                    .clicked()
-                {
-                    ui.ctx().copy_text(m.local_path.display().to_string());
-                }
-            });
-            // Compact breadcrumbs with ancestor navigation.
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.;
-                let path = m.local_path.display().to_string();
-                let mut parts = Vec::new();
-                let mut rest = path.trim_end_matches(std::path::MAIN_SEPARATOR);
-                for _ in 0..3 {
-                    if rest.is_empty() {
-                        break;
-                    }
-                    let (base, leaf) = rest
-                        .rsplit_once(std::path::MAIN_SEPARATOR)
-                        .unwrap_or(("", rest));
-                    parts.push((rest, leaf));
-                    rest = base;
-                }
-                ui.menu_button("…", |ui| {
-                    ui.label(short_path(&path)).on_hover_text(&path);
-                    if ui
-                        .button(if m.english {
-                            "Copy path"
-                        } else {
-                            "Копировать путь"
-                        })
-                        .clicked()
-                    {
-                        ui.ctx().copy_text(path.clone());
-                        ui.close();
-                    }
-                    if let Some(root) = m.local_path.ancestors().last() {
-                        if ui.button(root.display().to_string()).clicked() {
-                            navigate = Some((root.to_owned(), true));
+                    },
+                );
+                let bar_overflow = ui
+                    .menu_button(RichText::new("⋯").size(16.), |ui| {
+                        if ui
+                            .add_enabled(
+                                m.connected.is_some() && !m.local_selected.is_empty(),
+                                egui::Button::new(if m.english {
+                                    "Upload selected"
+                                } else {
+                                    "Загрузить выбранные"
+                                }),
+                            )
+                            .clicked()
+                        {
+                            ui.close();
+                            m.enqueue(
+                                true,
+                                m.local_selected
+                                    .iter()
+                                    .map(|n| m.local_path.join(n).display().to_string())
+                                    .collect(),
+                                m.remote_path.clone(),
+                                false,
+                            );
+                        }
+                        if ui
+                            .button(if m.english {
+                                "New folder"
+                            } else {
+                                "Создать каталог"
+                            })
+                            .clicked()
+                        {
+                            ui.close();
+                            let stamp = now_ms() % 10_000;
+                            let target = m.local_path.join(format!(
+                                "{}-{stamp}",
+                                if m.english {
+                                    "new-folder"
+                                } else {
+                                    "новый-каталог"
+                                }
+                            ));
+                            match std::fs::create_dir(&target) {
+                                Ok(()) => m.refresh_local(),
+                                Err(e) => m.message = format!("{e}"),
+                            }
+                        }
+                        if ui
+                            .button(if m.english {
+                                "Open terminal here"
+                            } else {
+                                "Терминал в этой папке"
+                            })
+                            .clicked()
+                        {
+                            ui.close();
+                            open_local = Some(m.local_path.clone());
+                        }
+                        ui.separator();
+                        if ui.button(if m.english { "Refresh" } else { "Обновить" }).clicked() {
+                            m.refresh_local();
                             ui.close();
                         }
-                    }
+                    })
+                    .response;
+                bar_overflow.on_hover_text(if m.english {
+                    "More local actions"
+                } else {
+                    "Действия локальной панели"
                 });
-                if parts.is_empty() {
-                    ui.weak("/");
-                }
-                for (dest, leaf) in parts.iter().rev() {
-                    ui.weak("›");
-                    let title = if leaf.chars().count() > 14 {
-                        format!("{}…", leaf.chars().take(13).collect::<String>())
-                    } else {
-                        leaf.to_string()
-                    };
-                    if ui
-                        .add(
-                            egui::Label::new(
-                                RichText::new(title).size(design::SMALL).color(ink.muted),
-                            )
-                            .sense(Sense::click()),
-                        )
-                        .on_hover_text(*dest)
-                        .clicked()
-                    {
-                        navigate = Some((
-                            if dest.ends_with(':') {
-                                PathBuf::from(format!("{dest}{}", std::path::MAIN_SEPARATOR))
-                            } else {
-                                PathBuf::from(dest)
-                            },
-                            true,
-                        ));
-                    }
-                }
             });
-            let inner_w = (ui.available_width() - 10.).max(140.);
+            let inner_w = (ui.available_width() - 6.).max(140.);
             ui.scope(|ui| {
                 ui.set_width(inner_w);
                 file_header(ui, m.english, false, m);
@@ -3040,6 +3238,144 @@ fn local_entry_menu(m: &mut Manager, ui: &mut Ui, name: &str, path: &Path, is_di
     }
 }
 
+fn remote_disconnected_panel(
+    app: &mut TerminalApp,
+    ui: &mut Ui,
+    height: f32,
+    open_hosts: &mut bool,
+    connect_requested: &mut bool,
+) {
+    let en = app.extras.prefs.appearance.english;
+    let tr = |en_text: &'static str, ru: &'static str| if en { en_text } else { ru };
+    let m = &mut app.extras.sftp_manager;
+    let ink = design::Ink::of(ui);
+    let host_snapshot = m
+        .hosts
+        .get(m.chosen_host)
+        .and_then(|h| crate::ssh::find(h.id).ok().or_else(|| Some(h.clone())));
+    let keys = crate::sshkeys::load().unwrap_or_default();
+    let (missing, missing_reason) = if let Some(snapshot) = &host_snapshot {
+        let (missing, reason, _, _) = auth_readiness(m, snapshot, &keys);
+        (missing, reason)
+    } else {
+        (false, String::new())
+    };
+    sftp_pane_frame(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.vertical(|ui| {
+            ui.set_min_height((height - 12.).max(180.));
+            ui.style_mut().spacing.scroll.floating_allocated_width = 0.0;
+            // Disconnected remote keeps the exact same browser skeleton:
+            // navigation/address row + table header + empty body.
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
+                ui.add_enabled_ui(false, |ui| {
+                    for icon in ["◀", "▶", "⬆", "⌂"] {
+                        ui.add(egui::Button::new(icon).min_size(vec2(22., 22.)));
+                    }
+                });
+                let bar_w = (ui.available_width() - 48.).max(90.);
+                ui.allocate_ui_with_layout(
+                    vec2(bar_w, 24.),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(bar_w);
+                        egui::Frame::NONE
+                            .fill(ink.field)
+                            .stroke(egui::Stroke::new(1., ink.border))
+                            .corner_radius(6)
+                            .inner_margin(egui::Margin::symmetric(5, 2))
+                            .show(ui, |ui| {
+                                ui.set_width(bar_w - 12.);
+                                ui.weak(tr(
+                                    "Remote path (connect to browse)",
+                                    "Путь на сервере (подключитесь для просмотра)",
+                                ));
+                            });
+                    },
+                );
+                ui.add_enabled(
+                    false,
+                    egui::Button::new(RichText::new("⋯").size(16.)).min_size(vec2(24., 22.)),
+                );
+            });
+            ui.add_space(2.);
+            let inner_w = (ui.available_width() - 6.).max(140.);
+            ui.scope(|ui| {
+                ui.set_width(inner_w);
+                file_header(ui, m.english, true, m);
+            });
+            ui.add_space((ui.available_height() * 0.22).clamp(8., 120.));
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new(tr("Not connected", "Нет подключения"))
+                        .font(design::display(17.))
+                        .color(ink.text),
+                );
+                ui.add_space(2.);
+                if let Some(snapshot) = &host_snapshot {
+                    ui.label(
+                        RichText::new(format!(
+                            "{}  ·  {}@{}:{}",
+                            m.hosts[m.chosen_host].name,
+                            snapshot.user,
+                            snapshot.host,
+                            snapshot.port
+                        ))
+                        .size(design::SMALL)
+                        .color(ink.muted),
+                    );
+                    if missing && !missing_reason.is_empty() {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&missing_reason)
+                                    .size(design::SMALL)
+                                    .color(ink.warn),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    ui.add_space(8.);
+                    let btn = ui.add_enabled(
+                        !missing,
+                        reference::primary_ui(ui, tr("Connect SFTP", "Подключить SFTP")),
+                    );
+                    let btn = if missing && !missing_reason.is_empty() {
+                        btn.on_disabled_hover_text(&missing_reason)
+                    } else {
+                        btn
+                    };
+                    if btn.clicked() {
+                        *connect_requested = true;
+                    }
+                    if ui
+                        .button(tr("Connection settings…", "Параметры подключения…"))
+                        .clicked()
+                    {
+                        m.settings_open = true;
+                    }
+                } else {
+                    ui.label(
+                        RichText::new(tr(
+                            "Add an SSH host to connect to a remote server.",
+                            "Добавьте SSH-узел, чтобы подключиться к серверу.",
+                        ))
+                        .size(design::SMALL)
+                        .color(ink.muted),
+                    );
+                    ui.add_space(8.);
+                    if ui
+                        .add(reference::primary_ui(ui, tr("Open Hosts", "Открыть узлы")))
+                        .clicked()
+                    {
+                        *open_hosts = true;
+                    }
+                }
+            });
+        });
+    });
+}
+
 fn remote_panel(app: &mut TerminalApp, ui: &mut Ui, _width: f32, height: f32) -> Result<()> {
     let m = &mut app.extras.sftp_manager;
     let mut open_terminal: Option<(u64, String)> = None;
@@ -3058,84 +3394,11 @@ fn remote_panel(app: &mut TerminalApp, ui: &mut Ui, _width: f32, height: f32) ->
     let resp = sftp_pane_frame(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.vertical(|ui| {
-            ui.set_min_height((height - 24.).max(180.));
+            ui.set_min_height((height - 12.).max(180.));
             ui.style_mut().spacing.scroll.floating_allocated_width = 0.0;
             let ink = design::Ink::of(ui);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.;
-                reference::section(ui, if m.english { "Remote" } else { "Сервер" });
-                if ui
-                    .add_enabled(
-                        !m.remote_selected.is_empty(),
-                        egui::Button::new(if m.english {
-                            "Download"
-                        } else {
-                            "Скачать"
-                        }),
-                    )
-                    .clicked()
-                {
-                    m.enqueue(
-                        false,
-                        m.remote_selected
-                            .iter()
-                            .map(|n| format!("{}/{}", m.remote_path.trim_end_matches('/'), n))
-                            .collect(),
-                        m.local_path.display().to_string(),
-                        false,
-                    );
-                }
-                if ui
-                    .button(if m.english {
-                        "New folder"
-                    } else {
-                        "Каталог"
-                    })
-                    .clicked()
-                {
-                    let stamp = now_ms() % 10_000;
-                    let target = format!(
-                        "{}/{}-{stamp}",
-                        m.remote_path.trim_end_matches('/'),
-                        if m.english {
-                            "new-folder"
-                        } else {
-                            "новый-каталог"
-                        }
-                    );
-                    m.send(Cmd::Mkdir(target));
-                }
-                if ui
-                    .button(if m.english {
-                        "Terminal"
-                    } else {
-                        "Терминал"
-                    })
-                    .on_hover_text(if m.english {
-                        "Open an SSH terminal in this folder"
-                    } else {
-                        "Открыть SSH-панель в этом каталоге"
-                    })
-                    .clicked()
-                {
-                    let host_id = m.hosts.get(m.chosen_host).map(|h| h.id);
-                    if let Some(id) = host_id {
-                        open_terminal = Some((id, m.remote_path.clone()));
-                    }
-                }
-                if ui
-                    .button("⟳")
-                    .on_hover_text(if m.english {
-                        "Refresh"
-                    } else {
-                        "Обновить"
-                    })
-                    .clicked()
-                {
-                    m.refresh_remote();
-                }
-            });
-            // Manual remote path bar: absolute, home-relative (~) or relative.
+            // One compact navigation/address row, identical structure to the
+            // local pane: history buttons + adaptive address bar + overflow.
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.;
                 if ui
@@ -3194,113 +3457,244 @@ fn remote_panel(app: &mut TerminalApp, ui: &mut Ui, _width: f32, height: f32) ->
                         m.remote_home.clone()
                     });
                 }
-                let edit_w = (ui.available_width() - 30.).max(80.);
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut m.remote_path_text)
-                        .font(design::mono(11.5))
-                        .desired_width(edit_w)
-                        .margin(egui::Margin::symmetric(6, 3))
-                        .background_color(ink.field)
-                        .hint_text(if m.english {
-                            "Type /path, ~ or relative path and press Enter…"
+                let bar_w = (ui.available_width() - 48.).max(90.);
+                ui.allocate_ui_with_layout(
+                    vec2(bar_w, 24.),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(bar_w);
+                        if m.remote_address_edit {
+                            egui::Frame::NONE
+                                .fill(ink.field)
+                                .stroke(egui::Stroke::new(1., ink.primary))
+                                .corner_radius(6)
+                                .inner_margin(egui::Margin::symmetric(5, 2))
+                                .show(ui, |ui| {
+                                    ui.set_width(bar_w - 12.);
+                                    let resp = ui.add(
+                                        egui::TextEdit::singleline(&mut m.remote_path_text)
+                                            .font(design::mono(11.5))
+                                            .desired_width(f32::INFINITY)
+                                            .frame(egui::Frame::NONE)
+                                            .margin(egui::Margin::symmetric(2, 1))
+                                            .hint_text(if m.english {
+                                                "Type /path, ~ or relative path and press Enter…"
+                                            } else {
+                                                "Введите /путь, ~ или относительный путь и нажмите Enter…"
+                                            }),
+                                    );
+                                    if m.remote_edit_focus {
+                                        resp.request_focus();
+                                        m.remote_edit_focus = false;
+                                    }
+                                    let entered = (resp.lost_focus() || resp.has_focus())
+                                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                    if entered {
+                                        match resolve_remote_path(
+                                            &m.remote_path_text,
+                                            &m.remote_path,
+                                            &m.remote_home,
+                                        ) {
+                                            Ok(path) => {
+                                                m.message.clear();
+                                                navigate = Some(path);
+                                            }
+                                            Err(e) => m.message = format!("{e:#}"),
+                                        }
+                                        m.remote_address_edit = false;
+                                        ui.memory_mut(|mem| mem.surrender_focus(resp.id));
+                                    } else if resp.has_focus()
+                                        && ui.input(|i| i.key_pressed(egui::Key::Escape))
+                                    {
+                                        m.remote_path_text = m.remote_path.clone();
+                                        m.remote_address_edit = false;
+                                        ui.memory_mut(|mem| mem.surrender_focus(resp.id));
+                                    } else if resp.lost_focus() {
+                                        m.remote_path_text = m.remote_path.clone();
+                                        m.remote_address_edit = false;
+                                    }
+                                });
                         } else {
-                            "Введите /путь, ~ или относительный путь и нажмите Enter…"
-                        }),
-                );
-                let entered = (resp.lost_focus() || resp.has_focus())
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if entered {
-                    match resolve_remote_path(&m.remote_path_text, &m.remote_path, &m.remote_home) {
-                        Ok(path) => {
-                            m.message.clear();
-                            navigate = Some(path);
+                            egui::Frame::NONE
+                                .fill(ink.field)
+                                .stroke(egui::Stroke::new(1., ink.border))
+                                .corner_radius(6)
+                                .inner_margin(egui::Margin::symmetric(5, 2))
+                                .show(ui, |ui| {
+                                    ui.set_width(bar_w - 12.);
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 3.;
+                                        let path = m.remote_path.clone();
+                                        ui.menu_button("…", |ui| {
+                                            ui.label(short_path(&path)).on_hover_text(&path);
+                                            if ui
+                                                .button(if m.english {
+                                                    "Copy path"
+                                                } else {
+                                                    "Копировать путь"
+                                                })
+                                                .clicked()
+                                            {
+                                                ui.ctx().copy_text(path.clone());
+                                                ui.close();
+                                            }
+                                            if ui.button("/").clicked() {
+                                                navigate = Some("/".to_string());
+                                                ui.close();
+                                            }
+                                        });
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new("/")
+                                                    .size(design::SMALL)
+                                                    .color(ink.muted),
+                                            )
+                                            .sense(Sense::click()),
+                                        )
+                                        .clicked()
+                                        .then(|| {
+                                            navigate = Some("/".to_string());
+                                        });
+                                        let mut parts: Vec<(String, String)> = Vec::new();
+                                        let mut rest = path.trim_end_matches('/');
+                                        for _ in 0..2 {
+                                            if rest.is_empty() {
+                                                break;
+                                            }
+                                            let (base, leaf) =
+                                                rest.rsplit_once('/').unwrap_or(("", rest));
+                                            parts.push((rest.to_string(), leaf.to_string()));
+                                            rest = base;
+                                        }
+                                        for (dest, leaf) in parts.iter().rev() {
+                                            ui.weak("›");
+                                            let title = if leaf.chars().count() > 14 {
+                                                format!(
+                                                    "{}…",
+                                                    leaf.chars().take(13).collect::<String>()
+                                                )
+                                            } else {
+                                                leaf.clone()
+                                            };
+                                            if ui
+                                                .add(
+                                                    egui::Label::new(
+                                                        RichText::new(title)
+                                                            .size(design::SMALL)
+                                                            .color(ink.muted),
+                                                    )
+                                                    .sense(Sense::click()),
+                                                )
+                                                .on_hover_text(dest)
+                                                .clicked()
+                                            {
+                                                navigate = Some(dest.clone());
+                                            }
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new("✎").size(11.),
+                                                        )
+                                                        .frame(false)
+                                                        .min_size(vec2(20., 18.)),
+                                                    )
+                                                    .on_hover_text(if m.english {
+                                                        "Edit path (Enter to go, Esc to cancel)"
+                                                    } else {
+                                                        "Изменить путь (Enter — перейти, Esc — отмена)"
+                                                    })
+                                                    .clicked()
+                                                {
+                                                    m.remote_path_text = m.remote_path.clone();
+                                                    m.remote_address_edit = true;
+                                                    m.remote_edit_focus = true;
+                                                    ui.ctx().request_repaint();
+                                                }
+                                            },
+                                        );
+                                    });
+                                });
                         }
-                        Err(e) => m.message = format!("{e:#}"),
+                    },
+                );
+                ui.menu_button(RichText::new("⋯").size(16.), |ui| {
+                    if ui
+                        .add_enabled(
+                            !m.remote_selected.is_empty(),
+                            egui::Button::new(if m.english {
+                                "Download selected"
+                            } else {
+                                "Скачать выбранные"
+                            }),
+                        )
+                        .clicked()
+                    {
+                        ui.close();
+                        m.enqueue(
+                            false,
+                            m.remote_selected
+                                .iter()
+                                .map(|n| {
+                                    format!("{}/{}", m.remote_path.trim_end_matches('/'), n)
+                                })
+                                .collect(),
+                            m.local_path.display().to_string(),
+                            false,
+                        );
                     }
-                }
-                if resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    m.remote_path_text = m.remote_path.clone();
-                    ui.memory_mut(|mem| mem.surrender_focus(resp.id));
-                }
-                let focused = resp.has_focus();
-                if !focused && !m.remote_path.is_empty() && m.message.is_empty() {
-                    m.remote_path_text = m.remote_path.clone();
-                }
-                if ui
-                    .add(egui::Button::new("⧉").min_size(vec2(22., 22.)))
-                    .on_hover_text(if m.english {
-                        "Copy path"
-                    } else {
-                        "Копировать путь"
-                    })
-                    .clicked()
-                {
-                    ui.ctx().copy_text(m.remote_path.clone());
-                }
-            });
-            // Breadcrumbs for the remote path.
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.;
-                let path = m.remote_path.clone();
-                let mut parts: Vec<(String, String)> = Vec::new();
-                let mut rest = path.trim_end_matches('/');
-                for _ in 0..3 {
-                    if rest.is_empty() {
-                        break;
-                    }
-                    let (base, leaf) = rest.rsplit_once('/').unwrap_or(("", rest));
-                    parts.push((rest.to_string(), leaf.to_string()));
-                    rest = base;
-                }
-                ui.menu_button("…", |ui| {
-                    ui.label(short_path(&path)).on_hover_text(&path);
                     if ui
                         .button(if m.english {
-                            "Copy path"
+                            "New folder"
                         } else {
-                            "Копировать путь"
+                            "Создать каталог"
                         })
                         .clicked()
                     {
-                        ui.ctx().copy_text(path.clone());
                         ui.close();
+                        let stamp = now_ms() % 10_000;
+                        let target = format!(
+                            "{}/{}-{stamp}",
+                            m.remote_path.trim_end_matches('/'),
+                            if m.english {
+                                "new-folder"
+                            } else {
+                                "новый-каталог"
+                            }
+                        );
+                        m.send(Cmd::Mkdir(target));
                     }
-                    if ui.button("/").clicked() {
-                        navigate = Some("/".to_string());
-                        ui.close();
-                    }
-                });
-                if ui
-                    .add(
-                        egui::Label::new(RichText::new("/").size(design::SMALL).color(ink.muted))
-                            .sense(Sense::click()),
-                    )
-                    .clicked()
-                {
-                    navigate = Some("/".to_string());
-                }
-                for (dest, leaf) in parts.iter().rev() {
-                    ui.weak("›");
-                    let title = if leaf.chars().count() > 14 {
-                        format!("{}…", leaf.chars().take(13).collect::<String>())
-                    } else {
-                        leaf.clone()
-                    };
                     if ui
-                        .add(
-                            egui::Label::new(
-                                RichText::new(title).size(design::SMALL).color(ink.muted),
-                            )
-                            .sense(Sense::click()),
-                        )
-                        .on_hover_text(dest)
+                        .button(if m.english {
+                            "Open SSH terminal here"
+                        } else {
+                            "SSH-терминал в этой папке"
+                        })
                         .clicked()
                     {
-                        navigate = Some(dest.clone());
+                        ui.close();
+                        let host_id = m.hosts.get(m.chosen_host).map(|h| h.id);
+                        if let Some(id) = host_id {
+                            open_terminal = Some((id, m.remote_path.clone()));
+                        }
                     }
-                }
+                    ui.separator();
+                    if ui.button(if m.english { "Refresh" } else { "Обновить" }).clicked() {
+                        m.refresh_remote();
+                        ui.close();
+                    }
+                })
+                .response
+                .on_hover_text(if m.english {
+                    "More remote actions"
+                } else {
+                    "Действия удалённой панели"
+                });
             });
-            let inner_w = (ui.available_width() - 10.).max(140.);
+            let inner_w = (ui.available_width() - 6.).max(140.);
             ui.scope(|ui| {
                 ui.set_width(inner_w);
                 file_header(ui, m.english, true, m);

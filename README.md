@@ -5,8 +5,11 @@ PTY daemon owns shells, background tasks, schedules and SSH tunnels so they
 keep running after the graphical window closes. The client is built with
 `eframe`/`egui`; terminal emulation uses `alacritty_terminal`.
 
-**v1.0.11 — Liquid Glass Refinement & Windows Reliability** is a pre-release.
-Physical Windows 11 validation is pending. See the [acceptance matrix and screenshots](docs/acceptance/README.md)
+**v1.0.12 candidate — Sidebar & SFTP Refinement** contains the follow-up
+sidebar scroll architecture and SFTP workspace fixes; it is not yet published
+as a tag/release. The currently published pre-release is **v1.0.11 — Liquid
+Glass Refinement & Windows Reliability** (download links below). Physical
+Windows 11 validation remains pending. See the [acceptance matrix and screenshots](docs/acceptance/README.md)
 for coverage and known gaps.
 
 > **v1.0.1 known critical issue:** Do not use `v1.0.1` on Windows. On physical

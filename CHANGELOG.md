@@ -3,6 +3,14 @@
 All notable changes to 0xTerm are documented here. Versions follow
 `major.minor.patch` and release tags use `v<version>`.
 
+## [1.0.12] (candidate — not yet published)
+
+- **Sidebar scroll architecture**: fixed navigation rail now separates the fixed branding header, palette trigger and bottom Settings control from a single scrollable navigation region. Floating overlay scrollbar allocates zero width, hides when content fits and shows only during interaction/scrolling, so icons cannot shift and no gutter appears.
+- **Collapsed sidebar layout**: every icon and selected pill shares the exact rail centerline at 100–200% DPI; hit targets span the row; group dividers are centered; final navigation item remains fully reachable above the fixed Settings button.
+- **SFTP layout**: one compact connection toolbar (host selector, authentication state, connection status, Connect/Disconnect, overflow), adaptive single address bar per pane (breadcrumb navigation ↔ editable path mode), table headers and full-height scrollable file lists; secondary actions moved to overflow/context menus; advanced authentication moved to a dedicated dialog.
+- **SFTP disconnected state**: concise empty remote browser matching the connected structure instead of a permanent connection form; transfer queue collapses automatically when idle.
+- **Release status**: v1.0.11 tag/assets are unchanged; v1.0.12 requires a subsequent patch release after owner review and physical Windows 11 validation.
+
 ## [1.0.11] (pre-release — physical Windows 11 validation pending)
 
 - **Sidebar**: corrected collapsed-rail icon centering, row/hit geometry, group dividers, mascot header, search and settings alignment; crisp pixel-snapped icon strokes; scrollbar gutters no longer overlap content.

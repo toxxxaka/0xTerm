@@ -57,6 +57,19 @@ impl TerminalApp {
         Ok(())
     }
     pub(super) fn tool_dialog(&mut self, ctx: &egui::Context, mut d: Dialog) {
+        let sftp_width = {
+            let appearance = &self.extras.prefs.appearance;
+            let rail = if appearance.sidebar {
+                if appearance.compact_rail {
+                    60.
+                } else {
+                    240.
+                }
+            } else {
+                0.
+            };
+            (ctx.content_rect().width() - rail - 48.).clamp(520., 1560.)
+        };
         let response =
             egui::Modal::new(egui::Id::unique(("tools", d.kind as u8))).show(ctx, |ui| {
                 ui.set_width(match d.kind {
@@ -65,7 +78,7 @@ impl TerminalApp {
                     }
                     Backup => 620_f32.min(ctx.content_rect().width() - 48.),
                     Update => 620_f32.min(ctx.content_rect().width() - 48.),
-                    Sftp => 980_f32.min(ctx.content_rect().width() - 48.),
+                    Sftp => sftp_width.min(ctx.content_rect().width() - 48.),
                     Ssh => 680_f32.min(ctx.content_rect().width() - 48.),
                     _ => 410.,
                 });

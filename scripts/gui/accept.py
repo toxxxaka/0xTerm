@@ -647,18 +647,18 @@ def keychain_sftp():
     wait(0.4)
     snap("keychain-sftp-before")
     # Connect button: find via screenshot layout (right connect card).
-    click(881, 358)
+    click(1075, 405)
     wait(1.5)
     snap("keychain-sftp-connected")
     text = log.read_text()
     assert text.count("public key verification") >= 1, text[-500:]
     # Manual local path to ~/files and real drag upload of a 24 MiB file.
-    click(590, 208)
+    click(720, 130)
     chord("Control_L+a")
     type_text(str(home / "files"))
     chord("Return")
     wait(0.6)
-    drag(320, 348, 1040, 460, settle=0.05)
+    drag(320, 230, 1060, 400, settle=0.05)
     wait(0.12)
     snap("keychain-sftp-transfer-active")
     deadline = time.time() + 25
@@ -677,7 +677,7 @@ def keychain_sftp():
     resize(1360, 870)
     chord("Control_L+Alt_L+s")
     wait(0.4)
-    click(881, 358)
+    click(1075, 405)
     wait(1.5)
     snap("keychain-sftp-restarted")
     assert log.read_text().count("public key verification") >= 2, log.read_text()[-500:]
@@ -1107,47 +1107,47 @@ finally:termios.tcsetattr(0,termios.TCSANOW,initial)
     click(66, 407)  # SFTP sidebar
     wait(0.4)
     snap("sftp-before-connect")
-    click(881, 358)  # Connect SFTP using the saved vault password
+    click(1075, 405)  # Connect SFTP using the saved vault password
     wait(1.5)
     snap("sftp-connected")
     # Manual local path entry: type the absolute home/files folder and Enter.
-    click(590, 208)
+    click(720, 130)
     chord("Control_L+a")
     type_text(str(files))
     chord("Return")
     wait(0.6)
     snap("sftp-local-path")
     # Drag upload.txt from the local pane to the remote pane (real DnD upload).
-    drag(320, 348, 1040, 450)
+    drag(320, 228, 1060, 400)
     wait(1.2)
     assert (home / "remote" / "upload.txt").read_text() == "Upload test\n", "drag upload failed"
     # Manual remote relative path entry: "sub" resolves under current "/" and lists deep.txt.
-    click(1100, 208)
+    click(1278, 130)
     chord("Control_L+a")
     type_text("sub")
     chord("Return")
     wait(0.8)
     snap("sftp-remote-path")
     # Drag remote deep.txt back to the local files pane (real DnD download).
-    drag(900, 348, 360, 450)
+    drag(900, 228, 360, 500)
     wait(1.2)
     assert (files / "deep.txt").read_text() == "deep\n", "drag download failed"
     snap("sftp-transferred")
     # Conflict handling on drag upload: remote "/" now contains upload.txt.
-    click(1100, 208)
+    click(1278, 130)
     chord("Control_L+a")
     type_text("/")
     chord("Return")
     wait(0.6)
     (files / "upload.txt").write_text("replacement")
     # Local files now: deep.txt (y=348), upload.txt (y=374).
-    drag(320, 374, 1040, 450)
+    drag(320, 265, 1060, 400)
     wait(0.5)
     snap("conflict")
     chord("Escape")
     wait(0.3)
     assert (home / "remote/upload.txt").read_text() == "Upload test\n"
-    drag(320, 374, 1040, 450)
+    drag(320, 265, 1060, 400)
     wait(0.5)
     chord("Tab")
     chord("Tab")

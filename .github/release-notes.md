@@ -1,4 +1,4 @@
-# 0xTerm v@VERSION@ — Liquid Glass Refinement & Windows Reliability
+# 0xTerm v@VERSION@ — Sidebar & SFTP Refinement
 
 **Windows x64 pre-release.** Physical Windows 11 desktop acceptance is still
 pending; this build is published as a pre-release and is not marked latest.
@@ -17,9 +17,15 @@ manual Windows 11 hardware acceptance.
   anti-aliased matte, no white/blue edge speckles, premultiplied small-size
   scaling and DPI-aware embedded textures. The left character remains the
   official application icon.
-- **SFTP**: compact two-row header, slimmer pane chrome and rows giving a
-  larger file browser, Terminal/Esc moved to the left edge, working manual
-  paths, real drag-and-drop, SHA-256 verified large transfers and active queue.
+- **Sidebar scrolling**: fixed branding header and bottom controls; single
+  scrollable navigation area; zero-width hidden-until-needed overlay scrollbar
+  that never shifts icons or leaves unnecessary gutters; all items and hitboxes
+  remain centered/reachable at 100–200% DPI.
+- **SFTP**: one compact connection toolbar with host/auth/status/Connect,
+  adaptive single breadcrumb ↔ editable address bar per pane, full-height file
+  tables, concise disconnected state, dialog-based advanced authentication,
+  overflow/context secondary actions and idle-collapsed transfer queue; manual
+  paths, real drag-and-drop, SHA-256 verified large transfers preserved.
 - **Containers**: clearer card/header/row separation and non-overlapping
   scrollbar.
 - **Windows updater reliability**: helper copied outside the installation
