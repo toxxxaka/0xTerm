@@ -5,11 +5,12 @@ PTY daemon owns shells, background tasks, schedules and SSH tunnels so they
 keep running after the graphical window closes. The client is built with
 `eframe`/`egui`; terminal emulation uses `alacritty_terminal`.
 
-**v1.0.12 candidate — Sidebar & SFTP Refinement** contains the follow-up
-sidebar scroll architecture and SFTP workspace fixes; it is not yet published
-as a tag/release. The currently published pre-release is **v1.0.11 — Liquid
-Glass Refinement & Windows Reliability** (download links below). Physical
-Windows 11 validation remains pending. See the [acceptance matrix and screenshots](docs/acceptance/README.md)
+**v1.0.13 — Tab Drag, Wrap Navigation & Shell Exit Reliability** is the
+current stable Windows release (download links below). It adds mouse tab drag
+reordering, wrap-around next/previous tab navigation, and automatic tab/pane
+closing when a shell exits. Automated Windows CI covers compilation, Inno
+Setup/portable packaging and updater checks; physical Windows 11 desktop
+validation remains owner-side. See the [acceptance matrix and screenshots](docs/acceptance/README.md)
 for coverage and known gaps.
 
 > **v1.0.1 known critical issue:** Do not use `v1.0.1` on Windows. On physical
@@ -20,10 +21,10 @@ for coverage and known gaps.
 
 | File | Description |
 | --- | --- |
-| [`0xTerm-v1.0.11-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.11/0xTerm-v1.0.11-windows-x64-setup.exe) | Self-contained offline per-user installer (no admin required; bundles OpenSSH client tools) |
-| [`0xTerm-v1.0.11-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.11/0xTerm-v1.0.11-windows-x64-portable.zip) | Portable folder; unpack and run `0xTerm.exe` (legacy `xterm.exe` also included) |
-| [SHA256SUMS.txt](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.11/SHA256SUMS.txt) | SHA-256 checksums |
-| [CycloneDX SBOM](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.11/0xTerm-v1.0.11-sbom.cdx.json) | Software inventory |
+| [`0xTerm-v1.0.13-windows-x64-setup.exe`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.13/0xTerm-v1.0.13-windows-x64-setup.exe) | Self-contained offline per-user installer (no admin required; bundles OpenSSH client tools) |
+| [`0xTerm-v1.0.13-windows-x64-portable.zip`](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.13/0xTerm-v1.0.13-windows-x64-portable.zip) | Portable folder; unpack and run `0xTerm.exe` (legacy `xterm.exe` also included) |
+| [SHA256SUMS.txt](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.13/SHA256SUMS.txt) | SHA-256 checksums |
+| [CycloneDX SBOM](https://github.com/toxxxaka/0xTerm/releases/download/v1.0.13/0xTerm-v1.0.13-sbom.cdx.json) | Software inventory |
 
 **Simple end-user installation:**
 

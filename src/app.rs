@@ -639,7 +639,9 @@ impl TerminalApp {
     }
     /// Снимок вкладки для истории закрытых и дублирования.
     fn snapshot_tab(&self, index: usize) -> ClosedTab {
-        let t = &self.tabs[index];
+        self.snapshot_from_tab(&self.tabs[index])
+    }
+    fn snapshot_from_tab(&self, t: &Tab) -> ClosedTab {
         ClosedTab {
             name: t.name.clone(),
             pinned: t.pinned,
@@ -985,6 +987,108 @@ impl TerminalApp {
         self.reveal = true;
         Ok(())
     }
+    fn remove_pane_from_tab(tab: &mut Tab, index: usize) {
+        let pane = tab.panes.remove(index);
+        tab.tree.remove(pane.id);
+        tab.last_rev.remove(&pane.id);
+        if index < tab.active {
+            tab.active -= 1;
+        } else if tab.active >= tab.panes.len() {
+            tab.active = tab.panes.len().saturating_sub(1);
+        }
+    }
+    fn finish_last_tab(&mut self, ctx: &egui::Context) {
+        // The daemon must make the idle check atomically with stopping.
+        // Another GUI may have opened a pane since our last close.
+        if crate::ipc::request(xterm_core::Request::StopIfIdle).is_err() {
+            self.extras.exit = true;
+        } else {
+            self.extras.manager.quitting = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+    /// Remove a tab from the active workspace after its panes were stopped.
+    fn close_recorded_tab(&mut self, index: usize, ctx: &egui::Context) {
+        if self.tabs.len() > 1 {
+            let snapshot = self.snapshot_tab(index);
+            self.extras.closed.push(snapshot);
+            self.extras.closed.truncate(10);
+            self.tabs.remove(index);
+            if index < self.current {
+                self.current -= 1;
+            } else {
+                self.current = self.current.min(self.tabs.len() - 1);
+            }
+        } else if !self.extras.spaces.others.is_empty() {
+            self.take_space(0);
+        } else {
+            self.finish_last_tab(ctx);
+        }
+        self.reveal = true;
+    }
+    /// Close panes whose shell process ended naturally. Explicit close is
+    /// still available for panes that never started (offline errors).
+    fn close_exited_panes(&mut self, exited: &[usize], ctx: &egui::Context) {
+        for &id in exited {
+            let active = self
+                .tabs
+                .iter()
+                .position(|t| t.panes.iter().any(|p| p.id == id));
+            if let Some(ti) = active {
+                let pi = self.tabs[ti].panes.iter().position(|p| p.id == id).unwrap();
+                self.stop_live();
+                if let Err(e) = self.tabs[ti].panes[pi].backend.terminate() {
+                    self.extras.notice = e.to_string();
+                }
+                if self.tabs[ti].panes.len() > 1 {
+                    Self::remove_pane_from_tab(&mut self.tabs[ti], pi);
+                    self.reveal = true;
+                } else {
+                    self.close_recorded_tab(ti, ctx);
+                }
+                continue;
+            }
+            let parked = self
+                .extras
+                .spaces
+                .others
+                .iter()
+                .enumerate()
+                .find_map(|(si, space)| {
+                    space.tabs.iter().enumerate().find_map(|(ti, tab)| {
+                        tab.panes
+                            .iter()
+                            .position(|p| p.id == id)
+                            .map(|pi| (si, ti, pi))
+                    })
+                });
+            if let Some((si, ti, pi)) = parked {
+                if let Err(e) = self.extras.spaces.others[si].tabs[ti].panes[pi]
+                    .backend
+                    .terminate()
+                {
+                    self.extras.notice = e.to_string();
+                }
+                let snapshot = (self.extras.spaces.others[si].tabs[ti].panes.len() == 1)
+                    .then(|| self.snapshot_from_tab(&self.extras.spaces.others[si].tabs[ti]));
+                let space = &mut self.extras.spaces.others[si];
+                if space.tabs[ti].panes.len() > 1 {
+                    Self::remove_pane_from_tab(&mut space.tabs[ti], pi);
+                } else {
+                    if let Some(snapshot) = snapshot {
+                        self.extras.closed.push(snapshot);
+                        self.extras.closed.truncate(10);
+                    }
+                    space.tabs.remove(ti);
+                }
+                if space.tabs.is_empty() {
+                    self.extras.spaces.others.remove(si);
+                } else if space.current >= space.tabs.len() {
+                    space.current = space.tabs.len() - 1;
+                }
+            }
+        }
+    }
     fn close(&mut self, whole: bool, ctx: &egui::Context) {
         self.stop_live();
         let tab = self.tab();
@@ -1000,28 +1104,27 @@ impl TerminalApp {
             }
         }
         if !whole && tab.panes.len() > 1 {
-            let pane = tab.panes.remove(tab.active);
-            tab.tree.remove(pane.id);
-            tab.active = tab.active.min(tab.panes.len() - 1);
-        } else if self.tabs.len() > 1 {
-            let snapshot = self.snapshot_tab(self.current);
-            self.extras.closed.push(snapshot);
-            self.extras.closed.truncate(10);
-            self.tabs.remove(self.current);
-            self.current = self.current.min(self.tabs.len() - 1);
-        } else if !self.extras.spaces.others.is_empty() {
-            self.take_space(0);
+            let index = tab.active;
+            Self::remove_pane_from_tab(tab, index);
         } else {
-            // The daemon must make the idle check atomically with stopping.
-            // Another GUI may have opened a pane since our last close.
-            if crate::ipc::request(xterm_core::Request::StopIfIdle).is_err() {
-                self.extras.exit = true;
-            } else {
-                self.extras.manager.quitting = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
+            let current = self.current;
+            self.close_recorded_tab(current, ctx);
         }
         self.reveal = true;
+    }
+    fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        if from == self.current {
+            self.current = to;
+        } else if from < self.current && to >= self.current {
+            self.current -= 1;
+        } else if from > self.current && to <= self.current {
+            self.current += 1;
+        }
     }
     fn bar(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
         let ink = design::Ink::of(ui);
@@ -1087,206 +1190,213 @@ impl TerminalApp {
                 );
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let compact = self.extras.prefs.appearance.density == session::Density::Compact;
-                    egui::ScrollArea::horizontal().show(ui, |ui| {
-                        let mut drag_source: Option<usize> = None;
-                        let mut rects = Vec::new();
-                        for (i, t) in self.tabs.iter().enumerate() {
-                            let active = i == self.current;
-                            let mut label = String::new();
-                            if t.activity && !active {
-                                label.push('•');
-                            }
-                            if t.pinned {
-                                label.push_str("◆ ");
-                            }
-                            if t.panes
-                                .iter()
-                                .any(|p| matches!(p.profile, Profile::Ssh { .. }))
-                            {
-                                label.push_str("⇄ ");
-                            }
-                            label.push_str(&t.name);
-                            if t.panes.len() > 1 {
-                                label = format!("{label} · {}", t.panes.len());
-                            }
-                            let text = RichText::new(label)
-                                .font(if active {
-                                    design::display(13.5)
-                                } else {
-                                    design::body(13.5)
-                                })
-                                .color(if active { ink.text } else { ink.muted });
-                            let r = ui
-                                .add(
-                                    egui::Button::new(text)
-                                        .fill(if active {
-                                            ink.raised
-                                        } else {
-                                            Color32::TRANSPARENT
-                                        })
-                                        .stroke(if active {
-                                            egui::Stroke::new(1., ink.border)
-                                        } else {
-                                            egui::Stroke::NONE
-                                        })
-                                        .corner_radius(design::RADIUS)
-                                        .min_size(egui::vec2(
-                                            if compact { 84. } else { 108. },
-                                            30.,
-                                        )),
-                                )
-                                .on_hover_text(format!(
-                                    "{}    ·    Двойной щелчок для переименования{}",
-                                    t.name,
-                                    if t.pinned {
-                                        "    ·    закреплена"
-                                    } else {
-                                        ""
-                                    }
-                                ));
-                            let accent = t
-                                .color
-                                .map(|c| {
-                                    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
-                                })
-                                .unwrap_or(ink.accent);
-                            let fraction = design::tween(ui, r.id.with("active-tab"), active);
-                            if active {
-                                // Subtle top-lit glass edge + restrained halo.
-                                ui.painter().rect_filled(
-                                    egui::Rect::from_min_size(
-                                        r.rect.min + egui::vec2(1., 1.),
-                                        egui::vec2(r.rect.width() - 2., r.rect.height() * 0.42),
-                                    ),
-                                    8,
-                                    Color32::from_rgba_unmultiplied(255, 255, 255, 10),
-                                );
-                                let bottom = r.rect.left_bottom();
-                                ui.painter().line_segment(
-                                    [
-                                        bottom + egui::vec2(7., -1.),
-                                        r.rect.right_bottom()
-                                            - egui::vec2(
-                                                7. + (1. - fraction) * r.rect.width() * 0.35,
-                                                1.,
-                                            ),
-                                    ],
-                                    egui::Stroke::new(2.5, accent),
-                                );
-                            } else if t.color.is_some() {
-                                let bottom = r.rect.left_bottom();
-                                ui.painter().line_segment(
-                                    [
-                                        bottom + egui::vec2(7., -1.),
-                                        r.rect.right_bottom()
-                                            - egui::vec2(
-                                                7. + (1. - fraction) * r.rect.width() * 0.35,
-                                                1.,
-                                            ),
-                                    ],
-                                    egui::Stroke::new(2., accent.gamma_multiply(0.45)),
-                                );
-                            }
-                            if self.reveal && active {
-                                r.scroll_to_me(None);
-                            }
-                            if r.clicked() || r.secondary_clicked() || r.middle_clicked() {
-                                self.current = i;
-                                if self.dialog.as_ref().is_some_and(|d| is_page(d.kind)) {
-                                    self.dialog = None;
+                    egui::ScrollArea::horizontal()
+                        .scroll_source(egui::scroll_area::ScrollSource {
+                            drag: egui::scroll_area::DragScroll::Never,
+                            ..Default::default()
+                        })
+                        .show(ui, |ui| {
+                            let mut drag_source: Option<usize> = None;
+                            let mut rects = Vec::new();
+                            for (i, t) in self.tabs.iter().enumerate() {
+                                let active = i == self.current;
+                                let mut label = String::new();
+                                if t.activity && !active {
+                                    label.push('•');
                                 }
-                            }
-                            if r.double_clicked() {
-                                *action = Some(Rename);
-                            }
-                            if r.middle_clicked() {
-                                *action = Some(CloseTab);
-                            }
-                            if r.dragged() {
-                                drag_source = Some(i);
-                            }
-                            rects.push(r.rect);
-                            r.context_menu(|ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new("Дублировать")
-                                            .shortcut_text(crate::shortcuts::hint(ui, Duplicate)),
-                                    )
-                                    .clicked()
+                                if t.pinned {
+                                    label.push_str("◆ ");
+                                }
+                                if t.panes
+                                    .iter()
+                                    .any(|p| matches!(p.profile, Profile::Ssh { .. }))
                                 {
-                                    *action = Some(Duplicate);
-                                    ui.close();
+                                    label.push_str("⇄ ");
                                 }
-                                if ui
-                                    .button(if t.pinned {
-                                        "Открепить"
+                                label.push_str(&t.name);
+                                if t.panes.len() > 1 {
+                                    label = format!("{label} · {}", t.panes.len());
+                                }
+                                let text = RichText::new(label)
+                                    .font(if active {
+                                        design::display(13.5)
                                     } else {
-                                        "Закрепить"
+                                        design::body(13.5)
                                     })
-                                    .clicked()
-                                {
-                                    *action = Some(PinTab);
-                                    ui.close();
-                                }
-                                if ui.button("Цвет…").clicked() {
-                                    *action = Some(TabColor);
-                                    ui.close();
-                                }
-                                ui.separator();
-                                if ui
-                                    .add(
-                                        egui::Button::new("Закрыть другие")
-                                            .shortcut_text(crate::shortcuts::hint(ui, CloseOthers)),
-                                    )
-                                    .clicked()
-                                {
-                                    *action = Some(CloseOthers);
-                                    ui.close();
-                                }
-                                if ui.button("Закрыть слева").clicked() {
-                                    *action = Some(CloseLeft);
-                                    ui.close();
-                                }
-                                if ui.button("Закрыть справа").clicked() {
-                                    *action = Some(CloseRight);
-                                    ui.close();
-                                }
-                                ui.separator();
-                                if ui
-                                    .add(
-                                        egui::Button::new("Вернуть закрытую")
-                                            .shortcut_text(crate::shortcuts::hint(ui, Reopen)),
-                                    )
-                                    .clicked()
-                                {
-                                    *action = Some(Reopen);
-                                    ui.close();
-                                }
-                                ui.separator();
-                                workspace::menu(ui, true, action);
-                            });
-                        }
-                        // Drag-and-drop переупорядочивание вкладок.
-                        if let Some(src) = drag_source {
-                            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-                                for (j, rect) in rects.iter().enumerate() {
-                                    if j != src && rect.contains(pos) {
-                                        let tab = self.tabs.remove(src);
-                                        self.tabs.insert(j, tab);
-                                        if src == self.current {
-                                            self.current = j;
-                                        } else if src < self.current && j >= self.current {
-                                            self.current -= 1;
-                                        } else if src > self.current && j <= self.current {
-                                            self.current += 1;
+                                    .color(if active { ink.text } else { ink.muted });
+                                // Stable widget scope keeps an in-flight drag
+                                // attached to the same tab after tabs swap positions.
+                                let scope = ui.make_persistent_id(("tab", t.panes[0].id));
+                                let r = ui
+                                    .scope_builder(egui::UiBuilder::new().scope_id(scope), |ui| {
+                                        ui.add(
+                                            egui::Button::new(text)
+                                                .sense(egui::Sense::click_and_drag())
+                                                .fill(if active {
+                                                    ink.raised
+                                                } else {
+                                                    Color32::TRANSPARENT
+                                                })
+                                                .stroke(if active {
+                                                    egui::Stroke::new(1., ink.border)
+                                                } else {
+                                                    egui::Stroke::NONE
+                                                })
+                                                .corner_radius(design::RADIUS)
+                                                .min_size(egui::vec2(
+                                                    if compact { 84. } else { 108. },
+                                                    30.,
+                                                )),
+                                        )
+                                    })
+                                    .inner
+                                    .on_hover_text(format!(
+                                        "{}    ·    Двойной щелчок для переименования{}",
+                                        t.name,
+                                        if t.pinned {
+                                            "    ·    закреплена"
+                                        } else {
+                                            ""
                                         }
-                                        ui.ctx().request_repaint();
-                                        break;
+                                    ));
+                                let accent = t
+                                    .color
+                                    .map(|c| {
+                                        Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+                                    })
+                                    .unwrap_or(ink.accent);
+                                let fraction = design::tween(ui, r.id.with("active-tab"), active);
+                                if active {
+                                    // Subtle top-lit glass edge + restrained halo.
+                                    ui.painter().rect_filled(
+                                        egui::Rect::from_min_size(
+                                            r.rect.min + egui::vec2(1., 1.),
+                                            egui::vec2(r.rect.width() - 2., r.rect.height() * 0.42),
+                                        ),
+                                        8,
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 10),
+                                    );
+                                    let bottom = r.rect.left_bottom();
+                                    ui.painter().line_segment(
+                                        [
+                                            bottom + egui::vec2(7., -1.),
+                                            r.rect.right_bottom()
+                                                - egui::vec2(
+                                                    7. + (1. - fraction) * r.rect.width() * 0.35,
+                                                    1.,
+                                                ),
+                                        ],
+                                        egui::Stroke::new(2.5, accent),
+                                    );
+                                } else if t.color.is_some() {
+                                    let bottom = r.rect.left_bottom();
+                                    ui.painter().line_segment(
+                                        [
+                                            bottom + egui::vec2(7., -1.),
+                                            r.rect.right_bottom()
+                                                - egui::vec2(
+                                                    7. + (1. - fraction) * r.rect.width() * 0.35,
+                                                    1.,
+                                                ),
+                                        ],
+                                        egui::Stroke::new(2., accent.gamma_multiply(0.45)),
+                                    );
+                                }
+                                if self.reveal && active {
+                                    r.scroll_to_me(None);
+                                }
+                                if r.clicked() || r.secondary_clicked() || r.middle_clicked() {
+                                    self.current = i;
+                                    if self.dialog.as_ref().is_some_and(|d| is_page(d.kind)) {
+                                        self.dialog = None;
+                                    }
+                                }
+                                if r.double_clicked() {
+                                    *action = Some(Rename);
+                                }
+                                if r.middle_clicked() {
+                                    *action = Some(CloseTab);
+                                }
+                                if r.dragged_by(egui::PointerButton::Primary) {
+                                    drag_source = Some(i);
+                                }
+                                rects.push(r.rect);
+                                r.context_menu(|ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new("Дублировать").shortcut_text(
+                                                crate::shortcuts::hint(ui, Duplicate),
+                                            ),
+                                        )
+                                        .clicked()
+                                    {
+                                        *action = Some(Duplicate);
+                                        ui.close();
+                                    }
+                                    if ui
+                                        .button(if t.pinned {
+                                            "Открепить"
+                                        } else {
+                                            "Закрепить"
+                                        })
+                                        .clicked()
+                                    {
+                                        *action = Some(PinTab);
+                                        ui.close();
+                                    }
+                                    if ui.button("Цвет…").clicked() {
+                                        *action = Some(TabColor);
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    if ui
+                                        .add(
+                                            egui::Button::new("Закрыть другие").shortcut_text(
+                                                crate::shortcuts::hint(ui, CloseOthers),
+                                            ),
+                                        )
+                                        .clicked()
+                                    {
+                                        *action = Some(CloseOthers);
+                                        ui.close();
+                                    }
+                                    if ui.button("Закрыть слева").clicked() {
+                                        *action = Some(CloseLeft);
+                                        ui.close();
+                                    }
+                                    if ui.button("Закрыть справа").clicked() {
+                                        *action = Some(CloseRight);
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    if ui
+                                        .add(
+                                            egui::Button::new("Вернуть закрытую")
+                                                .shortcut_text(crate::shortcuts::hint(ui, Reopen)),
+                                        )
+                                        .clicked()
+                                    {
+                                        *action = Some(Reopen);
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    workspace::menu(ui, true, action);
+                                });
+                            }
+                            // Drag-and-drop переупорядочивание вкладок.
+                            if let Some(src) = drag_source {
+                                if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                                    if let Some(j) =
+                                        rects.iter().position(|rect| rect.contains(pos))
+                                    {
+                                        if j != src {
+                                            self.move_tab(src, j);
+                                            ui.ctx().request_repaint();
+                                        }
                                     }
                                 }
                             }
-                        }
-                    });
+                        });
                 });
             });
             // Сброс индикатора активности активной вкладки.
@@ -1515,6 +1625,7 @@ impl TerminalApp {
         }
         let live_source = self.tabs.get(self.current).map(|t| t.panes[t.active].id);
         let live_on = self.extras.live;
+        let mut exited = Vec::new();
         for (ti, t) in self.tabs.iter_mut().enumerate() {
             for p in &mut t.panes {
                 p.broadcast_source = live_on && Some(p.id) == live_source;
@@ -1530,6 +1641,7 @@ impl TerminalApp {
                 p.handle_terminal_events();
                 if let Some(s) = p.backend.poll_child() {
                     p.process_status = Some(s);
+                    exited.push(p.id);
                 }
                 // Фоновая активность: вывод в неактивной вкладке.
                 let rev = p
@@ -1558,9 +1670,13 @@ impl TerminalApp {
                     p.handle_terminal_events();
                     if let Some(st) = p.backend.poll_child() {
                         p.process_status = Some(st);
+                        exited.push(p.id);
                     }
                 }
             }
+        }
+        if !exited.is_empty() {
+            self.close_exited_panes(&exited, &ctx);
         }
         if let Some(alerts) = &self.extras.alerts {
             for msg in alerts.try_iter() {
@@ -2748,5 +2864,361 @@ mod tests {
         assert!(app.extras.live);
         app.stop_live();
         assert!(app.tabs[0].panes.iter().all(|p| !p.recipient));
+    }
+
+    #[test]
+    fn tab_reordering_preserves_active_selection() {
+        let ctx = egui::Context::default();
+        let pane = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
+        let mut app = TerminalApp {
+            extras: Default::default(),
+            tabs: vec![Tab::new(pane)],
+            current: 0,
+            serial: 1,
+            dialog: None,
+            prompt: String::new(),
+            reveal: false,
+            title: String::new(),
+        };
+        for name in ["A", "B"] {
+            app.execute(New, &ctx).unwrap();
+            app.tab().name = name.into();
+        }
+        app.tabs[0].name = "A0".into();
+        app.current = 1;
+        app.move_tab(0, 2);
+        assert_eq!(
+            app.tabs.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["A", "B", "A0"]
+        );
+        assert_eq!(app.current, 0);
+        assert_eq!(app.tab().name, "A");
+        app.move_tab(2, 0);
+        assert_eq!(
+            app.tabs.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["A0", "A", "B"]
+        );
+        assert_eq!(app.current, 1);
+        assert_eq!(app.tab().name, "A");
+        app.move_tab(1, 2);
+        assert_eq!(
+            app.tabs.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["A0", "B", "A"]
+        );
+        assert_eq!(app.current, 2);
+        assert_eq!(app.tab().name, "A");
+        app.move_tab(5, 0);
+        assert_eq!(app.tabs.len(), 3);
+    }
+    #[test]
+    fn next_and_previous_tab_wrap_in_both_directions() {
+        let ctx = egui::Context::default();
+        let pane = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
+        let mut app = TerminalApp {
+            extras: Default::default(),
+            tabs: vec![Tab::new(pane)],
+            current: 0,
+            serial: 1,
+            dialog: None,
+            prompt: String::new(),
+            reveal: false,
+            title: String::new(),
+        };
+        app.execute(New, &ctx).unwrap();
+        app.execute(New, &ctx).unwrap();
+        assert_eq!(app.current, 2);
+        app.execute(Next, &ctx).unwrap();
+        assert_eq!(app.current, 0, "next on last tab wraps to first");
+        app.execute(Prev, &ctx).unwrap();
+        assert_eq!(app.current, 2, "previous on first tab wraps to last");
+        app.execute(Prev, &ctx).unwrap();
+        assert_eq!(app.current, 1);
+        app.execute(Next, &ctx).unwrap();
+        assert_eq!(app.current, 2);
+    }
+    #[test]
+    fn exiting_shell_closes_tab_and_split_pane() {
+        let ctx = egui::Context::default();
+        let keep = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
+        let exiting = Pane::new(
+            &ctx,
+            2,
+            vec!["/bin/sh".into(), "-c".into(), "exit 0".into()],
+            "",
+        )
+        .unwrap();
+        let mut app = TerminalApp {
+            extras: Default::default(),
+            tabs: vec![Tab::new(keep), Tab::new(exiting)],
+            current: 1,
+            serial: 2,
+            dialog: None,
+            prompt: String::new(),
+            reveal: false,
+            title: String::new(),
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.tabs.len() > 1 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "exited shell tab was not closed"
+            );
+            frame(&ctx, &mut app, vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(app.current, 0);
+        assert_eq!(app.tabs[0].panes[0].id, 1);
+        assert_eq!(app.extras.closed.len(), 1);
+        // A split pane closing leaves its sibling and the tab alive.
+        let exiting = Pane::new(
+            &ctx,
+            3,
+            vec!["/bin/sh".into(), "-c".into(), "exit 0".into()],
+            "",
+        )
+        .unwrap();
+        app.tabs[0].tree.split(1, 3, true);
+        app.tabs[0].panes.push(exiting);
+        app.tabs[0].active = 1;
+        app.serial = 3;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.tabs[0].panes.len() > 1 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "exited split pane was not closed"
+            );
+            frame(&ctx, &mut app, vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs[0].panes[0].id, 1);
+        assert_eq!(app.tabs[0].active, 0);
+        assert_eq!(app.tabs[0].tree, Tree::Leaf(1));
+        // Exiting an inactive split pane leaves the active sibling selected.
+        let exiting = Pane::new(
+            &ctx,
+            4,
+            vec!["/bin/sh".into(), "-c".into(), "exit 0".into()],
+            "",
+        )
+        .unwrap();
+        app.tabs[0].tree.split(1, 4, false);
+        app.tabs[0].panes.push(exiting);
+        app.tabs[0].active = 0;
+        app.serial = 4;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.tabs[0].panes.len() > 1 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "exited inactive split pane was not closed"
+            );
+            frame(&ctx, &mut app, vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs[0].panes[0].id, 1);
+        assert_eq!(app.tabs[0].active, 0);
+        assert_eq!(app.tabs[0].tree, Tree::Leaf(1));
+        let (infos, _) = crate::ipc::list().unwrap();
+        assert_eq!(
+            infos.len(),
+            1,
+            "exited panes were not removed from the daemon: {infos:?}"
+        );
+    }
+    #[test]
+    fn dragging_tabs_with_pointer_reorders_across_multiple_positions() {
+        let ctx = egui::Context::default();
+        let pane = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
+        let mut app = TerminalApp {
+            extras: Default::default(),
+            tabs: vec![Tab::new(pane)],
+            current: 0,
+            serial: 1,
+            dialog: None,
+            prompt: String::new(),
+            reveal: false,
+            title: String::new(),
+        };
+        app.tabs[0].name = "A".into();
+        app.execute(New, &ctx).unwrap();
+        app.tab().name = "B".into();
+        app.execute(New, &ctx).unwrap();
+        app.tab().name = "C".into();
+        assert_eq!(app.current, 2);
+        let frame_at = |app: &mut TerminalApp, events: Vec<Event>| {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000., 700.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.show(ui),
+            );
+            output.textures_delta.clear();
+        };
+        let pointer_button = |pos: egui::Pos2, pressed: bool| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame_at(&mut app, vec![]);
+        let start = egui::pos2(348., 23.);
+        frame_at(&mut app, vec![Event::PointerMoved(start)]);
+        frame_at(&mut app, vec![pointer_button(start, true)]);
+        for x in [380., 420., 460., 500., 540., 580.] {
+            frame_at(&mut app, vec![Event::PointerMoved(egui::pos2(x, 23.))]);
+        }
+        frame_at(&mut app, vec![pointer_button(egui::pos2(580., 23.), false)]);
+        assert_eq!(
+            app.tabs.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["B", "C", "A"]
+        );
+        assert_eq!(app.current, 1);
+        assert_eq!(app.tab().name, "C");
+        // Dragging the active tab keeps it active at its new position.
+        let start = egui::pos2(462., 23.);
+        frame_at(&mut app, vec![Event::PointerMoved(start)]);
+        frame_at(&mut app, vec![pointer_button(start, true)]);
+        for x in [430., 390., 348.] {
+            frame_at(&mut app, vec![Event::PointerMoved(egui::pos2(x, 23.))]);
+        }
+        frame_at(&mut app, vec![pointer_button(egui::pos2(348., 23.), false)]);
+        assert_eq!(
+            app.tabs.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["C", "B", "A"]
+        );
+        assert_eq!(app.current, 0);
+        assert_eq!(app.tab().name, "C");
+        // A plain click still selects without reordering.
+        let click = egui::pos2(576., 23.);
+        frame_at(&mut app, vec![Event::PointerMoved(click)]);
+        frame_at(&mut app, vec![pointer_button(click, true)]);
+        frame_at(&mut app, vec![pointer_button(click, false)]);
+        assert_eq!(
+            app.tabs.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["C", "B", "A"]
+        );
+        assert_eq!(app.current, 2);
+        assert_eq!(app.tab().name, "A");
+        // Right-click still opens the tab context menu after click-and-drag.
+        let secondary = |pos: egui::Pos2, pressed: bool| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let menu = egui::pos2(576., 23.);
+        frame_at(&mut app, vec![Event::PointerMoved(menu)]);
+        frame_at(&mut app, vec![secondary(menu, true)]);
+        frame_at(&mut app, vec![secondary(menu, false)]);
+        frame_at(&mut app, vec![]);
+        assert!(egui::Popup::is_any_open(&ctx));
+    }
+    #[test]
+    fn offline_error_pane_is_not_auto_closed() {
+        let ctx = egui::Context::default();
+        let pane = Pane::offline(
+            &ctx,
+            1,
+            Profile::Default,
+            std::path::PathBuf::from("/tmp"),
+            "spawn failed".into(),
+        );
+        let mut app = TerminalApp {
+            extras: Default::default(),
+            tabs: vec![Tab::new(pane)],
+            current: 0,
+            serial: 1,
+            dialog: None,
+            prompt: String::new(),
+            reveal: false,
+            title: String::new(),
+        };
+        for _ in 0..5 {
+            frame(&ctx, &mut app, vec![]);
+        }
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs[0].panes.len(), 1);
+        assert!(app.tabs[0].panes[0].process_status.is_some());
+    }
+    #[test]
+    fn exiting_last_tab_switches_space_and_parked_exit_cleans_space() {
+        let ctx = egui::Context::default();
+        let keep = Pane::new(&ctx, 1, vec!["/bin/cat".into()], "").unwrap();
+        let exiting = Pane::new(
+            &ctx,
+            2,
+            vec!["/bin/sh".into(), "-c".into(), "exit 0".into()],
+            "",
+        )
+        .unwrap();
+        let mut app = TerminalApp {
+            extras: Default::default(),
+            tabs: vec![Tab::new(keep)],
+            current: 0,
+            serial: 1,
+            dialog: None,
+            prompt: String::new(),
+            reveal: false,
+            title: String::new(),
+        };
+        app.park();
+        app.tabs = vec![Tab::new(exiting)];
+        app.extras.spaces.name = "Second".into();
+        app.current = 0;
+        app.serial = 2;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !app.extras.spaces.others.is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "last exiting tab did not switch workspace"
+            );
+            frame(&ctx, &mut app, vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs[0].panes[0].id, 1);
+        assert_eq!(app.extras.spaces.name, "Основное");
+
+        // An exited shell in a parked workspace removes only that workspace.
+        let active = Pane::new(&ctx, 4, vec!["/bin/cat".into()], "").unwrap();
+        let parked_exit = Pane::new(
+            &ctx,
+            5,
+            vec!["/bin/sh".into(), "-c".into(), "exit 0".into()],
+            "",
+        )
+        .unwrap();
+        app.tabs = vec![Tab::new(active)];
+        app.extras.spaces.others.push(spaces::Space {
+            project: None,
+            name: "Parked".into(),
+            tabs: vec![Tab::new(parked_exit)],
+            current: 0,
+        });
+        app.current = 0;
+        app.serial = 5;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !app.extras.spaces.others.is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "exited parked tab left an empty workspace"
+            );
+            frame(&ctx, &mut app, vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs[0].panes[0].id, 4);
+        let (infos, _) = crate::ipc::list().unwrap();
+        assert_eq!(
+            infos.len(),
+            2,
+            "parked exited pane was not removed from the daemon: {infos:?}"
+        );
     }
 }

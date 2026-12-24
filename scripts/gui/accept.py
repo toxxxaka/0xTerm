@@ -175,6 +175,86 @@ def wheel(x, y, clicks, button=5):
     wait(0.3)
 
 
+def saved_session():
+    chord("cs+s")
+    wait(0.35)
+    return json.loads((config / "session.json").read_text())
+
+
+def tabs_audit():
+    """Real pointer/keyboard acceptance for tab drag, wrap-around and exit close."""
+    (config / "preferences.json").write_text(json.dumps(dict(
+        updates=dict(auto=False),
+        appearance=dict(english=True, close_behavior=2, theme_mode="dark"),
+    )))
+    launch()
+    resize(1000, 700)
+    wait(0.5)
+    snap("tabs-initial")
+    for _ in range(3):
+        chord("cs+t")
+        wait(0.8)
+    deadline = time.time() + 8
+    while len(sessions()) < 4 and time.time() < deadline:
+        time.sleep(0.1)
+    assert len(sessions()) == 4, sessions()
+    snap("tabs-created")
+    # Save session and inspect order/titles.
+    state = saved_session()
+    assert len(state["tabs"]) == 4 and state["current"] == 3, state
+    names = [t["name"] for t in state["tabs"]]
+    assert names == ["bash 1", "bash 2", "bash 3", "bash 4"], names
+    print("tabs names", names, "title", window().get_wm_name(), flush=True)
+    # Wrap-around navigation: last -> first -> last.
+    chord("Alt_L+Right")
+    wait(0.5)
+    state = saved_session()
+    assert state["current"] == 0, state["current"]
+    chord("Alt_L+Left")
+    wait(0.5)
+    state = saved_session()
+    assert state["current"] == 3, state["current"]
+    snap("tabs-wrapped")
+    # Drag first tab onto third tab position (real X11 drag).
+    drag(348, 23, 576, 23)
+    wait(0.5)
+    snap("tabs-reordered")
+    state = saved_session()
+    assert [t["name"] for t in state["tabs"]] == [
+        "bash 2", "bash 3", "bash 1", "bash 4"
+    ], state["tabs"]
+    assert state["current"] == 3, state["current"]
+    print("after drag", [t["name"] for t in state["tabs"]], state["current"], flush=True)
+    # Drag the active last tab to the first slot; the active tab follows.
+    drag(690, 23, 348, 23)
+    wait(0.5)
+    snap("tabs-active-reordered")
+    state = saved_session()
+    assert [t["name"] for t in state["tabs"]] == [
+        "bash 4", "bash 2", "bash 3", "bash 1"
+    ], state["tabs"]
+    assert state["current"] == 0, state["current"]
+    print("after active drag", [t["name"] for t in state["tabs"]], state["current"], flush=True)
+    # Exit active shell closes its tab.
+    before = len(sessions())
+    type_text("exit")
+    chord("Return")
+    deadline = time.time() + 6
+    while len(sessions()) >= before and time.time() < deadline:
+        time.sleep(0.1)
+    wait(0.5)
+    snap("tabs-after-exit")
+    state = saved_session()
+    assert [t["name"] for t in state["tabs"]] == [
+        "bash 2", "bash 3", "bash 1"
+    ], state["tabs"]
+    assert state["current"] == 0, state["current"]
+    assert len(sessions()) == 3, sessions()
+    print("after exit", [t["name"] for t in state["tabs"]], state["current"], len(sessions()), flush=True)
+    close()
+    gui.wait(8)
+
+
 def settings_audit():
     """Exercise appearance material, gallery selection, save and restart persistence."""
     (config / "preferences.json").write_text(json.dumps(dict(
@@ -723,6 +803,9 @@ def exercise():
         return
     if "--repaints" in sys.argv:
         repaint_probe()
+        return
+    if "--tabs" in sys.argv:
+        tabs_audit()
         return
     if "--reference" in sys.argv:
         reference_fixtures()

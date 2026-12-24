@@ -3,7 +3,14 @@
 All notable changes to 0xTerm are documented here. Versions follow
 `major.minor.patch` and release tags use `v<version>`.
 
-## [1.0.12] (candidate — not yet published)
+## [1.0.13] - 2026-12-24 (stable)
+
+- **Tab drag reordering**: mouse drag now reliably reorders tabs across multiple positions with a stable per-tab drag scope; active-tab selection is preserved through moves, and single click, middle-click close, double-click rename and the tab context menu keep working.
+- **Wrap-around tab navigation**: Next on the last tab wraps to the first tab; Previous on the first tab wraps to the last tab.
+- **Automatic close on shell exit**: natural shell/process completion (including typing `exit`) closes the pane or tab through the shared close/snapshot path, cleans up parked workspaces, and leaves offline spawn-error panes open for manual close.
+- **Release status**: v1.0.13 is a stable non-pre-release Windows x64 release with a signed stable-channel update manifest. v1.0.11 and v1.0.12 pre-release tags, assets and manifests are preserved unchanged.
+
+## [1.0.12] (pre-release — published 2026-12-24)
 
 - **Sidebar scroll architecture**: fixed navigation rail now separates the fixed branding header, palette trigger and bottom Settings control from a single scrollable navigation region. Floating overlay scrollbar allocates zero width, hides when content fits and shows only during interaction/scrolling, so icons cannot shift and no gutter appears.
 - **Collapsed sidebar layout**: every icon and selected pill shares the exact rail centerline at 100–200% DPI; hit targets span the row; group dividers are centered; final navigation item remains fully reachable above the fixed Settings button.

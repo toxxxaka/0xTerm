@@ -244,7 +244,7 @@ jobs:
           retention-days: 14
 
   publish:
-    name: Publish pre-release (Windows x64)
+    name: Publish release (Windows x64)
     needs: [validate, windows]
     runs-on: ubuntu-22.04
     permissions:
@@ -272,7 +272,7 @@ jobs:
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: dist/*
-      - name: Publish GitHub pre-release
+      - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.validate.outputs.version }}
@@ -284,8 +284,16 @@ jobs:
             echo "Release $TAG already exists; refusing to overwrite its assets" >&2
             exit 1
           fi
-          gh release create "$TAG" --verify-tag --title "$title" --notes-file /tmp/release-notes.md --prerelease dist/*
-          gh release view "$TAG" --json url,tagName,name,isDraft,isPrerelease,assets
+          gh release create "$TAG" --verify-tag --title "$title" --notes-file /tmp/release-notes.md --latest dist/*
+          gh release view "$TAG" --json url,tagName,name,isDraft,isPrerelease,isLatest,assets
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "true" ]; then
+            echo "Release $TAG is still a draft" >&2
+            exit 1
+          fi
+          if [ "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = "true" ]; then
+            echo "Release $TAG was unexpectedly marked as a pre-release" >&2
+            exit 1
+          fi
       - name: Generate and sign Windows update manifest
         env:
           VERSION: ${{ needs.validate.outputs.version }}
