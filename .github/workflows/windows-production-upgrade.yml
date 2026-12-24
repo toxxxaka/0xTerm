@@ -1,0 +1,71 @@
+name: Windows production v1.0.11 -> v1.0.12 upgrade
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-production-upgrade-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  production-upgrade:
+    name: Production v1.0.11 -> v1.0.12 discovery and real Inno upgrade (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Download published v1.0.11/v1.0.12 release assets anonymously
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = Join-Path $env:RUNNER_TEMP "production-upgrade-assets"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $assets = @{
+            "0xTerm-v1.0.11-windows-x64-setup.exe" = "https://github.com/toxxxaka/0xTerm/releases/download/v1.0.11/0xTerm-v1.0.11-windows-x64-setup.exe"
+            "0xTerm-v1.0.12-windows-x64-setup.exe" = "https://github.com/toxxxaka/0xTerm/releases/download/v1.0.12/0xTerm-v1.0.12-windows-x64-setup.exe"
+            "0xTerm-v1.0.12-windows-x64-update.json" = "https://github.com/toxxxaka/0xTerm/releases/download/v1.0.12/0xTerm-v1.0.12-windows-x64-update.json"
+          }
+          foreach ($name in $assets.Keys) {
+            $dest = Join-Path $dir $name
+            for ($attempt = 1; $attempt -le 20; $attempt++) {
+              try {
+                Invoke-WebRequest -UseBasicParsing -Uri $assets[$name] -OutFile $dest
+                if ((Get-Item $dest).Length -gt 0) { break }
+              } catch {
+                if ($attempt -eq 20) { throw }
+                Start-Sleep -Seconds 6
+              }
+            }
+            Write-Host "Downloaded $name $((Get-Item $dest).Length) bytes"
+          }
+          "UPGRADE_ASSETS_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Verify release metadata and production-signed manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pip install --quiet cryptography
+          $dir = $env:UPGRADE_ASSETS_DIR
+          python scripts/verify-update-manifest.py (Join-Path $dir "0xTerm-v1.0.12-windows-x64-update.json")
+          $rel = Invoke-RestMethod -Headers @{ "User-Agent" = "0xTerm-production-upgrade-ci" } "https://api.github.com/repos/toxxxaka/0xTerm/releases/tags/v1.0.12"
+          if (-not $rel.prerelease -or $rel.draft) { throw "v1.0.12 release is not a published pre-release" }
+          $manifest = Get-Content (Join-Path $dir "0xTerm-v1.0.12-windows-x64-update.json") -Raw | ConvertFrom-Json
+          if ([long]$rel.id -ne [long]$manifest.release_id) { throw "manifest release_id does not match GitHub release" }
+          foreach ($name in @("0xTerm-v1.0.12-windows-x64-setup.exe","0xTerm-v1.0.12-windows-x64-portable.zip","0xTerm-v1.0.12-sbom.cdx.json","0xTerm-v1.0.12-windows-x64-update.json","SHA256SUMS.txt")) {
+            if (-not ($rel.assets.name -contains $name)) { throw "published release missing asset $name" }
+          }
+          Write-Host "Release id=$($rel.id) prerelease=$($rel.prerelease) assets verified"
+      - name: Run production v1.0.11 discovery and v1.0.12 real Inno upgrade
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = $env:UPGRADE_ASSETS_DIR
+          ./scripts/validate-production-upgrade-ci.ps1 `
+            -BaselineInstaller (Join-Path $dir "0xTerm-v1.0.11-windows-x64-setup.exe") `
+            -TargetInstaller (Join-Path $dir "0xTerm-v1.0.12-windows-x64-setup.exe") `
+            -ManifestPath (Join-Path $dir "0xTerm-v1.0.12-windows-x64-update.json")
