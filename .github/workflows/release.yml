@@ -303,7 +303,7 @@ jobs:
             exit 1
           fi
           gh release create "$TAG" --verify-tag --title "$title" --notes-file /tmp/release-notes.md --latest dist/*
-          gh release view "$TAG" --json url,tagName,name,isDraft,isPrerelease,isLatest,assets
+          gh release view "$TAG" --json url,tagName,name,isDraft,isPrerelease,assets
           if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "true" ]; then
             echo "Release $TAG is still a draft" >&2
             exit 1

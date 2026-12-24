@@ -1,4 +1,4 @@
-name: Windows production v1.0.11 -> v1.0.12 upgrade
+name: Windows production v1.0.12 -> v1.0.13 upgrade
 
 on:
   push:
@@ -14,21 +14,21 @@ concurrency:
 
 jobs:
   production-upgrade:
-    name: Production v1.0.11 -> v1.0.12 discovery and real Inno upgrade (Windows)
+    name: Production v1.0.12 -> v1.0.13 discovery and real Inno upgrade (Windows)
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Download published v1.0.11/v1.0.12 release assets anonymously
+      - name: Download published v1.0.12/v1.0.13 release assets anonymously
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $dir = Join-Path $env:RUNNER_TEMP "production-upgrade-assets"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           $assets = @{
-            "0xTerm-v1.0.11-windows-x64-setup.exe" = "https://github.com/toxxxaka/0xTerm/releases/download/v1.0.11/0xTerm-v1.0.11-windows-x64-setup.exe"
             "0xTerm-v1.0.12-windows-x64-setup.exe" = "https://github.com/toxxxaka/0xTerm/releases/download/v1.0.12/0xTerm-v1.0.12-windows-x64-setup.exe"
-            "0xTerm-v1.0.12-windows-x64-update.json" = "https://github.com/toxxxaka/0xTerm/releases/download/v1.0.12/0xTerm-v1.0.12-windows-x64-update.json"
+            "0xTerm-v1.0.13-windows-x64-setup.exe" = "https://github.com/toxxxaka/0xTerm/releases/download/v1.0.13/0xTerm-v1.0.13-windows-x64-setup.exe"
+            "0xTerm-v1.0.13-windows-x64-update.json" = "https://github.com/toxxxaka/0xTerm/releases/download/v1.0.13/0xTerm-v1.0.13-windows-x64-update.json"
           }
           foreach ($name in $assets.Keys) {
             $dest = Join-Path $dir $name
@@ -50,16 +50,17 @@ jobs:
           $ErrorActionPreference = "Stop"
           python -m pip install --quiet cryptography
           $dir = $env:UPGRADE_ASSETS_DIR
-          python scripts/verify-update-manifest.py (Join-Path $dir "0xTerm-v1.0.12-windows-x64-update.json")
-          $rel = Invoke-RestMethod -Headers @{ "User-Agent" = "0xTerm-production-upgrade-ci" } "https://api.github.com/repos/toxxxaka/0xTerm/releases/tags/v1.0.12"
-          if (-not $rel.prerelease -or $rel.draft) { throw "v1.0.12 release is not a published pre-release" }
-          $manifest = Get-Content (Join-Path $dir "0xTerm-v1.0.12-windows-x64-update.json") -Raw | ConvertFrom-Json
+          python scripts/verify-update-manifest.py (Join-Path $dir "0xTerm-v1.0.13-windows-x64-update.json")
+          $rel = Invoke-RestMethod -Headers @{ "User-Agent" = "0xTerm-production-upgrade-ci" } "https://api.github.com/repos/toxxxaka/0xTerm/releases/tags/v1.0.13"
+          if ($rel.prerelease -or $rel.draft) { throw "v1.0.13 release is not a published stable release" }
+          $manifest = Get-Content (Join-Path $dir "0xTerm-v1.0.13-windows-x64-update.json") -Raw | ConvertFrom-Json
+          if ("$($manifest.channel)" -ne "stable") { throw "manifest channel is not stable: $($manifest.channel)" }
           if ([long]$rel.id -ne [long]$manifest.release_id) { throw "manifest release_id does not match GitHub release" }
-          foreach ($name in @("0xTerm-v1.0.12-windows-x64-setup.exe","0xTerm-v1.0.12-windows-x64-portable.zip","0xTerm-v1.0.12-sbom.cdx.json","0xTerm-v1.0.12-windows-x64-update.json","SHA256SUMS.txt")) {
+          foreach ($name in @("0xTerm-v1.0.13-windows-x64-setup.exe","0xTerm-v1.0.13-windows-x64-portable.zip","0xTerm-v1.0.13-sbom.cdx.json","0xTerm-v1.0.13-windows-x64-update.json","SHA256SUMS.txt")) {
             if (-not ($rel.assets.name -contains $name)) { throw "published release missing asset $name" }
           }
           Write-Host "Release id=$($rel.id) prerelease=$($rel.prerelease) assets verified"
-      - name: Run production v1.0.11 discovery and v1.0.12 real Inno upgrade
+      - name: Run production v1.0.12 discovery and v1.0.13 real Inno upgrade
         shell: pwsh
         timeout-minutes: 8
         run: |
@@ -68,9 +69,9 @@ jobs:
           $work = Join-Path $env:RUNNER_TEMP "production-upgrade-work"
           try {
             ./scripts/validate-production-upgrade-ci.ps1 `
-              -BaselineInstaller (Join-Path $dir "0xTerm-v1.0.11-windows-x64-setup.exe") `
-              -TargetInstaller (Join-Path $dir "0xTerm-v1.0.12-windows-x64-setup.exe") `
-              -ManifestPath (Join-Path $dir "0xTerm-v1.0.12-windows-x64-update.json") `
+              -BaselineInstaller (Join-Path $dir "0xTerm-v1.0.12-windows-x64-setup.exe") `
+              -TargetInstaller (Join-Path $dir "0xTerm-v1.0.13-windows-x64-setup.exe") `
+              -ManifestPath (Join-Path $dir "0xTerm-v1.0.13-windows-x64-update.json") `
               -WorkDir $work
           } catch {
             $em = ($_.Exception.Message -replace "\r?\n", " | ")
@@ -78,7 +79,7 @@ jobs:
             if (Test-Path $work) {
               Write-Host "--- work dir ---"
               Get-ChildItem -Recurse $work -File | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
-              foreach ($f in @("v1.0.11-discovery.log","v1.0.11-install.log","updater.log","install-1.0.12.log","last-result.json")) {
+              foreach ($f in @("v1.0.12-discovery.log","v1.0.12-install.log","updater.log","install-1.0.13.log","last-result.json")) {
                 $p = Join-Path $work $f
                 if (Test-Path $p) { Write-Host "--- $f ---"; Get-Content $p -Tail 80 | Write-Host }
               }
@@ -86,7 +87,7 @@ jobs:
             $cfgUpdates = Join-Path $env:APPDATA "0xTerm\updates"
             if (Test-Path $cfgUpdates) {
               Get-ChildItem $cfgUpdates -File | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
-              foreach ($f in @("updater.log","last-result.json","install-1.0.12.log")) {
+              foreach ($f in @("updater.log","last-result.json","install-1.0.13.log")) {
                 $p = Join-Path $cfgUpdates $f
                 if (Test-Path $p) { Write-Host "--- appdata $f ---"; Get-Content $p -Tail 80 | Write-Host }
               }
