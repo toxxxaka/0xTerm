@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "version": "1.0.13",
+  "channel": "stable",
+  "platform": "windows",
+  "arch": "x86_64",
+  "package_type": "windows-inno-installer",
+  "filename": "0xTerm-v1.0.13-windows-x64-setup.exe",
+  "size": 12287164,
+  "sha256": "eab5cf3384d62d1203752c9d82e699a4b39e1fc052d35793cfd6d1641d11fd14",
+  "release_id": 496108978,
+  "release_url": "https://github.com/toxxxaka/0xTerm/releases/tag/v1.0.13",
+  "published_at": "2026-12-24T12:49:56Z",
+  "notes": "# 0xTerm v1.0.13 — Tab Drag, Wrap Navigation & Shell Exit Reliability\n\n**Windows x64 stable release.** This build is published as a stable\n(non-pre-release, Latest) release. Automated Windows CI verifies compilation,\nInno Setup installer and portable packaging, installer lifecycle checks and\nupdater validation on Windows runners; physical Windows 11 desktop acceptance\nhas not been performed and remains owner-side.\n\n- **Tab drag reordering**: drag tabs with the primary mouse button to move them\n  left or right. Reordering keeps the active tab selected at its new position\n  and works across multiple positions and gaps.\n- **Wrap-around tab navigation**: moving to the next tab from the last tab\n  jumps to the first tab, and moving to the previous tab from the first tab\n  jumps to the last tab.\n- **Automatic close when a shell exits**: typing `exit` (or any natural end of\n  a pane's shell process) closes its split pane, or closes the tab and records\n  it in closed-tab history when it is the last pane. Exits in parked\n  workspaces clean up that pane/tab/workspace; offline spawn-error panes are\n  preserved for manual close.\n- **Preserved behavior**: confirmed close remains available for open panes,\n  tab rename/context menus stay intact, and existing sessions/profiles remain\n  compatible. v1.0.11 and v1.0.12 tags, assets and manifests are unchanged;\n  branding, themes/fonts, configuration compatibility and updater identity\n  (including the production Ed25519 signing key) are unchanged.\n\nUse the offline per-user installer or extract the entire portable ZIP and open\n0xTerm.exe. Back up your profile before upgrading. Compare downloads with\nSHA256SUMS.txt. The signed update manifest\n(`0xTerm-v1.0.13-windows-x64-update.json`, stable channel) is uploaded after\npublication so the built-in updater can verify the release.\n\nKnown gaps: physical Windows 11 manual desktop acceptance has not been performed\n(automated Windows CI only); Authenticode signing is not configured; some\nsecondary English/Russian strings remain untranslated; live container and\ntunnel checks are limited to isolated loopback fixtures.\n",
+  "min_version": "1.0.0",
+  "signature": "938b1a57ad80888e5e16a3366cfebe82ae0cc8598587095e47142e217c03a08e91f25c99124e6a87dbe6f3d689aaa67c9f248788cec869912cc20f01009dc302"
+}
